@@ -995,6 +995,7 @@ def build(win, host, initial_url=None):
     folder = host.folder
     browser_profile = os.path.join(folder, "profile")
     pending = os.path.join(folder, "pending")
+    compact = getattr(host, "compact_navigation", False)
 
     def colours():
         return page_colours(host.tokens())
@@ -1188,7 +1189,8 @@ def build(win, host, initial_url=None):
             b.setObjectName("iconbtn")                   # styled as the window's own top-bar icon buttons
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)     # as on the other tabs: the D-pad highlight reaches it
             b.setFixedSize(BUTTON_WIDTH, ROW_HEIGHT)
-            b.setIconSize(QSize(GLYPH * ICON_SCALE, GLYPH * ICON_SCALE))     # pixel art: whole-number scale
+            size = 14 if compact and name in ("back", "forward", "reload") else GLYPH * ICON_SCALE
+            b.setIconSize(QSize(size, size))     # pixel art: whole-number scale
             b.setToolTip(ICON_WORDS[name])
             b.setAccessibleName(ICON_WORDS[name])
             b.clicked.connect(lambda *_: slot())
@@ -1414,11 +1416,14 @@ def build(win, host, initial_url=None):
                 slots = address_slots(r.width(), st["editing"], first, last)
                 address.setGeometry(r.x() + bar.inset(), 0, r.width(), ROW_HEIGHT)
                 kind = mark_icon(url, own)
+                if compact and kind == "app":
+                    kind = "page"
                 mark_lab.setGeometry(*slots["mark"])
                 mark_lab.setPixmap(pixel_icon(kind).pixmap(16, 16) if kind else QPixmap())
                 mark_lab.setToolTip(mark_words(url, own))
                 mark_lab.setAccessibleName(mark_words(url, own))
-                if slots["favicon"] is None:
+                hide_favicon = compact and (own or st["info"].get(pid, {}).get("icon") is None)
+                if slots["favicon"] is None or hide_favicon:
                     fav_lab.hide()
                 else:
                     fav_lab.setGeometry(*slots["favicon"])
@@ -1729,6 +1734,13 @@ def build(win, host, initial_url=None):
             if kind is not None:
                 show_own(pid, "notice", "Not loaded", load_error_text(kind), shown=url)
 
+        def theme_devtools(tools_page):
+            background = QColor(colours()["bg"])
+            tools_page.setBackgroundColor(background)
+            dark_mode = getattr(QWebEngineSettings.WebAttribute, "ForceDarkMode", None)
+            if dark_mode is not None:
+                tools_page.settings().setAttribute(dark_mode, background.lightness() < 128)
+
         def open_devtools():
             view = current()
             if view is None:
@@ -1745,6 +1757,7 @@ def build(win, host, initial_url=None):
             tools.setWindowTitle("IGA Developer Tools")
             tools.resize(1000, 680)
             tools.setPage(QWebEnginePage(profile, tools))
+            theme_devtools(tools.page())
             inspected.setDevToolsPage(tools.page())
             tools.show()
 
@@ -2130,6 +2143,10 @@ def build(win, host, initial_url=None):
                 clear_data()
 
         def recolour():
+            for browser_view in st["views"].values():
+                tools_page = browser_view.page().devToolsPage()
+                if tools_page is not None:
+                    theme_devtools(tools_page)
             refresh_start_pages()               # the app's own pages, never a site's
             relayout()
 

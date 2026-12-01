@@ -8,7 +8,7 @@ from . import browser, chrome, pixelicon, wsl
 
 def main(argv=None, folder=None, on_ready=None):
     from PyQt6.QtCore import QLockFile, QSettings, QStandardPaths, Qt
-    from PyQt6.QtGui import QAction, QFont, QKeySequence, QShortcut
+    from PyQt6.QtGui import QAction, QActionGroup, QFont, QKeySequence, QShortcut
     from PyQt6.QtWidgets import QApplication, QMainWindow, QTabBar
 
     args = list(sys.argv[1:] if argv is None else argv)
@@ -50,18 +50,44 @@ def main(argv=None, folder=None, on_ready=None):
     window = Window()
     window.setWindowTitle("IGA Browser")
     window.settings = load_settings()
-    palette = {"bg": "#1c1a20", "panel": "#24212a", "text": "#f0ebf1", "muted": "#b0a9b6",
-               "border": "#3a3540", "accent": "#ff799e"}
-    app.setStyleSheet("""
-        QMainWindow, QMenuBar, QMenu, QStatusBar { background: #1c1a20; color: #fff; }
-        QWidget#igatabs, QFrame#igapanel, QTabBar::tab { background: #24212a; color: #fff; }
-        QTabBar::tab:selected, QPushButton:hover { background: #3a3540; }
-        QPushButton { background: #24212a; color: #fff; border: 1px solid #3a3540; }
-        QFrame#igaCaption { background: #24212a; border-bottom: 1px solid #ff799e; }
-        QLabel#igaCaptionTitle { color: #ffb2c6; font-family: Consolas, monospace; font-weight: bold; }
-        QPushButton:focus, QLineEdit:focus { border: 1px solid #ff799e; }
-        QLineEdit, QListWidget { background: #1c1a20; color: #fff; }
-    """)
+    palettes = {
+        "dark": {"bg": "#1c1a20", "panel": "#24212a", "text": "#f0ebf1", "muted": "#b0a9b6",
+                 "border": "#3a3540", "accent": "#ff799e"},
+        "light": {"bg": "#f6eff4", "panel": "#ffffff", "text": "#26212a", "muted": "#625b68",
+                  "border": "#cfc3ce", "accent": "#9c1444"},
+    }
+    palette = palettes["dark"].copy()
+
+    def apply_theme(choice):
+        hints = app.styleHints()
+        if hasattr(hints, "setColorScheme"):
+            schemes = {"dark": Qt.ColorScheme.Dark, "light": Qt.ColorScheme.Light,
+                       "system": Qt.ColorScheme.Unknown}
+            hints.setColorScheme(schemes[choice])
+        dark = choice == "dark" or (choice == "system" and hints.colorScheme() != Qt.ColorScheme.Light)
+        palette.update(palettes["dark" if dark else "light"])
+        accent = preferences.value("accent", "rose")
+        if accent in ("amber", "cyan"):
+            palette["accent"] = {"amber": ("#ffc37b", "#8d4800"),
+                                 "cyan": ("#75dfeb", "#006a79")}[accent][0 if dark else 1]
+        app.setStyleSheet("""
+            QMainWindow, QMenuBar, QMenu, QStatusBar { background: $bg; color: $text; }
+            QWidget#igatabs, QFrame#igapanel, QTabBar::tab { background: $panel; color: $text; }
+            QTabBar::tab:selected, QPushButton:hover { background: $border; }
+            QPushButton { background: $panel; color: $text; border: 1px solid $border; }
+            QFrame#igaCaption { background: $panel; border-bottom: 1px solid $accent; }
+            QLabel#igaCaptionTitle { color: $accent; font-family: Consolas, monospace; font-weight: bold; }
+            QPushButton:focus, QLineEdit:focus { border: 1px solid $accent; }
+            QLineEdit, QListWidget { background: $bg; color: $text; }
+        """.replace("$bg", palette["bg"]).replace("$text", palette["text"])
+            .replace("$panel", palette["panel"]).replace("$border", palette["border"])
+            .replace("$accent", palette["accent"]))
+
+    choice = preferences.value("theme", "dark")
+    if choice not in ("system", "dark", "light"):
+        choice = "dark"
+    apply_theme(choice)
+
     def pixel_font(size):
         font = QFont()
         font.setPixelSize(size)
@@ -75,6 +101,7 @@ def main(argv=None, folder=None, on_ready=None):
         pixel_font=pixel_font,
         tab_bar=NativeTabBar,
         engine_missing_text=lambda error: f"IGA could not load Qt WebEngine ({error}).",
+        compact_navigation=True,
         lock_profile=lambda _app: None,  # QLockFile spans the entire desktop session.
     )
     view = browser.build(window, host, initial_url=address)
@@ -100,13 +127,36 @@ def main(argv=None, folder=None, on_ready=None):
         action.setChecked(window.settings[key])
         action.toggled.connect(lambda checked, key=key: save(key, checked))
         settings.addAction(action)
+    themes = settings.addMenu("Appearance")
+
+    def appearance_option(parent, key, options, selected):
+        group = QActionGroup(parent)
+        group.setExclusive(True)
+
+        def change(value):
+            preferences.setValue(key, value)
+            preferences.sync()
+            apply_theme(preferences.value("theme", choice))
+            view.recolour()
+
+        for value, label in options:
+            action = parent.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(value == selected)
+            group.addAction(action)
+            action.triggered.connect(lambda _checked, value=value: change(value))
+
+    appearance_option(themes, "theme", (("system", "Follow system"), ("dark", "Dark"), ("light", "Light")), choice)
+    appearance_option(themes.addMenu("Accent colour"), "accent",
+                      (("rose", "Ace pink"), ("amber", "Amber"), ("cyan", "Cyan")),
+                      preferences.value("accent", "rose"))
     tools_menu = menu.addMenu("Developer")
     inspect_action = tools_menu.addAction("Developer Tools")
     inspect_action.setShortcut(QKeySequence("Ctrl+Shift+I"))
     inspect_action.triggered.connect(lambda: view.open_devtools())
     wsl.add_menu(window, menu)
     app.setAttribute(Qt.ApplicationAttribute.AA_DontShowIconsInMenus, False)
-    window.resize(1060, 690)
+    window.resize(880, 620)
     window.show()
     if on_ready:
         on_ready(app, window)
