@@ -24,8 +24,9 @@ python launcher.py --smoke-test
 ## Development builds
 
 [Desktop CI](https://github.com/AceMedia/iga-browser/actions) runs the same unit tests and real browser smoke
-on Linux x64, Windows x64, Apple Silicon and Intel macOS. Native CI bundles are development builds.
-The Windows bundle is unsigned. The macOS app is ad-hoc signed by the build and has no notarisation.
+on Linux x64, Windows x64, Apple Silicon and Intel macOS. Linux and macOS CI bundles are development builds. The macOS app is ad-hoc signed by the build and has no notarisation.
+The Windows development ZIP installs the tested wheel into a local virtual environment using Python 3.12 x64.
+The standalone Windows executable still needs a packaging fix.
 
 ## AIO and Ace OS
 

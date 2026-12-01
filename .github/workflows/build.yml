@@ -42,12 +42,14 @@ jobs:
           python launcher.py --smoke-test
           python -m build
       - name: Build native bundle
+        if: runner.os != 'Windows'
         shell: bash
         run: |
           windowed=()
           if [[ "$RUNNER_OS" != Linux ]]; then windowed=(--windowed); fi
           python -m PyInstaller --noconfirm --onedir "${windowed[@]}" --name IGA             --osx-bundle-identifier ninja.acemedia.iga launcher.py
       - name: Smoke test bundled browser and package artifact
+        if: runner.os != 'Windows'
         shell: bash
         run: |
           case "$RUNNER_OS" in
@@ -59,11 +61,22 @@ jobs:
               dist/IGA.app/Contents/MacOS/IGA --smoke-test
               ditto -c -k --keepParent dist/IGA.app dist/IGA-${{ matrix.target }}.zip
               ;;
-            Windows)
-              python -c "import subprocess; subprocess.run(['dist/IGA/IGA.exe', '--smoke-test'], check=True)"
-              tar -a -cf dist/IGA-windows-x64.zip -C dist IGA
-              ;;
           esac
+      - name: Test clean Windows wheel install and package it
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $wheel = Get-ChildItem dist/*.whl | Select-Object -First 1
+          python -m venv "$env:RUNNER_TEMP/iga-wheel"
+          $python = "$env:RUNNER_TEMP/iga-wheel/Scripts/python.exe"
+          & $python -m pip install $wheel.FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location $env:RUNNER_TEMP
+          try {
+            & $python -m iga_browser.smoke
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally { Pop-Location }
+          Compress-Archive -Path $wheel.FullName, packaging/windows/*.cmd, packaging/windows/README.txt -DestinationPath dist/IGA-windows-x64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: IGA-${{ matrix.target }}

@@ -46,3 +46,7 @@ def run():
             return main([f"http://127.0.0.1:{server.server_port}/"], folder=directory, on_ready=setup)
         finally:
             server.shutdown()
+
+
+if __name__ == "__main__":
+    raise SystemExit(run())
