@@ -532,9 +532,9 @@ def start_page(bookmarks, colours, icons=None):
                     f"<span class='addr'>{html.escape(url)}</span></li>")
     marks = f"<ul>{''.join(rows)}</ul>" if rows else \
         "<p class='muted'>No bookmarks yet. Open a page and press Bookmark to keep it here.</p>"
-    body = (f"<h1>IGA</h1>{marks}<p class='muted'>IGA is part of the uConsole Ops app. It loads only what you ask "
+    body = (f"<h1>IGA</h1>{marks}<p class='muted'>IGA loads only what you ask "
             f"for. Click the current page's tab, or press Ctrl+L, to type an address. Escape goes back one step at a "
-            f"time: from a page to the address, from the address to the app's row of tabs.</p>")
+            f"time: from a page to the address, from the address to the browser controls.</p>")
     return _page("Start", body, colours)
 
 

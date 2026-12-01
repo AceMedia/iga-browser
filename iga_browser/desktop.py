@@ -8,7 +8,7 @@ from . import browser, pixelicon
 
 def main(argv=None, folder=None, on_ready=None):
     from PyQt6.QtCore import QLockFile, QSettings, QStandardPaths, Qt
-    from PyQt6.QtGui import QAction, QFont
+    from PyQt6.QtGui import QAction, QFont, QKeySequence, QShortcut
     from PyQt6.QtWidgets import QApplication, QMainWindow, QTabBar
 
     args = list(sys.argv[1:] if argv is None else argv)
@@ -50,15 +50,15 @@ def main(argv=None, folder=None, on_ready=None):
     window = Window()
     window.setWindowTitle("IGA Browser")
     window.settings = load_settings()
-    palette = {"bg": "#101521", "panel": "#1c2640", "text": "#ffffff", "muted": "#adb8cf",
-               "border": "#33446a", "accent": "#ff477e"}
+    palette = {"bg": "#1c1a20", "panel": "#24212a", "text": "#f0ebf1", "muted": "#b0a9b6",
+               "border": "#3a3540", "accent": "#ff799e"}
     app.setStyleSheet("""
-        QMainWindow, QMenuBar, QMenu, QStatusBar { background: #101521; color: #fff; }
-        QWidget#igatabs, QFrame#igapanel, QTabBar::tab { background: #1c2640; color: #fff; }
-        QTabBar::tab:selected, QPushButton:hover { background: #33446a; }
-        QPushButton { background: #1c2640; color: #fff; border: 1px solid #33446a; }
-        QPushButton:focus, QLineEdit:focus { border: 1px solid #ff477e; }
-        QLineEdit, QListWidget { background: #101521; color: #fff; }
+        QMainWindow, QMenuBar, QMenu, QStatusBar { background: #1c1a20; color: #fff; }
+        QWidget#igatabs, QFrame#igapanel, QTabBar::tab { background: #24212a; color: #fff; }
+        QTabBar::tab:selected, QPushButton:hover { background: #3a3540; }
+        QPushButton { background: #24212a; color: #fff; border: 1px solid #3a3540; }
+        QPushButton:focus, QLineEdit:focus { border: 1px solid #ff799e; }
+        QLineEdit, QListWidget { background: #1c1a20; color: #fff; }
     """)
     def pixel_font(size):
         font = QFont()
@@ -77,6 +77,8 @@ def main(argv=None, folder=None, on_ready=None):
     )
     view = browser.build(window, host, initial_url=address)
     window.setCentralWidget(view)
+    escape = QShortcut(QKeySequence(Qt.Key.Key_Escape), window)
+    escape.activated.connect(lambda: view.escape_do(view.escape_plan()))
     window.say = lambda text: window.statusBar().showMessage(text, 4500)
     settings = window.menuBar().addMenu("Settings")
 
