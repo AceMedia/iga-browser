@@ -9,6 +9,10 @@ from .desktop import main
 
 
 class Fixture(BaseHTTPRequestHandler):
+    def log_message(self, _format, *_args):
+        # Windows GUI launchers have no stderr stream.
+        pass
+
     def do_GET(self):
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
