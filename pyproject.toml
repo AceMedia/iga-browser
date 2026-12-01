@@ -19,3 +19,6 @@ iga-browser = "iga_browser.desktop:main"
 
 [tool.setuptools]
 packages = ["iga_browser"]
+
+[tool.setuptools.package-data]
+iga_browser = ["fonts/*.ttf", "fonts/*.txt"]

@@ -7,8 +7,8 @@ from . import browser, chrome, pixelicon, wsl
 
 
 def main(argv=None, folder=None, on_ready=None):
-    from PyQt6.QtCore import QLockFile, QSettings, QStandardPaths, Qt
-    from PyQt6.QtGui import QAction, QActionGroup, QFont, QKeySequence, QShortcut
+    from PyQt6.QtCore import QLockFile, QSettings, QSize, QStandardPaths, Qt
+    from PyQt6.QtGui import QAction, QActionGroup, QFont, QFontDatabase, QKeySequence, QShortcut
     from PyQt6.QtWidgets import QApplication, QMainWindow, QTabBar
 
     args = list(sys.argv[1:] if argv is None else argv)
@@ -22,6 +22,10 @@ def main(argv=None, folder=None, on_ready=None):
     app.setOrganizationName("AceMedia")
     app.setApplicationName("IGA Browser")
     app.setDesktopFileName("ninja.acemedia.iga")
+    fonts = Path(__file__).resolve().parent / "fonts"
+    for name in ("BricolageGrotesque.ttf", "PressStart2P-Regular.ttf"):
+        QFontDatabase.addApplicationFont(str(fonts / name))
+    app.setFont(QFont("Bricolage Grotesque", 11))
     if folder is None:
         folder = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
     folder = Path(folder)
@@ -39,6 +43,9 @@ def main(argv=None, folder=None, on_ready=None):
                 for key, default in browser.DEFAULTS.items()}
 
     class NativeTabBar(QTabBar):
+        def minimumSizeHint(self):
+            return QSize(0, super().minimumSizeHint().height())
+
         def inset(self):
             return 0
 
@@ -76,7 +83,7 @@ def main(argv=None, folder=None, on_ready=None):
             QTabBar::tab:selected, QPushButton:hover { background: $border; }
             QPushButton { background: $panel; color: $text; border: 1px solid $border; }
             QFrame#igaCaption { background: $panel; border-bottom: 1px solid $accent; }
-            QLabel#igaCaptionTitle { color: $accent; font-family: Consolas, monospace; font-weight: bold; }
+            QLabel#igaCaptionTitle { color: $accent; font-family: "Press Start 2P", Consolas, monospace; font-size: 9px; }
             QPushButton:focus, QLineEdit:focus { border: 1px solid $accent; }
             QLineEdit, QListWidget { background: $bg; color: $text; }
         """.replace("$bg", palette["bg"]).replace("$text", palette["text"])

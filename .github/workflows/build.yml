@@ -47,7 +47,7 @@ jobs:
         run: |
           windowed=()
           if [[ "$RUNNER_OS" != Linux ]]; then windowed=(--windowed); fi
-          python -m PyInstaller --noconfirm --onedir "${windowed[@]}" --name IGA             --osx-bundle-identifier ninja.acemedia.iga launcher.py
+          python -m PyInstaller --noconfirm --onedir "${windowed[@]}" --collect-data iga_browser --name IGA --osx-bundle-identifier ninja.acemedia.iga launcher.py
       - name: Smoke test bundled browser and package artifact
         if: runner.os != 'Windows'
         shell: bash
