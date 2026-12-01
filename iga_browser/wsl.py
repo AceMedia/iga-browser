@@ -27,7 +27,7 @@ def installed_distributions():
     return tuple(sorted(found, key=str.casefold))
 
 
-def add_menu(window):
+def add_menu(window, menu_bar):
     distributions = installed_distributions()
     system = os.environ.get("SystemRoot")
     if not distributions or not system:
@@ -39,7 +39,7 @@ def add_menu(window):
     from PyQt6.QtCore import QProcess, Qt
     from PyQt6.QtWidgets import QMessageBox
 
-    menu = window.menuBar().addMenu("WSL")
+    menu = menu_bar.addMenu("WSL")
 
     def launch(name):
         if getattr(window, "_iga_wsl_process", None) is not None:
@@ -58,14 +58,16 @@ def add_menu(window):
                 detail.setWindowTitle("IGA in WSL")
                 detail.setTextFormat(Qt.TextFormat.PlainText)
                 detail.setText(f"Could not run Linux IGA in {name}. Check that WSLg is available and "
-                               "iga-browser is installed on that distribution’s PATH.")
+                               "Linux IGA is installed in that distribution.")
                 detail.exec()
 
         process.finished.connect(lambda status, _exit: finished(status == 0))
         process.errorOccurred.connect(
             lambda error: finished(False) if error == QProcess.ProcessError.FailedToStart else None
         )
-        process.start(str(executable), ["--distribution", name, "--exec", "iga-browser"])
+        # wsl.exe --exec does not read the user's login profile.
+        launch_linux = 'if command -v iga-browser >/dev/null 2>&1; then exec iga-browser; fi; exec "$HOME/.local/bin/iga-browser"'
+        process.start(str(executable), ["--distribution", name, "--exec", "/bin/sh", "-c", launch_linux])
 
     for name in distributions:
         action = menu.addAction(name.replace("&", "&&"))

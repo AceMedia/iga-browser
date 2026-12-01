@@ -30,7 +30,7 @@ runtime, creates a Start menu shortcut and supports uninstalling from Windows Se
 are unsigned. No separate Python installation is needed.
 
 When Windows has a registered WSL 2 distribution, the **WSL** menu can open Linux IGA in it. This needs WSLg
-and an `iga-browser` executable on that distribution’s PATH. The Windows and Linux editions use separate
+and Linux IGA in that distribution. IGA looks on the distro’s PATH and then in `~/.local/bin`. The Windows and Linux editions use separate
 profiles. IGA never installs or starts a distribution automatically. See [Microsoft’s WSLg setup](https://learn.microsoft.com/en-us/windows/wsl/tutorials/gui-apps).
 
 
@@ -47,3 +47,8 @@ IGA source retains the original MIT licence. Qt, PyQt and Chromium retain their 
 PyQt and PyQt-WebEngine are available under GPL v3 or Riverbank's commercial licence. See
 [Riverbank licensing](https://www.riverbankcomputing.com/software/pyqtwebengine/intro) and
 [Qt WebEngine licensing](https://doc.qt.io/qt-6/qtwebengine-licensing.html) before redistributing binaries.
+
+### Developer tools
+
+Open **Developer → Developer Tools** or press **Ctrl+Shift+I** to inspect the current tab in a separate
+window using Qt WebEngine’s bundled Chromium DevTools. It attaches locally inside the application.

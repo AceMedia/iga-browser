@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import browser, pixelicon, wsl
+from . import browser, chrome, pixelicon, wsl
 
 
 def main(argv=None, folder=None, on_ready=None):
@@ -57,6 +57,8 @@ def main(argv=None, folder=None, on_ready=None):
         QWidget#igatabs, QFrame#igapanel, QTabBar::tab { background: #24212a; color: #fff; }
         QTabBar::tab:selected, QPushButton:hover { background: #3a3540; }
         QPushButton { background: #24212a; color: #fff; border: 1px solid #3a3540; }
+        QFrame#igaCaption { background: #24212a; border-bottom: 1px solid #ff799e; }
+        QLabel#igaCaptionTitle { color: #ffb2c6; font-family: Consolas, monospace; font-weight: bold; }
         QPushButton:focus, QLineEdit:focus { border: 1px solid #ff799e; }
         QLineEdit, QListWidget { background: #1c1a20; color: #fff; }
     """)
@@ -80,7 +82,9 @@ def main(argv=None, folder=None, on_ready=None):
     escape = QShortcut(QKeySequence(Qt.Key.Key_Escape), window)
     escape.activated.connect(lambda: view.escape_do(view.escape_plan()))
     window.say = lambda text: window.statusBar().showMessage(text, 4500)
-    settings = window.menuBar().addMenu("Settings")
+    menu = chrome.build_menu_bar(window)
+    window.statusBar().setSizeGripEnabled(True)
+    settings = menu.addMenu("Settings")
 
     def save(key, checked):
         preferences.setValue(key, checked)
@@ -96,7 +100,11 @@ def main(argv=None, folder=None, on_ready=None):
         action.setChecked(window.settings[key])
         action.toggled.connect(lambda checked, key=key: save(key, checked))
         settings.addAction(action)
-    wsl.add_menu(window)
+    tools_menu = menu.addMenu("Developer")
+    inspect_action = tools_menu.addAction("Developer Tools")
+    inspect_action.setShortcut(QKeySequence("Ctrl+Shift+I"))
+    inspect_action.triggered.connect(lambda: view.open_devtools())
+    wsl.add_menu(window, menu)
     app.setAttribute(Qt.ApplicationAttribute.AA_DontShowIconsInMenus, False)
     window.resize(1060, 690)
     window.show()

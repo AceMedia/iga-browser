@@ -1032,6 +1032,7 @@ def build(win, host, initial_url=None):
                 QTimer.singleShot(0, st["relayout"])
 
     page = Page()
+    page.open_devtools = lambda: None
     outer = QVBoxLayout(page)
     outer.setContentsMargins(0, 0, 0, 0)                # edge to edge: the page gets every pixel
     outer.setSpacing(0)
@@ -1727,6 +1728,27 @@ def build(win, host, initial_url=None):
                 return
             if kind is not None:
                 show_own(pid, "notice", "Not loaded", load_error_text(kind), shown=url)
+
+        def open_devtools():
+            view = current()
+            if view is None:
+                return
+            inspected = view.page()
+            existing = inspected.devToolsPage()
+            if existing is not None and existing.parent() is not None:
+                existing.parent().show()
+                existing.parent().raise_()
+                return
+            tools = QWebEngineView(page)
+            tools.setWindowFlag(Qt.WindowType.Window)
+            tools.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            tools.setWindowTitle("IGA Developer Tools")
+            tools.resize(1000, 680)
+            tools.setPage(QWebEnginePage(profile, tools))
+            inspected.setDevToolsPage(tools.page())
+            tools.show()
+
+        page.open_devtools = open_devtools
 
         def open_page(blank=False, url=None):
             pid, why = pages.open()
