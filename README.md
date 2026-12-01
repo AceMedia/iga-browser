@@ -25,8 +25,14 @@ python launcher.py --smoke-test
 
 [Desktop CI](https://github.com/AceMedia/iga-browser/actions) runs the same unit tests and real browser smoke
 on Linux x64, Windows x64, Apple Silicon and Intel macOS. Linux and macOS CI bundles are development builds. The macOS app is ad-hoc signed by the build and has no notarisation.
-The Windows development ZIP installs the tested wheel into a local virtual environment using Python 3.12 x64.
-The standalone Windows executable still needs a packaging fix.
+On Windows x64, run `IGA-Setup-windows-x64.exe` from the CI artifact. This per-user installer includes the
+runtime, creates a Start menu shortcut and supports uninstalling from Windows Settings. Development installers
+are unsigned. No separate Python installation is needed.
+
+When Windows has a registered WSL 2 distribution, the **WSL** menu can open Linux IGA in it. This needs WSLg
+and an `iga-browser` executable on that distribution’s PATH. The Windows and Linux editions use separate
+profiles. IGA never installs or starts a distribution automatically. See [Microsoft’s WSLg setup](https://learn.microsoft.com/en-us/windows/wsl/tutorials/gui-apps).
+
 
 ## AIO and Ace OS
 

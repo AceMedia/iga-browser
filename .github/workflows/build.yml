@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ runner.os == 'Windows' && '3.13' || '3.12' }}
       - name: Install Linux runtime libraries
         if: runner.os == 'Linux'
         run: |
@@ -62,27 +62,21 @@ jobs:
               ditto -c -k --keepParent dist/IGA.app dist/IGA-${{ matrix.target }}.zip
               ;;
           esac
-      - name: Test clean Windows wheel install and package it
+      - name: Build the Windows installer
         if: runner.os == 'Windows'
         shell: pwsh
-        run: |
-          $wheel = Get-ChildItem dist/*.whl | Select-Object -First 1
-          python -m venv "$env:RUNNER_TEMP/iga-wheel"
-          $python = "$env:RUNNER_TEMP/iga-wheel/Scripts/python.exe"
-          & $python -m pip install $wheel.FullName
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Push-Location $env:RUNNER_TEMP
-          try {
-            & $python -m iga_browser.smoke
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } finally { Pop-Location }
-          Compress-Archive -Path $wheel.FullName, packaging/windows/*.cmd, packaging/windows/README.txt -DestinationPath dist/IGA-windows-x64.zip
+        run: ./packaging/windows/build.ps1
+      - name: Test Windows installation, real browsing and uninstall
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./packaging/windows/test-installer.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: IGA-${{ matrix.target }}
           path: |
             dist/IGA-*.zip
             dist/IGA-*.tar.gz
+            dist/IGA-Setup-*.exe
             dist/*.whl
           if-no-files-found: error
           retention-days: 14

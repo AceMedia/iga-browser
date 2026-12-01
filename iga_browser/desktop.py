@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import browser, pixelicon
+from . import browser, pixelicon, wsl
 
 
 def main(argv=None, folder=None, on_ready=None):
@@ -96,6 +96,7 @@ def main(argv=None, folder=None, on_ready=None):
         action.setChecked(window.settings[key])
         action.toggled.connect(lambda checked, key=key: save(key, checked))
         settings.addAction(action)
+    wsl.add_menu(window)
     app.setAttribute(Qt.ApplicationAttribute.AA_DontShowIconsInMenus, False)
     window.resize(1060, 690)
     window.show()
