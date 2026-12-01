@@ -1,0 +1,75 @@
+name: Desktop builds
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and smoke · ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x64, runner: ubuntu-22.04 }
+          - { target: windows-x64, runner: windows-2022 }
+          - { target: macos-arm64, runner: macos-15 }
+          - { target: macos-x64, runner: macos-15-intel }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Linux runtime libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libegl1 libgl1 libnss3 libasound2 libxkbcommon0 libxcb-cursor0
+      - name: Install Python dependencies
+        run: python -m pip install ".[bundle]"
+      - name: Run shared tests
+        run: python -m unittest discover -s tests -v
+      - name: Build and test package
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then export QT_QPA_PLATFORM=offscreen; fi
+          python launcher.py --smoke-test
+          python -m build
+      - name: Build native bundle
+        shell: bash
+        run: |
+          windowed=()
+          if [[ "$RUNNER_OS" != Linux ]]; then windowed=(--windowed); fi
+          python -m PyInstaller --noconfirm --onedir "${windowed[@]}" --name IGA             --osx-bundle-identifier ninja.acemedia.iga launcher.py
+      - name: Smoke test bundled browser and package artifact
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux)
+              QT_QPA_PLATFORM=offscreen dist/IGA/IGA --smoke-test
+              tar -czf dist/IGA-linux-x64.tar.gz -C dist IGA
+              ;;
+            macOS)
+              dist/IGA.app/Contents/MacOS/IGA --smoke-test
+              ditto -c -k --keepParent dist/IGA.app dist/IGA-${{ matrix.target }}.zip
+              ;;
+            Windows)
+              python -c "import subprocess; subprocess.run(['dist/IGA/IGA.exe', '--smoke-test'], check=True)"
+              tar -a -cf dist/IGA-windows-x64.zip -C dist IGA
+              ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IGA-${{ matrix.target }}
+          path: |
+            dist/IGA-*.zip
+            dist/IGA-*.tar.gz
+            dist/*.whl
+          if-no-files-found: error
+          retention-days: 14
