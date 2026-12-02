@@ -13,7 +13,7 @@ RELEASES = "https://github.com/AceMedia/iga-browser/releases"
 FEED = "https://api.github.com/repos/AceMedia/iga-browser/releases?per_page=10"
 WINDOWS_FEED = "https://iga.acemedia.ninja/updates.json"
 TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)(?:-preview\.(\d+))?")
-CURRENT = "v0.1.0-preview.4"
+CURRENT = "v0.1.0-preview.5"
 WINDOWS_SETUP = "IGA-Setup-windows-x64.exe"
 MAX_SETUP_BYTES = 500 * 1024 * 1024
 

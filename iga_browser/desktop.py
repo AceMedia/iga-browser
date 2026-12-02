@@ -137,6 +137,7 @@ def main(argv=None, folder=None, on_ready=None):
         tab_bar=NativeTabBar,
         engine_missing_text=lambda error: f"IGA could not load Qt WebEngine ({error}).",
         compact_navigation=True,
+        window_shortcuts=True,
         lock_profile=lambda _app: None,  # QLockFile spans the entire desktop session.
     )
     view = browser.build(window, host, initial_url=address)

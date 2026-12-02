@@ -253,7 +253,8 @@ def page_keeps(escape, function_key, ctrl, alt, meta):
 
 # IGA's own keys. Every one has Ctrl or Alt, so none clashes with the main window's shortcuts (single letters,
 # Shift+letter, the numbers, F1 to F6, F11, Escape and Tab).
-SHORTCUTS = (("Ctrl+L", "address"), ("Ctrl+T", "new"), ("Ctrl+W", "close"), ("Ctrl+Tab", "next"),
+SHORTCUTS = (("Ctrl+L", "address"), ("Ctrl+T", "new"), ("Ctrl+W", "close"),
+             ("Ctrl+Shift+T", "reopen"), ("Ctrl+Tab", "next"),
              ("Ctrl+Shift+Tab", "previous"), ("Ctrl+R", "reload"), ("Ctrl+F", "find"), ("Ctrl++", "zoom_in"),
              ("Ctrl+=", "zoom_in"), ("Ctrl+-", "zoom_out"), ("Ctrl+0", "zoom_reset"), ("Alt+Left", "back"),
              ("Alt+Right", "forward"))
@@ -270,6 +271,8 @@ def key_action(key, ctrl=False, shift=False, alt=False):
         return "previous"
     if key == "Tab":
         return "next"
+    if shift and key.upper() == "T":
+        return "reopen"
     return {"L": "address", "T": "new", "W": "close", "R": "reload", "F": "find", "+": "zoom_in", "=": "zoom_in",
             "-": "zoom_out", "0": "zoom_reset"}.get(key.upper() if len(key) == 1 else key)
 
@@ -799,7 +802,8 @@ ICON_WORDS = {"back": "Back (Alt+Left)", "forward": "Forward (Alt+Right)", "relo
 
 
 # ---- panels: IGA's own, non-modal, dropping under the row in place of stock dialogs and menus
-MENU_ITEMS = (("new", "New page  Ctrl+T"), ("close_page", "Close page  Ctrl+W"), ("start", "Start page"),
+MENU_ITEMS = (("new", "New page  Ctrl+T"), ("close_page", "Close page  Ctrl+W"),
+              ("reopen", "Reopen last page  Ctrl+Shift+T"), ("start", "Start page"),
               ("bookmarks", "Bookmarks"), ("downloads", "Downloads"), ("find", "Find in page  Ctrl+F"),
               ("zoom_in", "Zoom in  Ctrl++"), ("zoom_out", "Zoom out  Ctrl+-"), ("zoom_reset", "Zoom reset  Ctrl+0"),
               ("clear", "Clear data now"), ("close", "Close menu"))
@@ -1659,7 +1663,7 @@ def build(win, host, initial_url=None):
 
             def chosen(bid, *_):
                 close_panel()
-                {"new": lambda: (open_page(), arrive()), "close_page": lambda: close_page(),
+                {"new": lambda: (open_page(), arrive()), "close_page": lambda: close_page(), "reopen": reopen_page,
                  "start": lambda: show_own(pages.current, "start"), "bookmarks": manage_bookmarks,
                  "downloads": downloads_list, "find": open_find, "zoom_in": lambda: zoom(1),
                  "zoom_out": lambda: zoom(-1), "zoom_reset": lambda: zoom(0), "clear": clear_now,
@@ -1838,7 +1842,10 @@ def build(win, host, initial_url=None):
             at = pages.index(pid)
             fresh = pages.close(pid)
             view = st["views"].pop(pid)
-            st["info"].pop(pid, None)
+            closed = st["info"].pop(pid, {})
+            address = external_address(view.url().toString()) if not closed.get("own") else None
+            if address:
+                st["last_closed_page"] = address
             holder = st["holders"].pop(pid, None)
             if top.parent() is holder:
                 top.setParent(page)                 # kept: it moves to the next current page
@@ -1854,6 +1861,14 @@ def build(win, host, initial_url=None):
                 make_view(fresh)
                 show_own(fresh, "start")
             choose(pages.current)
+
+        def reopen_page():
+            address = st.get("last_closed_page")
+            if not address:
+                message("There is no recently closed web page in this session.")
+            elif open_page(url=address) is not None:
+                st.pop("last_closed_page", None)
+                arrive()
 
         def close_caption_tab(index):
             if 0 <= index < len(pages.order):
@@ -1969,6 +1984,7 @@ def build(win, host, initial_url=None):
             show_panel(panel_spec("clear"), pressed)
 
         def clear_data():
+            st.pop("last_closed_page", None)
             for call in (lambda: profile.clearHttpCache(), lambda: profile.cookieStore().deleteAllCookies(),
                          lambda: profile.clearAllVisitedLinks()):
                 try:
@@ -2129,6 +2145,7 @@ def build(win, host, initial_url=None):
             "address": expand,
             "new": lambda: (open_page(), arrive()),
             "close": lambda: close_page(),
+            "reopen": reopen_page,
             "next": lambda: choose(pages.step(1)),
             "previous": lambda: choose(pages.step(-1)),
             "reload": lambda: act("reload"),
@@ -2139,11 +2156,11 @@ def build(win, host, initial_url=None):
             "back": lambda: act("back"),
             "forward": lambda: act("forward"),
         })
-        # Parented to the tab's top widget and live wherever the keyboard is inside it (the address field, a
-        # button, a panel, or Chromium's own widget inside a view), and nowhere else: not on another tab.
+        context = (Qt.ShortcutContext.WindowShortcut if getattr(host, "window_shortcuts", False)
+                   else Qt.ShortcutContext.WidgetWithChildrenShortcut)
         for seq, what in SHORTCUTS:
             sc = QShortcut(QKeySequence(seq), page)
-            sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            sc.setContext(context)
             sc.activated.connect(st["actions"][what])
             st.setdefault("shortcuts", []).append(sc)
 

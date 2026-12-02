@@ -5,9 +5,9 @@ function Run-Checked($Program, $Arguments) {
     if ($process.ExitCode) { throw "$Program exited with code $($process.ExitCode)" }
 }
 $setup = (Resolve-Path "dist/IGA-Setup-windows-x64.exe").Path
-$previousSetup = Join-Path $env:RUNNER_TEMP "IGA-Preview-3.exe"
-$previousRelease = "https://github.com/AceMedia/iga-browser/releases/download/v0.1.0-preview.3"
-$previousDigest = "9e1f034ef9a4b50a31035cc813052e2baf43a88baef651645e80ce84dd2b699a"
+$previousSetup = Join-Path $env:RUNNER_TEMP "IGA-Preview-4.exe"
+$previousRelease = "https://github.com/AceMedia/iga-browser/releases/download/v0.1.0-preview.4"
+$previousDigest = "c197562430bb5f1ed9b470fc9b9f2395f47ac0080f6c0a5b470c3cdd41f5d0cc"
 $expectedVersion = python -c "from iga_browser.updates import CURRENT; print(CURRENT.removeprefix('v'))"
 if ($LASTEXITCODE -ne 0) { throw "Could not read the candidate version." }
 $setupArguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$destination`""

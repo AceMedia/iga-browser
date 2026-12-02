@@ -4,6 +4,10 @@ from iga_browser import browser
 
 
 class BrowserTests(unittest.TestCase):
+    def test_shift_control_t_reopens_rather_than_opening_a_blank_page(self):
+        self.assertEqual(browser.key_action("T", ctrl=True, shift=True), "reopen")
+        self.assertEqual(browser.key_action("T", ctrl=True), "new")
+
     def test_private_profile_is_default(self):
         self.assertFalse(browser.use_disk_profile(browser.settings_from({})))
         self.assertTrue(browser.use_disk_profile(browser.settings_from({"iga_keep_site_data": True})))

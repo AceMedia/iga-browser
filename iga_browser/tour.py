@@ -2,7 +2,8 @@
 
 STEPS = (
     ("Get around", "Press Ctrl+L to type an address. Use Ctrl+T to open a page, Ctrl+W to close it "
-     "and Ctrl+Tab to switch between pages. IGA keeps up to four pages open."),
+     "and Ctrl+Tab to switch between pages. Ctrl+Shift+T reopens the last closed web page in this session. "
+     "IGA keeps up to four pages open."),
     ("Make the start page yours", "Use the bookmark icon to keep a useful page. Your bookmarks "
      "appear on the local start page and stay available between sessions."),
     ("Choose what stays", "Use Settings to decide whether to keep site logins and history. "
