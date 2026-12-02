@@ -61,7 +61,8 @@ def add_menu(window, menu_bar):
                                "Linux IGA is installed in that distribution.")
                 detail.exec()
 
-        process.finished.connect(lambda status, _exit: finished(status == 0))
+        process.finished.connect(
+            lambda code, status: finished(code == 0 and status == QProcess.ExitStatus.NormalExit))
         process.errorOccurred.connect(
             lambda error: finished(False) if error == QProcess.ProcessError.FailedToStart else None
         )

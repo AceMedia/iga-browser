@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "A small Chromium browser for the desktop and the uConsole"
 requires-python = ">=3.11"
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 dependencies = ["PyQt6>=6.9,<6.12", "PyQt6-WebEngine>=6.9,<6.12"]
 
 [project.optional-dependencies]

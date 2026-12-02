@@ -1008,7 +1008,7 @@ def build(win, host, initial_url=None):
     and fonts; only the web page itself is styled by the site. Every decision is a plain function above."""
     import shutil
     import time
-    from PyQt6.QtCore import QSize, Qt, QTimer, QUrl
+    from PyQt6.QtCore import QCoreApplication, QEvent, QSize, Qt, QTimer, QUrl
     from PyQt6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QPixmap, QShortcut
     from PyQt6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget,
                                  QProgressBar, QPushButton, QStackedWidget, QVBoxLayout, QWidget)
@@ -1074,6 +1074,7 @@ def build(win, host, initial_url=None):
     page.escape_do = lambda _step: None
     page.recolour = lambda: None
     page.stop = lambda: None
+    page.shutdown_engine = lambda: None
     page.set_row_hidden = lambda hidden: None
     page.arrive = lambda: None
     queued_urls = [initial_url] if initial_url else []
@@ -2164,6 +2165,12 @@ def build(win, host, initial_url=None):
             if prefs()["iga_clear_on_close"]:
                 clear_data()
 
+        def shutdown_engine():
+            # Qt requires the pages, including DevTools, to release the profile before its owner is destroyed.
+            for engine_page in page.findChildren(QWebEnginePage):
+                engine_page.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
         def recolour():
             for browser_view in st["views"].values():
                 tools_page = browser_view.page().devToolsPage()
@@ -2172,6 +2179,7 @@ def build(win, host, initial_url=None):
             refresh_start_pages()               # the app's own pages, never a site's
             relayout()
 
+        page.shutdown_engine = shutdown_engine
         page.escape_plan = escape_plan
         page.escape_do = escape_do
         page.recolour = recolour

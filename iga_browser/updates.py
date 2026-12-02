@@ -6,7 +6,7 @@ from urllib.request import Request, urlopen
 RELEASES = "https://github.com/AceMedia/iga-browser/releases"
 FEED = "https://api.github.com/repos/AceMedia/iga-browser/releases?per_page=10"
 TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)(?:-preview\.(\d+))?")
-CURRENT = "v0.1.0-preview.2"
+CURRENT = "v0.1.0-preview.3"
 
 
 def version(tag):
@@ -123,3 +123,4 @@ def add_menu(window, menu, preferences, folder, enabled=True):
     if enabled:
         QTimer.singleShot(15000, check_if_enabled)
         timer.start()
+    return help_menu

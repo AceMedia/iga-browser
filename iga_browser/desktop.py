@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import browser, chrome, pixelicon, tor_browser, updates, wsl
+from . import browser, chrome, pixelicon, tor_browser, tour, updates, wsl
 
 
 def main(argv=None, folder=None, on_ready=None):
@@ -59,9 +59,9 @@ def main(argv=None, folder=None, on_ready=None):
     window.setWindowTitle("IGA Browser")
     window.settings = load_settings()
     palettes = {
-        "dark": {"bg": "#1c1a20", "panel": "#24212a", "text": "#f0ebf1", "muted": "#b0a9b6",
+        "dark": {"bg": "#1c1a20", "card": "#24212a", "text": "#f0ebf1", "muted": "#b0a9b6",
                  "border": "#3a3540", "accent": "#ff799e"},
-        "light": {"bg": "#f6eff4", "panel": "#ffffff", "text": "#26212a", "muted": "#625b68",
+        "light": {"bg": "#f6eff4", "card": "#ffffff", "text": "#26212a", "muted": "#625b68",
                   "border": "#cfc3ce", "accent": "#9c1444"},
     }
     palette = palettes["dark"].copy()
@@ -81,7 +81,14 @@ def main(argv=None, folder=None, on_ready=None):
         if hasattr(window, "recolour_caption"):
             window.recolour_caption(palette["accent"])
         app.setStyleSheet("""
-            QMainWindow, QMenuBar, QMenu, QStatusBar { background: $bg; color: $text; }
+            QMainWindow, QMenuBar, QMenu, QStatusBar, QDialog, QWizard {
+                background: $bg; color: $text;
+            }
+            QMenu { border: 1px solid $border; padding: 4px; }
+            QMenu::item { padding: 6px 22px 6px 12px; }
+            QMenu::item:selected, QMenuBar::item:selected { background: $panel; color: $accent; }
+            QWizard QLabel, QDialog QLabel { color: $text; }
+            QWizard QPushButton { padding: 5px 13px; border-bottom-width: 3px; }
             QWidget#igatabs, QFrame#igapanel, QTabBar::tab { background: $panel; color: $text; }
             QTabBar::tab:selected, QPushButton:hover { background: $border; }
             QPushButton { background: $panel; color: $text; border: 1px solid $border; }
@@ -100,7 +107,7 @@ def main(argv=None, folder=None, on_ready=None):
             QPushButton:focus, QLineEdit:focus { border: 1px solid $accent; }
             QLineEdit, QListWidget { background: $bg; color: $text; }
         """.replace("$bg", palette["bg"]).replace("$text", palette["text"])
-            .replace("$panel", palette["panel"]).replace("$border", palette["border"])
+            .replace("$panel", palette["card"]).replace("$border", palette["border"])
             .replace("$accent", palette["accent"]))
 
     choice = preferences.value("theme", "dark")
@@ -126,6 +133,7 @@ def main(argv=None, folder=None, on_ready=None):
     )
     view = browser.build(window, host, initial_url=address)
     window.setCentralWidget(view)
+    app.aboutToQuit.connect(lambda: view.shutdown_engine())
     escape = QShortcut(QKeySequence(Qt.Key.Key_Escape), window)
     escape.activated.connect(lambda: view.escape_do(view.escape_plan()))
     window.say = lambda text: window.statusBar().showMessage(text, 4500)
@@ -174,9 +182,12 @@ def main(argv=None, folder=None, on_ready=None):
     inspect_action = tools_menu.addAction("Developer Tools")
     inspect_action.setShortcut(QKeySequence("Ctrl+Shift+I"))
     inspect_action.triggered.connect(lambda: view.open_devtools())
+    window.addAction(inspect_action)
     wsl.add_menu(window, menu)
     tor_browser.add_menu(window, menu)
-    updates.add_menu(window, menu, preferences, folder, enabled=on_ready is None)
+    help_menu = updates.add_menu(window, menu, preferences, folder, enabled=on_ready is None)
+    tour_action = help_menu.addAction("Browser tour")
+    tour_action.triggered.connect(lambda: tour.open_tour(window))
     apply_theme(choice)
     app.setAttribute(Qt.ApplicationAttribute.AA_DontShowIconsInMenus, False)
     window.resize(880, 620)

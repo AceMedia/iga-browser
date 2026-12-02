@@ -1,0 +1,24 @@
+name: Bug report
+description: Report a reproducible problem in IGA Browser
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Release tag or commit
+      placeholder: v0.1.0-preview.2
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system, architecture and install method
+      placeholder: Windows 11 x64, native Preview 2 installer
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps, expected result and actual result
+      description: Remove private URLs, account details and browsing history before sharing logs or screenshots.
+    validations:
+      required: true

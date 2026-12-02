@@ -18,6 +18,7 @@ try {
     if (!(Test-Path $shortcut)) { throw "Start menu shortcut missing." }
     $registration = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AceMedia.IGABrowser_is1"
     if ($registration.Publisher -ne "AceMedia") { throw "Windows uninstall entry is missing the publisher." }
+    if (!(Test-Path "$destination/THIRD_PARTY_NOTICES.md")) { throw "Third-party notices missing." }
     foreach ($asset in @("caption-dark.png", "caption-light.png", "iga-icon.png")) {
         if (!(Test-Path "$destination/runtime/packages/iga_browser/art/$asset")) {
             throw "Installed artwork missing: $asset"

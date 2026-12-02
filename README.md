@@ -1,54 +1,60 @@
+<div align="center">
+
+<a href="https://iga.acemedia.ninja/">
+<picture>
+<source media="(prefers-color-scheme: light)" srcset="docs/img/iga-banner-light.png">
+<img alt="Ace IGA Browser. A small Chromium browser, private by default." src="docs/img/iga-banner-dark.png" width="100%">
+</picture>
+</a>
+
 # IGA Browser
 
-IGA is a small, private-by-default Chromium browser from AceMedia. It runs as an independent desktop app and
-provides the same browser widget to AIO on the uConsole. It starts locally, caps open pages at four, and asks
-for a download destination. Saved site logins and history are opt-in.
+[![Windows preview](https://img.shields.io/github/v/release/AceMedia/iga-browser?include_prereleases&style=flat-square&label=Windows%20preview&color=ff799e&labelColor=20151f)](https://github.com/AceMedia/iga-browser/releases)
+[![Desktop builds](https://github.com/AceMedia/iga-browser/actions/workflows/build.yml/badge.svg)](https://github.com/AceMedia/iga-browser/actions/workflows/build.yml)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-ff799e?style=flat-square&labelColor=20151f)](LICENSE)
+
+**[Download](https://iga.acemedia.ninja/#builds)** · **[Manual](https://github.com/AceMedia/iga-browser/wiki)** · **[Troubleshooting](https://github.com/AceMedia/iga-browser/wiki/Troubleshooting)** · **[Website](https://iga.acemedia.ninja/)**
+
+</div>
+
+---
+
+I built IGA so I could open a manual or follow a link on my uConsole while I had AIO running. It grew into a small Chromium browser I could also use on a desktop. It starts on a local page and only opens a website when you ask it to.
+
+## What you get
+
+| Feature | How it works |
+| --- | --- |
+| Private sessions | Session site data clears by default. You can opt in to keeping site data and history, and bookmarks stay available. |
+| Compact browsing | Up to four open pages, keyboard shortcuts, a download destination chooser and an option to turn page images off. |
+| Appearance | The desktop app has light, dark and system modes, with a choice of accent colours. |
+| Developer Tools | Open the Developer menu or press **Ctrl+Shift+I** to inspect the current desktop page with Chromium DevTools. |
+| Shared runtime | The same browser widget powers the standalone desktop app and the optional uConsole Ops tab. |
+
+## Install
+
+| Platform | Where to start |
+| --- | --- |
+| Windows x64 | Download the [Windows Preview 2 setup](https://github.com/AceMedia/iga-browser/releases/tag/v0.1.0-preview.2). It includes its runtime and installs per user. The preview is unsigned and Windows may show a warning. |
+| Linux x64 and macOS | Choose your architecture in [Desktop builds](https://github.com/AceMedia/iga-browser/actions/workflows/build.yml). These development artifacts require a GitHub sign-in. macOS builds are ad-hoc signed and await notarisation. |
+| WSL 2 | Install Linux IGA inside Ubuntu with WSLg. The native Windows app can then open it from its **WSL** menu. [WSL guide](https://github.com/AceMedia/iga-browser/wiki/Windows-and-WSL) |
+| uConsole and Ace OS | Enable the optional Browser feature in AIO or use the optional Ace OS package where available. [Integration guide](https://github.com/AceMedia/iga-browser/wiki/AIO-and-Ace-OS) |
 
 ## Run from source
 
-Use Python 3.11 or later in a virtual environment and run these commands from the checkout.
+Use Python 3.11 or later in a virtual environment.
 
 ```sh
 python -m pip install .
 python -m iga_browser
 ```
 
-Pass an HTTP or HTTPS URL after `python -m iga_browser` to open it on startup.
-To run the unit tests and a sandboxed WebEngine smoke against a local page:
+Pass one HTTP or HTTPS address after `python -m iga_browser` to open it on startup. See the [Development guide](https://github.com/AceMedia/iga-browser/wiki/Development) for tests and packaging.
 
-```sh
-python -m unittest discover -s tests
-python launcher.py --smoke-test
-```
+## Report a problem
 
-## Development builds
+Include your operating system and architecture, how you installed IGA, the release tag or commit, and the steps that reproduce it. Remove any private links, account names and browsing data from screenshots and logs. [Open an issue](https://github.com/AceMedia/iga-browser/issues/new/choose)
 
-[Desktop CI](https://github.com/AceMedia/iga-browser/actions) runs the same unit tests and real browser smoke
-on Linux x64, Windows x64, Apple Silicon and Intel macOS. Linux and macOS CI bundles are development builds. The macOS app is ad-hoc signed by the build and has no notarisation.
-On Windows x64, run `IGA-Setup-windows-x64.exe` from the CI artifact. This per-user installer includes the
-runtime, creates a Start menu shortcut and supports uninstalling from Windows Settings. Development installers
-are unsigned. No separate Python installation is needed.
+## Licence
 
-When Windows has a registered WSL 2 distribution, the **WSL** menu can open Linux IGA in it. This needs WSLg
-and Linux IGA in that distribution. IGA looks on the distro’s PATH and then in `~/.local/bin`. The Windows and Linux editions use separate
-profiles. IGA never installs or starts a distribution automatically. See [Microsoft’s WSLg setup](https://learn.microsoft.com/en-us/windows/wsl/tutorials/gui-apps).
-
-
-## AIO and Ace OS
-
-AIO imports the shared widget from a pinned source snapshot so offline archives and the Debian installer
-can run without fetching Python dependencies or a second Git repository. Its Linux adapter owns settings,
-uConsole navigation and profile locking. Consumers that only need the desktop browser can build the wheel
-and use its `iga-browser` entry point.
-
-## Licence and dependencies
-
-IGA source retains the original MIT licence. Qt, PyQt and Chromium retain their own licences and notices.
-PyQt and PyQt-WebEngine are available under GPL v3 or Riverbank's commercial licence. See
-[Riverbank licensing](https://www.riverbankcomputing.com/software/pyqtwebengine/intro) and
-[Qt WebEngine licensing](https://doc.qt.io/qt-6/qtwebengine-licensing.html) before redistributing binaries.
-
-### Developer tools
-
-Open **Developer → Developer Tools** or press **Ctrl+Shift+I** to inspect the current tab in a separate
-window using Qt WebEngine’s bundled Chromium DevTools. It attaches locally inside the application.
+IGA’s source keeps its original MIT licence and copyright notice. The bundled typefaces and browser dependencies retain their own terms. The Windows installer includes PyQt, Qt and Chromium components, so binary distribution has separate obligations. See the [MIT licence](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).

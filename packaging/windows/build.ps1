@@ -23,6 +23,7 @@ Assert-Command "Bundled Python dependencies"
 @("python$minor.zip", ".", "packages") | Set-Content -Encoding ascii "$runtime/python$minor._pth"
 Copy-Item "$root/launcher.py" "$runtime/launcher.py"
 Copy-Item "$root/LICENSE" "$payload/LICENSE.txt"
+Copy-Item "$root/THIRD_PARTY_NOTICES.md" "$payload/THIRD_PARTY_NOTICES.md"
 
 $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
 $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -39,6 +40,10 @@ cmd.exe /d /c $cmd
 Assert-Command "Windows launcher build"
 
 $iscc = "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe"
-if (!(Test-Path $iscc)) { throw "Install Inno Setup 6 before building." }
+if (!(Test-Path $iscc)) { throw "Install Inno Setup 6.6 or later before building." }
+$compiler = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($iscc)
+if ([version]::new($compiler.FileMajorPart, $compiler.FileMinorPart) -lt [version]"6.6") {
+    throw "Inno Setup 6.6 or later is required for light and dark setup styles."
+}
 & $iscc "/DIGAversion=$appVersion" "/DPayload=$payload" "/O$dist" "$PSScriptRoot/IGA.iss"
 Assert-Command "Inno Setup"

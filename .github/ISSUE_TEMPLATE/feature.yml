@@ -1,0 +1,15 @@
+name: Feature request
+description: Suggest an improvement to desktop IGA or the shared browser
+body:
+  - type: textarea
+    id: task
+    attributes:
+      label: What would you like to do?
+      description: Describe your workflow and where it falls short today.
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform or integration
+      placeholder: Windows, macOS, Linux, WSL, uConsole AIO or Ace OS
