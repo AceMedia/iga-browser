@@ -215,6 +215,19 @@ def main(argv=None, folder=None, on_ready=None):
             QTimer.singleShot(0, lambda: QMessageBox.warning(
                 window, "IGA update", "IGA could not finish the update. Check for updates to try again."))
 
+    def show_about():
+        about = QMessageBox(window)
+        about.setWindowTitle("About IGA")
+        about.setText(f"IGA {updates.CURRENT}")
+        about.setInformativeText("See what changed in this release.")
+        changelog = about.addButton("Open changelog", QMessageBox.ButtonRole.ActionRole)
+        about.addButton(QMessageBox.StandardButton.Close)
+        about.exec()
+        if about.clickedButton() is changelog:
+            view.open_external(updates.CHANGELOG)
+
+    about_action = help_menu.addAction("About IGA")
+    about_action.triggered.connect(show_about)
     tour_action = help_menu.addAction("Browser tour")
     tour_action.triggered.connect(lambda: tour.open_tour(window))
     apply_theme(choice)
