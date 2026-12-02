@@ -1,0 +1,106 @@
+<!doctype html>
+<!-- Graphics checks adapted from the Ace OS Device Capabilities page. -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>IGA browser graphics</title>
+<style>
+:root { color-scheme: dark light; font: 16px system-ui; accent-color: #ff9900; }
+body { max-width: 42rem; margin: 3rem auto; padding: 0 1rem; }
+h1 { border-bottom: 3px solid #ff9900; padding-bottom: .7rem; }
+li { padding: .7rem; border-bottom: 1px solid GrayText; overflow-wrap: anywhere; }
+button { font: inherit; padding: .5rem 1rem; }
+</style>
+<h1>Browser graphics</h1>
+<p>These checks run locally in this browser. A software pass confirms compatibility, but performance needs a separate test.</p>
+<button type="button" onclick="location.reload()">Run again</button>
+<ul aria-live="polite">
+<li id="webgpu">WebGPU · Checking</li>
+<li id="webgl2">WebGL 2 · Checking</li>
+<li id="webgl">WebGL 1 · Checking</li>
+</ul>
+<script>
+function checkGL(api) {
+    const gl = document.createElement('canvas').getContext(api);
+    if (!gl) return 'Unavailable in this browser session';
+    try {
+        const pixel = new Uint8Array(4);
+        gl.clearColor(1, 0, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+        if (gl.getError() !== gl.NO_ERROR || pixel.join(',') !== '255,0,0,255') {
+            throw new Error('Framebuffer readback differed from the expected pixel');
+        }
+        const debug = gl.getExtension('WEBGL_debug_renderer_info');
+        const renderer = debug && gl.getParameter(debug.UNMASKED_RENDERER_WEBGL);
+        if (!renderer) return 'Passed · Renderer undisclosed';
+        const software = /swiftshader|llvmpipe|softpipe|software|lavapipe|warp|basic render driver/i.test(renderer);
+        return 'Passed · ' + (software ? 'Software · ' : '') + renderer;
+    } finally {
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+    }
+}
+
+async function checkGPU() {
+    if (!isSecureContext) return 'Unavailable in this context · Use HTTPS or a trusted local origin';
+    if (!navigator.gpu) return 'Unavailable in this browser session';
+    const adapter = await navigator.gpu.requestAdapter();
+    if (!adapter) return 'No adapter available';
+    const device = await adapter.requestDevice();
+    try {
+        const storage = device.createBuffer({ size: 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+        const output = device.createBuffer({ size: 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+        const module = device.createShaderModule({
+            code: '@group(0) @binding(0) var<storage, read_write> result: array<u32>; @compute @workgroup_size(1) fn main() { result[0] = 42u; }'
+        });
+        const pipeline = await device.createComputePipelineAsync({
+            layout: 'auto', compute: { module, entryPoint: 'main' }
+        });
+        const group = device.createBindGroup({
+            layout: pipeline.getBindGroupLayout(0),
+            entries: [{ binding: 0, resource: { buffer: storage } }]
+        });
+        const encoder = device.createCommandEncoder();
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(0, group);
+        pass.dispatchWorkgroups(1);
+        pass.end();
+        encoder.copyBufferToBuffer(storage, 0, output, 0, 4);
+        device.queue.submit([encoder.finish()]);
+        await output.mapAsync(GPUMapMode.READ);
+        const value = new Uint32Array(output.getMappedRange())[0];
+        output.unmap();
+        if (value !== 42) throw new Error('Compute readback differed from the expected value');
+        const info = adapter.info;
+        const name = [info?.vendor, info?.architecture, info?.description].filter(Boolean).join(' / ');
+        const fallback = info?.isFallbackAdapter ?? adapter.isFallbackAdapter;
+        return 'Passed · ' + (fallback ? 'Fallback adapter · ' : '') + (name || 'Adapter details undisclosed');
+    } finally {
+        device.destroy();
+    }
+}
+
+async function report(id, label, check) {
+    let timer;
+    try {
+        const deadline = new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('Check timed out')), 8000);
+        });
+        const result = await Promise.race([Promise.resolve().then(check), deadline]);
+        document.getElementById(id).textContent = label + ' · ' + result;
+    } catch (error) {
+        document.getElementById(id).textContent = label + ' · Failed · ' + error.message;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+Promise.all([
+    report('webgl2', 'WebGL 2', () => checkGL('webgl2')),
+    report('webgl', 'WebGL 1', () => checkGL('webgl')),
+    report('webgpu', 'WebGPU', checkGPU),
+]).then(() => document.documentElement.dataset.complete = 'true');
+</script>
+</html>

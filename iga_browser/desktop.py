@@ -94,26 +94,26 @@ def main(argv=None, folder=None, on_ready=None):
             QPushButton { background: $panel; color: $text; border: 1px solid $border; }
             QFrame#igaCaption { background: $panel; border-bottom: 1px solid $accent; }
             QLabel#igaCaptionTitle { color: $accent; }
-            QTabBar#igaCaptionTabs::tab {
-                color: $text; background: $bg; border: 1px solid $border;
-                border-bottom-width: 3px; padding: 4px 9px; min-width: 38px; max-width: 105px;
-            }
-            QTabBar#igaCaptionTabs::tab:selected { background: $panel; border-bottom-color: $accent; }
-            QTabBar#igaCaptionTabs::tab:hover { color: $accent; }
-            QToolButton#igaTabClose { background: transparent; color: $text; border: 1px solid transparent; }
-            QToolButton#igaTabClose:hover, QToolButton#igaTabClose:focus { border-color: $accent; color: $accent; }
+            QTabBar#igaCaptionTabs::tab, QTabBar#igaAddressTabs::tab,
             QToolButton#igaMenuButton, QPushButton#igaWindowButton, QPushButton#igaNavigationButton {
-                background: $bg; color: $text; border: 1px solid $border; border-bottom-width: 3px;
+                color: $text; background: $bg; border: none; border-right: 1px solid $border;
             }
+            QTabBar#igaCaptionTabs::tab { padding: 4px 9px; min-width: 38px; max-width: 105px; }
+            QTabBar#igaCaptionTabs::tab:selected, QTabBar#igaAddressTabs::tab:selected { background: $panel; }
+            QTabBar#igaCaptionTabs::tab:hover { color: $accent; }
+            QToolButton#igaTabClose { background: transparent; color: $text; border: none; }
+            QToolButton#igaTabClose:hover, QToolButton#igaTabClose:focus { color: $accent; }
             QToolButton#igaMenuButton::menu-indicator { image: none; width: 0; }
             QToolButton#igaMenuButton:hover, QToolButton#igaMenuButton:focus,
             QPushButton#igaWindowButton:hover, QPushButton#igaWindowButton:focus,
-            QPushButton#igaNavigationButton:hover { border-color: $accent; }
-            QToolButton#igaMenuButton:pressed, QPushButton#igaWindowButton:pressed, QPushButton#igaNavigationButton:pressed {
-                border-top-width: 2px; border-bottom-width: 1px;
+            QPushButton#igaNavigationButton:hover, QPushButton#igaNavigationButton:focus {
+                background: $border; color: $accent;
             }
-            QLineEdit#tabfield { border: 1px solid $border; border-bottom: 2px solid $accent; }
+            QToolButton#igaMenuButton:pressed, QPushButton#igaWindowButton:pressed, QPushButton#igaNavigationButton:pressed {
+                background: $panel;
+            }
             QPushButton:focus, QLineEdit:focus { border: 1px solid $accent; }
+            QLineEdit#tabfield, QLineEdit#tabfield:focus { border: none; }
             QLineEdit, QListWidget { background: $bg; color: $text; }
         """.replace("$bg", palette["bg"]).replace("$text", palette["text"])
             .replace("$panel", palette["card"]).replace("$border", palette["border"])
@@ -194,6 +194,8 @@ def main(argv=None, folder=None, on_ready=None):
     inspect_action.setShortcut(QKeySequence("Ctrl+Shift+I"))
     inspect_action.triggered.connect(lambda: view.open_devtools())
     window.addAction(inspect_action)
+    graphics_action = tools_menu.addAction("Browser graphics")
+    graphics_action.triggered.connect(lambda: view.open_graphics())
     wsl.add_menu(window, menu)
     tor_browser.add_menu(window, menu)
     help_menu = updates.add_menu(window, menu, preferences, folder, enabled=on_ready is None)

@@ -51,31 +51,45 @@ def build_menu_bar(window, browser_view):
         else:
             window.showMaximized()
 
-    class Caption(QLabel):
+    def caption_press(event):
+        if event.button() != Qt.MouseButton.LeftButton:
+            return False
+        handle = window.windowHandle()
+        if handle is None or not handle.startSystemMove():
+            return False
+        event.accept()
+        return True
+
+    def caption_double_click(event):
+        if event.button() != Qt.MouseButton.LeftButton:
+            return False
+        toggle_maximised()
+        event.accept()
+        return True
+
+    class Caption(QFrame):
         def mousePressEvent(self, event):
-            if event.button() == Qt.MouseButton.LeftButton:
-                handle = window.windowHandle()
-                if handle is not None:
-                    handle.startSystemMove()
-            super().mousePressEvent(event)
+            if not caption_press(event):
+                super().mousePressEvent(event)
 
         def mouseDoubleClickEvent(self, event):
-            if event.button() == Qt.MouseButton.LeftButton:
-                toggle_maximised()
-            super().mouseDoubleClickEvent(event)
+            if not caption_double_click(event):
+                super().mouseDoubleClickEvent(event)
 
-    header = QFrame(window)
+    header = Caption(window)
     header.setObjectName("igaCaption")
     header.setFixedHeight(ROW_HEIGHT)
     row = QHBoxLayout(header)
     row.setContentsMargins(9, 3, 4, 4)
+    row.setSpacing(0)
+
     class MenuStrip(QWidget):
         def __init__(self, parent):
             super().__init__(parent)
             self.buttons = []
             self.row = QHBoxLayout(self)
             self.row.setContentsMargins(0, 0, 0, 0)
-            self.row.setSpacing(5)
+            self.row.setSpacing(0)
 
         def addMenu(self, name):
             button = QToolButton(self)
@@ -97,7 +111,8 @@ def build_menu_bar(window, browser_view):
                 button.setIcon(bitmap_icon(MENU_GLYPHS[name], QColor(accent), scale=2))
 
     menu = MenuStrip(header)
-    title = Caption(header)
+    title = QLabel(header)
+    title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
     title.setAccessibleName("IGA")
     title.setObjectName("igaCaptionTitle")
     title.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -113,6 +128,14 @@ def build_menu_bar(window, browser_view):
     class CaptionTabs(QTabBar):
         def minimumSizeHint(self):
             return QSize(0, super().minimumSizeHint().height())
+
+        def mousePressEvent(self, event):
+            if self.tabAt(event.position().toPoint()) >= 0 or not caption_press(event):
+                super().mousePressEvent(event)
+
+        def mouseDoubleClickEvent(self, event):
+            if self.tabAt(event.position().toPoint()) >= 0 or not caption_double_click(event):
+                super().mouseDoubleClickEvent(event)
 
     tabs = CaptionTabs(header)
     tabs.setObjectName("igaCaptionTabs")

@@ -706,7 +706,7 @@ def inside(box, selected):
 
 def editor_box(width, first=True, last=True):
     """The typing box inside the opened tab: where the words go while typing, a little taller than the words."""
-    x, _, w, _ = address_slots(width, True, first, last)["text"]
+    x, _, w, _ = address_slots(width, False, first, last)["text"]
     h = min(FONT_PX + 8, ROW_HEIGHT - STRIPE - 1)
     return x, centre_line(True) - h // 2, w, h
 
@@ -1063,6 +1063,7 @@ def build(win, host, initial_url=None):
 
     page = Page()
     page.open_devtools = lambda: None
+    page.open_graphics = lambda: None
     page.select_caption_tab = lambda _index: None
     page.close_caption_tab = lambda _index: None
     outer = QVBoxLayout(page)
@@ -1160,6 +1161,11 @@ def build(win, host, initial_url=None):
             def minimumTabSizeHint(self, i):
                 return self.tabSizeHint(i)
 
+            def minimumSizeHint(self):
+                # Tab widths are derived from this bar's container. Feeding them back as a minimum
+                # can force a standalone window wider on each layout, especially during address editing.
+                return QSize(0, ROW_HEIGHT)
+
             def keyPressEvent(self, event):
                 if int(event.key()) in (int(Qt.Key.Key_Return), int(Qt.Key.Key_Enter)):
                     st["expand"]()
@@ -1175,6 +1181,8 @@ def build(win, host, initial_url=None):
                 QTimer.singleShot(0, lambda: st["place"]())
 
         bar = PageBar()
+        if compact:
+            bar.setObjectName("igaAddressTabs")
         stack = QStackedWidget()                 # one page holder per tab, in the strip's order
         row = QWidget()
         row.setObjectName("igatabs")             # style.py: the compact folder tabs of IGA's row
@@ -1219,7 +1227,7 @@ def build(win, host, initial_url=None):
 
         def icon_button(name, slot):
             b = QPushButton("")
-            b.setObjectName("igaNavigationButton" if caption_tabs else "iconbtn")
+            b.setObjectName("igaNavigationButton" if compact else "iconbtn")
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)     # as on the other tabs: the D-pad highlight reaches it
             b.setFixedSize(*(CHROME_CONTROL_SIZE if caption_tabs else (BUTTON_WIDTH, ROW_HEIGHT)))
             size = CHROME_ICON_SIZE if caption_tabs else (
@@ -1235,7 +1243,7 @@ def build(win, host, initial_url=None):
             box = QWidget()
             lay = QHBoxLayout(box)
             lay.setContentsMargins(0, 0, ROW_GAP, 0) if left else lay.setContentsMargins(ROW_GAP, 0, 0, 0)
-            lay.setSpacing(ROW_GAP)
+            lay.setSpacing(0 if compact else ROW_GAP)
             for name, slot in names_slots:
                 lay.addWidget(icon_button(name, slot))
             box.setFixedHeight(ROW_HEIGHT)
@@ -1333,8 +1341,8 @@ def build(win, host, initial_url=None):
                 return
             cur = pages.index(pages.current)
             width = max(0, page.width())                   # row_layout takes the insets off itself
-            if st["editing"] or caption_tabs:
-                available = width if st["editing"] else strip_width(width)
+            if caption_tabs:
+                available = max(0, width - 2 * ROW_INSET - left_box.sizeHint().width() - right_box.sizeHint().width())
                 widths = [available if i == cur else 0 for i in range(n)]
                 plan = [{"mode": "address" if i == cur else "hidden", "width": w} for i, w in enumerate(widths)]
             else:
@@ -1373,7 +1381,7 @@ def build(win, host, initial_url=None):
                     bar.setTabData(i, label)
                 except Exception:
                     pass
-            corners_visible(not st["editing"] and not st["row_hidden"])
+            corners_visible(not st["row_hidden"] or st["editing"])
             bar.setElideMode(bar.elideMode())               # asks the bar to lay its tabs out again
             bar.updateGeometry()
             bar.update()
@@ -1455,9 +1463,9 @@ def build(win, host, initial_url=None):
                 url = shown_url(pid)
                 own = bool(st["info"].get(pid, {}).get("own"))
                 first, last = i == 0, i == len(pages.order) - 1
-                if st["editing"] or caption_tabs:
+                if caption_tabs:
                     first = last = True                     # the open tab is alone across the row
-                slots = address_slots(r.width(), st["editing"], first, last)
+                slots = address_slots(r.width(), False, first, last)
                 address.setGeometry(r.x() + bar.inset(), 0, r.width(), ROW_HEIGHT)
                 kind = mark_icon(url, own)
                 if compact and kind == "app":
@@ -1521,7 +1529,7 @@ def build(win, host, initial_url=None):
                 bar.setFocus()
 
         def expand():
-            """The current page's tab opens across the whole row, the same folder tab, with its address selected."""
+            """Edit the current address without changing the row layout."""
             st["editing"] = True
             if st["row_hidden"]:
                 row.show()                      # page full screen: the row comes back just to type
@@ -1678,6 +1686,13 @@ def build(win, host, initial_url=None):
         def show_own(pid, kind, title="", text="", shown=START):
             view = st["views"][pid]
             st["info"][pid] = dict(st["info"].get(pid, {}), own=kind, shown=shown, title=title, text=text)
+            if kind == "graphics":
+                from pathlib import Path
+
+                test_page = Path(__file__).with_name("pages") / "graphics.html"
+                view.setUrl(QUrl.fromLocalFile(str(test_page.resolve())))
+                relayout()
+                return
             if kind == "start":
                 body = start_page(load_bookmarks(folder), colours(), st["favicons"], desktop=compact)
             else:
@@ -1819,6 +1834,13 @@ def build(win, host, initial_url=None):
             elif not blank:
                 show_own(pid, "start")
             return pid
+
+        def open_graphics():
+            pid = open_page(blank=True)
+            if pid is not None:
+                show_own(pid, "graphics", shown="Browser graphics")
+
+        page.open_graphics = open_graphics
 
         def choose(pid):
             pages.select(pid)
