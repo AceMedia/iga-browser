@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -16,7 +17,7 @@ RELEASES = "https://github.com/AceMedia/iga-browser/releases"
 FEED = "https://api.github.com/repos/AceMedia/iga-browser/releases?per_page=10"
 WINDOWS_FEED = "https://iga.acemedia.ninja/updates.json"
 TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)(?:-preview\.(\d+))?")
-CURRENT = "v0.1.0-preview.9"
+CURRENT = "v0.1.0-preview.10"
 CHANGELOG = "https://iga.acemedia.ninja/changelog/"
 WINDOWS_SETUP = "IGA-Setup-windows-x64.exe"
 MAX_SETUP_BYTES = 500 * 1024 * 1024
@@ -183,7 +184,10 @@ try {{
     @{{tag={quote(tag)}; ok=$ok; detail=$detail}} | ConvertTo-Json -Compress | Set-Content -LiteralPath $report -Encoding UTF8
     Remove-Item -LiteralPath {quote(folder / "pending-update.json")}, $installer, {quote(marker)} -ErrorAction SilentlyContinue
 }}
-if ({'$true' if relaunch else '$false'}) {{ Start-Process -FilePath $launcher }}
+if ({'$true' if relaunch else '$false'}) {{
+    $env:IGA_UPDATE_RESTART_TAG = {quote(tag)}
+    Start-Process -FilePath $launcher
+}}
 """
     system_root = os.environ.get("SystemRoot")
     if not system_root:
@@ -199,8 +203,35 @@ if ({'$true' if relaunch else '$false'}) {{ Start-Process -FilePath $launcher }}
         raise
 
 
+UPDATE_LOG = "update-log.txt"
+UPDATE_LOG_LINES = 40
+
+
+def read_update_log(folder):
+    try:
+        with (folder / UPDATE_LOG).open("rb") as stream:
+            stream.seek(max(0, os.fstat(stream.fileno()).st_size - 8192))
+            return stream.read(8192).decode("utf-8", "replace").splitlines()[-UPDATE_LOG_LINES:]
+    except OSError:
+        return []
+
+
+def log_update(folder, message):
+    """Remember only update milestones. No browsing data, paths or diagnostic output."""
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    lines = [*read_update_log(folder), f"{now}  {message}"][-UPDATE_LOG_LINES:]
+    path = folder / UPDATE_LOG
+    staged = path.with_suffix(".tmp")
+    try:
+        staged.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        staged.replace(path)
+    except OSError:
+        pass
+
+
 def release_notice(preferences, folder):
     """Consume one install result and show release notes once per known upgrade."""
+    restart_tag = os.environ.pop("IGA_UPDATE_RESTART_TAG", None)
     previous = version(preferences.value("last_opened_version", ""))
     preferences.setValue("last_opened_version", CURRENT)
     preferences.sync()
@@ -210,9 +241,18 @@ def release_notice(preferences, folder):
         result_path.unlink()
     except (OSError, ValueError):
         result = {}
-    if isinstance(result, dict) and result and (not result.get("ok") or result.get("tag") != CURRENT):
-        return "failed"
-    if (previous is not None and previous < version(CURRENT)) or (isinstance(result, dict) and result.get("ok")):
+    if isinstance(result, dict) and result:
+        if result.get("ok") is not True or result.get("tag") != CURRENT:
+            log_update(folder, "Update did not complete.")
+            return "failed"
+        log_update(folder, f"Setup installed IGA {CURRENT}.")
+        if restart_tag == CURRENT:
+            log_update(folder, f"The updater relaunched IGA {CURRENT}.")
+        else:
+            log_update(folder, f"IGA {CURRENT} opened after setup. Automatic relaunch was not recorded.")
+        return "updated"
+    if previous is not None and previous < version(CURRENT):
+        log_update(folder, f"IGA {CURRENT} opened after an upgrade.")
         return "updated"
     return None
 

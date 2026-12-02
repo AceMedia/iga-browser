@@ -1089,8 +1089,8 @@ def build(win, host, initial_url=None):
     page.shutdown_engine = lambda: None
     page.set_row_hidden = lambda hidden: None
     page.arrive = lambda: None
-    queued_urls = [initial_url] if initial_url else []
-    page.open_external = queued_urls.append
+    queued_urls = [(initial_url, None)] if initial_url else []
+    page.open_external = lambda address, on_load=None: queued_urls.append((address, on_load))
 
     def start():
         try:
@@ -1822,7 +1822,7 @@ def build(win, host, initial_url=None):
 
         page.open_devtools = open_devtools
 
-        def open_page(blank=False, url=None):
+        def open_page(blank=False, url=None, on_load=None):
             pid, why = pages.open()
             if pid is None:
                 message(why)
@@ -1830,6 +1830,14 @@ def build(win, host, initial_url=None):
             make_view(pid)
             choose(pid)
             if url:
+                if on_load is not None:
+                    view = st["views"][pid]
+
+                    def loaded(ok):
+                        view.loadFinished.disconnect(loaded)
+                        on_load(ok and shown_address(view.url().toString()) == shown_address(url))
+
+                    view.loadFinished.connect(loaded)
                 go(url)
             elif not blank:
                 show_own(pid, "start")
@@ -2258,10 +2266,10 @@ def build(win, host, initial_url=None):
         page.set_row_hidden = set_row_hidden
         page.arrive = arrive
         st["ready"] = True
-        page.open_external = lambda address: open_page(url=address)
+        page.open_external = lambda address, on_load=None: open_page(url=address, on_load=on_load)
         if queued_urls:
-            for queued_url in queued_urls:
-                page.open_external(queued_url)
+            for queued_url, on_load in queued_urls:
+                page.open_external(queued_url, on_load)
             queued_urls.clear()
         else:
             open_page()

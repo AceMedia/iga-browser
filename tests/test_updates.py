@@ -81,3 +81,23 @@ class UpdatesTests(unittest.TestCase):
             report.write_text('{"ok":false,"tag":"v9.0.0"}', encoding="utf-8-sig")
             self.assertEqual(updates.release_notice(preferences, folder), "failed")
             self.assertIsNone(updates.release_notice(preferences, folder))
+
+
+    def test_relaunch_marker_is_consumed_and_log_is_bounded(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            preferences = Mock()
+            preferences.value.return_value = updates.CURRENT
+            report = folder / "update-result.json"
+            report.write_text(f'{{"ok":true,"tag":"{updates.CURRENT}"}}', encoding="utf-8-sig")
+            with patch.dict("os.environ", {"IGA_UPDATE_RESTART_TAG": updates.CURRENT}) as environment:
+                self.assertEqual(updates.release_notice(preferences, folder), "updated")
+                self.assertNotIn("IGA_UPDATE_RESTART_TAG", environment)
+            lines = updates.read_update_log(folder)
+            self.assertIn("Setup installed IGA", lines[0])
+            self.assertIn("The updater relaunched IGA", lines[1])
+            for index in range(updates.UPDATE_LOG_LINES + 1):
+                updates.log_update(folder, f"Event {index}")
+            lines = updates.read_update_log(folder)
+            self.assertEqual(len(lines), updates.UPDATE_LOG_LINES)
+            self.assertTrue(lines[0].endswith("Event 1"))

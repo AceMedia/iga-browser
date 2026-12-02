@@ -46,7 +46,8 @@ Choose **Help → Check for updates** at any time. Once you accept a download,
 IGA verifies it in the background. Choose **Restart to update** to apply it
 and reopen IGA, or keep browsing and let setup run after you close the app.
 After a successful upgrade, IGA opens its changelog in a new tab. Automatic
-checks can be turned off in Help.
+checks can be turned off in Help. **Help → Update log** keeps the last 40 update
+entries locally, including setup, browser startup and changelog loading.
 
 ## Run from source
 

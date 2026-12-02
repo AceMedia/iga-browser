@@ -209,7 +209,18 @@ def main(argv=None, folder=None, on_ready=None):
     if on_ready is None:
         notice = updates.release_notice(preferences, folder)
         if notice == "updated":
-            view.open_external(updates.CHANGELOG)
+            changelog_timeout = QTimer(window)
+            changelog_timeout.setSingleShot(True)
+
+            def changelog_loaded(ok):
+                if changelog_timeout.isActive():
+                    changelog_timeout.stop()
+                    updates.log_update(folder, "Changelog loaded in IGA." if ok else "Changelog did not load.")
+
+            changelog_timeout.timeout.connect(
+                lambda: updates.log_update(folder, "Changelog load timed out."))
+            changelog_timeout.start(30000)
+            view.open_external(updates.CHANGELOG, on_load=changelog_loaded)
             QTimer.singleShot(0, lambda: window.say(f"Updated to IGA {updates.CURRENT}."))
         elif notice == "failed":
             QTimer.singleShot(0, lambda: QMessageBox.warning(
@@ -226,6 +237,17 @@ def main(argv=None, folder=None, on_ready=None):
         if about.clickedButton() is changelog:
             view.open_external(updates.CHANGELOG)
 
+    def show_update_log():
+        lines = updates.read_update_log(folder)
+        dialog = QMessageBox(window)
+        dialog.setWindowTitle("IGA update log")
+        dialog.setText(lines[-1] if lines else "No updates have been recorded yet.")
+        if lines:
+            dialog.setDetailedText("\n".join(lines))
+        dialog.exec()
+
+    update_log = help_menu.addAction("Update log")
+    update_log.triggered.connect(show_update_log)
     about_action = help_menu.addAction("About IGA")
     about_action.triggered.connect(show_about)
     tour_action = help_menu.addAction("Browser tour")
