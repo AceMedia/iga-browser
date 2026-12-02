@@ -9,7 +9,7 @@ from . import browser, chrome, pixelicon, tor_browser, tour, updates, wsl
 def main(argv=None, folder=None, on_ready=None):
     from PyQt6.QtCore import QLockFile, QSettings, QSize, QStandardPaths, Qt, QTimer
     from PyQt6.QtGui import QAction, QActionGroup, QFont, QFontDatabase, QIcon, QKeySequence, QShortcut
-    from PyQt6.QtWidgets import QApplication, QMainWindow, QTabBar
+    from PyQt6.QtWidgets import QApplication, QMainWindow, QMessageBox, QTabBar
 
     args = list(sys.argv[1:] if argv is None else argv)
     address = browser.external_address(args[0]) if len(args) == 1 else None
@@ -37,6 +37,10 @@ def main(argv=None, folder=None, on_ready=None):
         print("IGA is already using this profile.", file=sys.stderr)
         return 1
 
+    if on_ready is None and updates.update_in_progress(folder):
+        QMessageBox.information(None, "IGA update", "IGA is applying an update. Open it again when setup finishes.")
+        return 0
+
     preferences = QSettings(str(folder / "settings.ini"), QSettings.Format.IniFormat)
 
     def load_settings():
@@ -52,6 +56,9 @@ def main(argv=None, folder=None, on_ready=None):
 
     class Window(QMainWindow):
         def closeEvent(self, event):
+            if not self.apply_update_on_close():
+                event.ignore()
+                return
             view.stop()
             super().closeEvent(event)
 
@@ -199,6 +206,15 @@ def main(argv=None, folder=None, on_ready=None):
     wsl.add_menu(window, menu)
     tor_browser.add_menu(window, menu)
     help_menu = updates.add_menu(window, menu, preferences, folder, enabled=on_ready is None)
+    if on_ready is None:
+        notice = updates.release_notice(preferences, folder)
+        if notice == "updated":
+            view.open_external(updates.CHANGELOG)
+            QTimer.singleShot(0, lambda: window.say(f"Updated to IGA {updates.CURRENT}."))
+        elif notice == "failed":
+            QTimer.singleShot(0, lambda: QMessageBox.warning(
+                window, "IGA update", "IGA could not finish the update. Check for updates to try again."))
+
     tour_action = help_menu.addAction("Browser tour")
     tour_action.triggered.connect(lambda: tour.open_tour(window))
     apply_theme(choice)

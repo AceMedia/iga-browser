@@ -1,8 +1,10 @@
 import hashlib
 import io
 import shutil
+import tempfile
+from pathlib import Path
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from iga_browser import updates
 
@@ -53,3 +55,29 @@ class UpdatesTests(unittest.TestCase):
         with patch.object(updates, "urlopen", return_value=io.BytesIO(payload + b"too long")):
             with self.assertRaisesRegex(ValueError, "size"):
                 updates.download_setup(asset)
+
+    def test_verified_download_can_be_applied_after_a_later_close(self):
+        tag = "v9.0.0"
+        payload = b"MZinstaller"
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            asset = updates.windows_asset(release(tag, payload))
+            with patch.object(updates, "urlopen", return_value=io.BytesIO(payload)):
+                updates.stage_update(folder, tag, asset)
+            self.assertEqual(updates.pending_update(folder), (tag, asset[1], len(payload)))
+            self.assertEqual((folder / updates.WINDOWS_SETUP).read_bytes(), payload)
+            (folder / updates.WINDOWS_SETUP).write_bytes(b"MZ")
+            self.assertIsNone(updates.pending_update(folder))
+
+    def test_install_result_opens_release_notes_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            preferences = Mock()
+            preferences.value.return_value = updates.CURRENT
+            report = folder / "update-result.json"
+            report.write_text(f'{{"ok":true,"tag":"{updates.CURRENT}"}}', encoding="utf-8-sig")
+            self.assertEqual(updates.release_notice(preferences, folder), "updated")
+            self.assertIsNone(updates.release_notice(preferences, folder))
+            report.write_text('{"ok":false,"tag":"v9.0.0"}', encoding="utf-8-sig")
+            self.assertEqual(updates.release_notice(preferences, folder), "failed")
+            self.assertIsNone(updates.release_notice(preferences, folder))

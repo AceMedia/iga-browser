@@ -1,11 +1,14 @@
 """Check official IGA releases without blocking the desktop UI."""
+import base64
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -13,7 +16,8 @@ RELEASES = "https://github.com/AceMedia/iga-browser/releases"
 FEED = "https://api.github.com/repos/AceMedia/iga-browser/releases?per_page=10"
 WINDOWS_FEED = "https://iga.acemedia.ninja/updates.json"
 TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)(?:-preview\.(\d+))?")
-CURRENT = "v0.1.0-preview.7"
+CURRENT = "v0.1.0-preview.8"
+CHANGELOG = "https://iga.acemedia.ninja/changelog/"
 WINDOWS_SETUP = "IGA-Setup-windows-x64.exe"
 MAX_SETUP_BYTES = 500 * 1024 * 1024
 
@@ -52,9 +56,9 @@ def windows_asset(entry):
     return None
 
 
-def download_setup(asset):
+def download_setup(asset, folder=None):
     url, digest, size = asset
-    directory = Path(tempfile.mkdtemp(prefix="iga-update-"))
+    directory = Path(tempfile.mkdtemp(prefix="iga-update-", dir=folder))
     installer = directory / WINDOWS_SETUP
     hasher = hashlib.sha256()
     total = 0
@@ -98,6 +102,110 @@ def check(current=CURRENT, windows=False):
     return latest(read_feed(FEED), current, windows)
 
 
+def stage_update(folder, tag, asset):
+    installer = download_setup(asset, folder)
+    try:
+        _, digest, size = asset
+        manifest = installer.parent / "pending.json"
+        manifest.write_text(json.dumps({"tag": tag, "digest": digest, "size": size}), encoding="utf-8")
+        installer.replace(folder / WINDOWS_SETUP)
+        manifest.replace(folder / "pending-update.json")
+    finally:
+        shutil.rmtree(installer.parent, ignore_errors=True)
+
+
+def pending_update(folder):
+    try:
+        data = json.loads((folder / "pending-update.json").read_text(encoding="utf-8"))
+        tag, digest, size = data["tag"], data["digest"], data["size"]
+        if (version(tag) and version(tag) > version(CURRENT) and re.fullmatch(r"[a-f0-9]{64}", digest)
+                and type(size) is int and 2 <= size <= MAX_SETUP_BYTES
+                and (folder / WINDOWS_SETUP).stat().st_size == size):
+            return tag, digest, size
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
+def update_in_progress(folder):
+    try:
+        return time.time() - (folder / "applying-update").stat().st_mtime < 30 * 60
+    except FileNotFoundError:
+        return False
+
+
+def start_install(folder, candidate, relaunch):
+    """Start a helper outside the installed runtime, so setup can replace it after IGA exits."""
+    tag, digest, size = candidate
+    launcher = Path(sys.executable).resolve().parent.parent / "IGA.exe"
+    installer = folder / WINDOWS_SETUP
+    marker = folder / "applying-update"
+    report = folder / "update-result.json"
+
+    def quote(value):
+        return "'" + str(value).replace("'", "''") + "'"
+
+    # Pass the script as UTF-16LE, avoiding command-line quoting through cmd.exe.
+    script = f"""
+$ErrorActionPreference = 'Stop'
+$installer = {quote(installer)}
+$launcher = {quote(launcher)}
+$report = {quote(report)}
+$ok = $false
+try {{
+    $browser = Get-Process -Id {os.getpid()} -ErrorAction SilentlyContinue
+    if ($browser) {{ $browser | Wait-Process -Timeout 45 }}
+    Get-Process -Name IGA -ErrorAction SilentlyContinue |
+        Where-Object {{ $_.Path -eq $launcher }} |
+        Wait-Process -Timeout 20
+    if ((Get-Item -LiteralPath $installer).Length -ne {size} -or
+        (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ine {quote(digest)}) {{
+        throw 'The staged update no longer matches the release.'
+    }}
+    $setup = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList (
+        '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCLOSEAPPLICATIONS /DIR="' +
+        (Split-Path -Parent $launcher) + '"')
+    $ok = $setup.ExitCode -eq 0
+}} catch {{
+    $ok = $false
+}} finally {{
+    @{{tag={quote(tag)}; ok=$ok}} | ConvertTo-Json -Compress | Set-Content -LiteralPath $report -Encoding UTF8
+    Remove-Item -LiteralPath {quote(folder / "pending-update.json")}, $installer, {quote(marker)} -ErrorAction SilentlyContinue
+}}
+if ({'$true' if relaunch else '$false'}) {{ Start-Process -FilePath $launcher }}
+"""
+    system_root = os.environ.get("SystemRoot")
+    if not system_root:
+        raise OSError("Windows system directory is unavailable")
+    powershell = Path(system_root) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
+    marker.touch()
+    try:
+        subprocess.Popen([str(powershell), "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+                         creationflags=subprocess.CREATE_NO_WINDOW)
+    except OSError:
+        marker.unlink(missing_ok=True)
+        raise
+
+
+def release_notice(preferences, folder):
+    """Consume one install result and show release notes once per known upgrade."""
+    previous = version(preferences.value("last_opened_version", ""))
+    preferences.setValue("last_opened_version", CURRENT)
+    preferences.sync()
+    result_path = folder / "update-result.json"
+    try:
+        result = json.loads(result_path.read_text(encoding="utf-8-sig"))
+        result_path.unlink()
+    except (OSError, ValueError):
+        result = {}
+    if isinstance(result, dict) and result and (not result.get("ok") or result.get("tag") != CURRENT):
+        return "failed"
+    if (previous is not None and previous < version(CURRENT)) or (isinstance(result, dict) and result.get("ok")):
+        return "updated"
+    return None
+
+
 def add_menu(window, menu, preferences, folder, enabled=True):
     from concurrent.futures import ThreadPoolExecutor
     from datetime import datetime, timezone
@@ -108,6 +216,8 @@ def add_menu(window, menu, preferences, folder, enabled=True):
 
     help_menu = menu.addMenu("Help")
     manual = help_menu.addAction("Check for updates")
+    restart = help_menu.addAction("Restart to update")
+    restart.setVisible(False)
     automatic = help_menu.addAction("Check for updates automatically")
     automatic.setCheckable(True)
     automatic.setChecked(preferences.value("automatic_updates", True, type=bool))
@@ -129,6 +239,29 @@ def add_menu(window, menu, preferences, folder, enabled=True):
     downloading = False
     native_setup = sys.platform == "win32" and (Path(sys.executable).parent.parent / "IGA.exe").is_file()
 
+    staged = pending_update(folder) if native_setup and enabled else None
+    restart.setVisible(staged is not None)
+    reopen = False
+
+    def apply_on_close():
+        if staged is None:
+            return True
+        try:
+            start_install(folder, staged, reopen)
+        except OSError:
+            QMessageBox.warning(window, "IGA update", "IGA could not start the update. You can try again from Help.")
+            return not reopen
+        return True
+
+    def restart_now():
+        nonlocal reopen
+        reopen = True
+        window.close()
+        reopen = False
+
+    window.apply_update_on_close = apply_on_close
+    restart.triggered.connect(restart_now)
+
     def submit(callback, *args):
         nonlocal executor, pending
         executor = ThreadPoolExecutor(max_workers=1)
@@ -137,6 +270,10 @@ def add_menu(window, menu, preferences, folder, enabled=True):
 
     def start(manual_check=False):
         nonlocal requested
+        if staged is not None:
+            if manual_check:
+                window.say("The update is ready. Choose Restart to update in Help.")
+            return
         if downloading:
             if manual_check:
                 window.say("IGA is downloading the update.")
@@ -156,7 +293,7 @@ def add_menu(window, menu, preferences, folder, enabled=True):
             window.say("IGA could not save local update diagnostics.")
 
     def complete():
-        nonlocal executor, pending, requested, announced, downloading
+        nonlocal executor, pending, requested, announced, downloading, staged
         if not pending.done():
             return
         poll.stop()
@@ -166,26 +303,21 @@ def add_menu(window, menu, preferences, folder, enabled=True):
         if downloading:
             downloading = False
             try:
-                installer = completed.result()
+                completed.result()
+                staged = pending_update(folder)
+                if staged is None:
+                    raise ValueError("Staged update is missing")
             except Exception as error:
                 diagnostics(type(error).__name__)
-                QMessageBox.warning(window, "IGA update", "The installer could not be downloaded or verified.")
+                QMessageBox.warning(window, "IGA update", "IGA could not download or verify the update.")
                 return
+            restart.setVisible(True)
             result = QMessageBox.question(
                 window, "IGA update ready",
-                "The installer matches the official release digest. Run it now and close IGA? "
-                "Windows may display a publisher warning for an unsigned preview.",
+                "Restart IGA now? If you keep browsing, the update will apply when you close IGA.",
             )
-            if result != QMessageBox.StandardButton.Yes:
-                shutil.rmtree(installer.parent, ignore_errors=True)
-                return
-            try:
-                subprocess.Popen([str(installer)], cwd=installer.parent)
-            except OSError:
-                shutil.rmtree(installer.parent, ignore_errors=True)
-                QMessageBox.warning(window, "IGA update", "Could not open the verified installer.")
-            else:
-                window.close()
+            if result == QMessageBox.StandardButton.Yes:
+                restart_now()
             return
         show_result, requested = requested, False
         try:
@@ -204,13 +336,13 @@ def add_menu(window, menu, preferences, folder, enabled=True):
         if tag == announced and not show_result:
             return
         announced = tag
-        action = "Download its Windows installer?" if setup else "Open its release and downloads?"
+        action = "Download it in the background and apply it when IGA closes?" if setup else "Open its release and downloads?"
         result = QMessageBox.question(window, "IGA update available", f"IGA {tag} is available. {action}")
         if result == QMessageBox.StandardButton.Yes:
             if setup:
                 downloading = True
                 window.say("Downloading IGA in the background.")
-                submit(download_setup, setup)
+                submit(stage_update, folder, tag, setup)
             else:
                 QDesktopServices.openUrl(QUrl(f"{RELEASES}/tag/{tag}"))
 

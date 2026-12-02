@@ -5,9 +5,9 @@ function Run-Checked($Program, $Arguments) {
     if ($process.ExitCode) { throw "$Program exited with code $($process.ExitCode)" }
 }
 $setup = (Resolve-Path "dist/IGA-Setup-windows-x64.exe").Path
-$previousSetup = Join-Path $env:RUNNER_TEMP "IGA-Preview-6.exe"
-$previousRelease = "https://github.com/AceMedia/iga-browser/releases/download/v0.1.0-preview.6"
-$previousDigest = "b08eac1e5102975819e08cffd80c1bd9499fbd6947a625331a793e9649878b07"
+$previousSetup = Join-Path $env:RUNNER_TEMP "IGA-Preview-7.exe"
+$previousRelease = "https://github.com/AceMedia/iga-browser/releases/download/v0.1.0-preview.7"
+$previousDigest = "30f7f2651bc4ad56cbddcae94c76a94b262a8a1719833858d855106ece50e265"
 $expectedVersion = python -c "from iga_browser.updates import CURRENT; print(CURRENT.removeprefix('v'))"
 if ($LASTEXITCODE -ne 0) { throw "Could not read the candidate version." }
 $setupArguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$destination`""
@@ -23,7 +23,35 @@ if ((Get-FileHash $previousSetup -Algorithm SHA256).Hash -ine $previousDigest) {
 Run-Checked $previousSetup $setupArguments
 try {
     Run-Checked "$destination/IGA.exe" "--smoke-test"
-    Run-Checked $setup $setupArguments
+    $staging = Join-Path $env:RUNNER_TEMP "IGA Staged Update"
+    New-Item -ItemType Directory -Path $staging | Out-Null
+    $probe = @'
+import hashlib
+import shutil
+import sys
+from pathlib import Path
+
+from iga_browser import updates
+
+folder, install, source = map(Path, sys.argv[1:])
+setup = folder / updates.WINDOWS_SETUP
+shutil.copyfile(source, setup)
+with setup.open("rb") as file:
+    digest = hashlib.file_digest(file, "sha256").hexdigest()
+sys.executable = str(install / "runtime" / "pythonw.exe")
+updates.start_install(folder, (updates.CURRENT, digest, setup.stat().st_size), relaunch=False)
+'@
+    $probe | python - $staging $destination $setup
+    if ($LASTEXITCODE -ne 0) { throw "Could not start the staged update." }
+    $resultPath = Join-Path $staging "update-result.json"
+    $marker = Join-Path $staging "applying-update"
+    $deadline = (Get-Date).AddSeconds(120)
+    while ((!(Test-Path $resultPath) -or (Test-Path $marker)) -and (Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 250
+    }
+    if (Test-Path $marker) { throw "The staged upgrade did not finish." }
+    $result = Get-Content -Raw $resultPath | ConvertFrom-Json
+    if (!$result.ok -or $result.tag -ne "v$expectedVersion") { throw "The staged upgrade failed." }
     Run-Checked "$destination/IGA.exe" "--smoke-test"
     $shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "IGA Browser.lnk"
     if (!(Test-Path $shortcut)) { throw "Start menu shortcut missing." }

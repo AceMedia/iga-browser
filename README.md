@@ -40,6 +40,14 @@ I built IGA so I could open a manual or follow a link on my uConsole while I had
 | WSL 2 | Install Linux IGA inside Ubuntu with WSLg. The native Windows app can then open it from its **WSL** menu. [WSL guide](https://github.com/AceMedia/iga-browser/wiki/Windows-and-WSL) |
 | uConsole and Ace OS | Enable the optional Browser feature in AIO or use the optional Ace OS package where available. [Integration guide](https://github.com/AceMedia/iga-browser/wiki/AIO-and-Ace-OS) |
 
+### Windows updates
+
+Choose **Help → Check for updates** at any time. Once you accept a download,
+IGA verifies it in the background. Choose **Restart to update** to apply it
+and reopen IGA, or keep browsing and let setup run after you close the app.
+After a successful upgrade, IGA opens its changelog in a new tab. Automatic
+checks can be turned off in Help.
+
 ## Run from source
 
 Use Python 3.11 or later in a virtual environment.
