@@ -159,8 +159,16 @@ try {{
     $launchers = @(Get-Process -Name IGA -ErrorAction SilentlyContinue |
         Where-Object {{ $_.Path -eq $launcher }})
     if ($launchers.Count) {{ $launchers | Wait-Process -Timeout 20 }}
-    if ((Get-Item -LiteralPath $installer).Length -ne {size} -or
-        (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ine {quote(digest)}) {{
+    $hash = [System.Security.Cryptography.SHA256]::Create()
+    $file = [System.IO.File]::OpenRead($installer)
+    try {{
+        $length = $file.Length
+        $checksum = [System.BitConverter]::ToString($hash.ComputeHash($file)).Replace('-', '')
+    }} finally {{
+        $file.Dispose()
+        $hash.Dispose()
+    }}
+    if ($length -ne {size} -or $checksum -ine {quote(digest)}) {{
         throw 'The staged update no longer matches the release.'
     }}
     $argument = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCLOSEAPPLICATIONS /DIR="' +
