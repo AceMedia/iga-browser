@@ -16,10 +16,16 @@ $previousDigest = "6e8ccc823ff6f6b827d12f8dc24e6de2136e836cdb66caee15ea92e9137df
 $expectedVersion = python -c "from iga_browser.updates import CURRENT; print(CURRENT.removeprefix('v'))"
 if ($LASTEXITCODE -ne 0) { throw "Could not read the candidate version." }
 $setupArguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$destination`""
+$browserProfile = $null
 if ($env:GITHUB_ACTIONS -eq "true") {
-    $profile = python -c "from PyQt6.QtCore import QCoreApplication, QStandardPaths; app = QCoreApplication([]); app.setOrganizationName('AceMedia'); app.setApplicationName('IGA Browser'); print(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))"
-    if ($LASTEXITCODE -ne 0 -or !$profile -or (Test-Path $profile)) {
-        throw "The restart smoke test requires a fresh IGA profile."
+    $browserProfile = python -c "from PyQt6.QtCore import QCoreApplication, QStandardPaths; app = QCoreApplication([]); app.setOrganizationName('AceMedia'); app.setApplicationName('IGA Browser'); print(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))"
+    if ($LASTEXITCODE -ne 0 -or !$browserProfile) {
+        throw "Could not locate the Windows IGA profile."
+    }
+    foreach ($name in @("settings.ini", "update-result.json", "update-log.txt", "applying-update")) {
+        if (Test-Path (Join-Path $browserProfile $name)) {
+            throw "The restart smoke test requires a fresh IGA profile."
+        }
     }
 }
 $company = [string][System.Diagnostics.FileVersionInfo]::GetVersionInfo($setup).CompanyName
@@ -34,7 +40,7 @@ if ((Get-FileHash $previousSetup -Algorithm SHA256).Hash -ine $previousDigest) {
 Run-Checked $previousSetup $setupArguments
 try {
     Run-Checked "$destination/IGA.exe" "--smoke-test"
-    $staging = if ($profile) { $profile } else { Join-Path $env:RUNNER_TEMP "IGA Staged Update" }
+    $staging = if ($browserProfile) { $browserProfile } else { Join-Path $env:RUNNER_TEMP "IGA Staged Update" }
     New-Item -ItemType Directory -Path $staging -Force | Out-Null
     $probe = @'
 import hashlib
@@ -52,14 +58,14 @@ with setup.open("rb") as file:
 sys.executable = str(install / "runtime" / "pythonw.exe")
 updates.start_install(folder, (updates.CURRENT, digest, setup.stat().st_size), relaunch=sys.argv[4] == "true")
 '@
-    $relaunch = if ($profile) { "true" } else { "false" }
+    $relaunch = if ($browserProfile) { "true" } else { "false" }
     $probe | python - $staging $destination $setup $relaunch
     if ($LASTEXITCODE -ne 0) { throw "Could not start the staged update." }
     $resultPath = Join-Path $staging "update-result.json"
     $marker = Join-Path $staging "applying-update"
     $deadline = (Get-Date).AddSeconds(120)
-    if ($profile) {
-        $logPath = Join-Path $profile "update-log.txt"
+    if ($browserProfile) {
+        $logPath = Join-Path $browserProfile "update-log.txt"
         $log = ""
         while ((Get-Date) -lt $deadline) {
             if (Test-Path $logPath) {
@@ -98,7 +104,7 @@ updates.start_install(folder, (updates.CURRENT, digest, setup.stat().st_size), r
     Run-Checked $setup $setupArguments
     Run-Checked "$destination/IGA.exe" "--smoke-test"
 } finally {
-    if ($profile) {
+    if ($browserProfile) {
         Stop-TestBrowser
     }
     $uninstaller = Get-ChildItem "$destination/unins*.exe" | Select-Object -First 1
