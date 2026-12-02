@@ -51,7 +51,7 @@ updates.start_install(folder, (updates.CURRENT, digest, setup.stat().st_size), r
     }
     if (Test-Path $marker) { throw "The staged upgrade did not finish." }
     $result = Get-Content -Raw $resultPath | ConvertFrom-Json
-    if (!$result.ok -or $result.tag -ne "v$expectedVersion") { throw "The staged upgrade failed." }
+    if (!$result.ok -or $result.tag -ne "v$expectedVersion") { throw "The staged upgrade failed: $(Get-Content -Raw $resultPath)" }
     Run-Checked "$destination/IGA.exe" "--smoke-test"
     $shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "IGA Browser.lnk"
     if (!(Test-Path $shortcut)) { throw "Start menu shortcut missing." }

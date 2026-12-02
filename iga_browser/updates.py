@@ -152,24 +152,27 @@ $installer = {quote(installer)}
 $launcher = {quote(launcher)}
 $report = {quote(report)}
 $ok = $false
+$detail = ""
 try {{
     $browser = Get-Process -Id {os.getpid()} -ErrorAction SilentlyContinue
     if ($browser) {{ $browser | Wait-Process -Timeout 45 }}
-    Get-Process -Name IGA -ErrorAction SilentlyContinue |
-        Where-Object {{ $_.Path -eq $launcher }} |
-        Wait-Process -Timeout 20
+    $launchers = @(Get-Process -Name IGA -ErrorAction SilentlyContinue |
+        Where-Object {{ $_.Path -eq $launcher }})
+    if ($launchers.Count) {{ $launchers | Wait-Process -Timeout 20 }}
     if ((Get-Item -LiteralPath $installer).Length -ne {size} -or
         (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ine {quote(digest)}) {{
         throw 'The staged update no longer matches the release.'
     }}
-    $setup = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList (
-        '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCLOSEAPPLICATIONS /DIR="' +
-        (Split-Path -Parent $launcher) + '"')
+    $argument = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCLOSEAPPLICATIONS /DIR="' +
+        (Split-Path -Parent $launcher) + '"'
+    $setup = Start-Process -FilePath $installer -WorkingDirectory (Split-Path -Parent $installer) -Wait -PassThru -ArgumentList $argument
     $ok = $setup.ExitCode -eq 0
+    if (!$ok) {{ $detail = "Setup exit code " + $setup.ExitCode }}
 }} catch {{
     $ok = $false
+    $detail = $_.Exception.Message
 }} finally {{
-    @{{tag={quote(tag)}; ok=$ok}} | ConvertTo-Json -Compress | Set-Content -LiteralPath $report -Encoding UTF8
+    @{{tag={quote(tag)}; ok=$ok; detail=$detail}} | ConvertTo-Json -Compress | Set-Content -LiteralPath $report -Encoding UTF8
     Remove-Item -LiteralPath {quote(folder / "pending-update.json")}, $installer, {quote(marker)} -ErrorAction SilentlyContinue
 }}
 if ({'$true' if relaunch else '$false'}) {{ Start-Process -FilePath $launcher }}
