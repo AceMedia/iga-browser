@@ -7,7 +7,7 @@ from . import browser, chrome, pixelicon, tor_browser, tour, updates, wsl
 
 
 def main(argv=None, folder=None, on_ready=None):
-    from PyQt6.QtCore import QLockFile, QSettings, QSize, QStandardPaths, Qt
+    from PyQt6.QtCore import QLockFile, QSettings, QSize, QStandardPaths, Qt, QTimer
     from PyQt6.QtGui import QAction, QActionGroup, QFont, QFontDatabase, QIcon, QKeySequence, QShortcut
     from PyQt6.QtWidgets import QApplication, QMainWindow, QTabBar
 
@@ -102,13 +102,14 @@ def main(argv=None, folder=None, on_ready=None):
             QTabBar#igaCaptionTabs::tab:hover { color: $accent; }
             QToolButton#igaTabClose { background: transparent; color: $text; border: 1px solid transparent; }
             QToolButton#igaTabClose:hover, QToolButton#igaTabClose:focus { border-color: $accent; color: $accent; }
-            QToolButton#igaMenuButton, QPushButton#igaWindowButton {
+            QToolButton#igaMenuButton, QPushButton#igaWindowButton, QPushButton#igaNavigationButton {
                 background: $bg; color: $text; border: 1px solid $border; border-bottom-width: 3px;
             }
             QToolButton#igaMenuButton::menu-indicator { image: none; width: 0; }
             QToolButton#igaMenuButton:hover, QToolButton#igaMenuButton:focus,
-            QPushButton#igaWindowButton:hover, QPushButton#igaWindowButton:focus { border-color: $accent; }
-            QToolButton#igaMenuButton:pressed, QPushButton#igaWindowButton:pressed {
+            QPushButton#igaWindowButton:hover, QPushButton#igaWindowButton:focus,
+            QPushButton#igaNavigationButton:hover { border-color: $accent; }
+            QToolButton#igaMenuButton:pressed, QPushButton#igaWindowButton:pressed, QPushButton#igaNavigationButton:pressed {
                 border-top-width: 2px; border-bottom-width: 1px;
             }
             QLineEdit#tabfield { border: 1px solid $border; border-bottom: 2px solid $accent; }
@@ -138,6 +139,7 @@ def main(argv=None, folder=None, on_ready=None):
         engine_missing_text=lambda error: f"IGA could not load Qt WebEngine ({error}).",
         compact_navigation=True,
         window_shortcuts=True,
+        chrome_ink=lambda: palette["accent"],
         lock_profile=lambda _app: None,  # QLockFile spans the entire desktop session.
     )
     view = browser.build(window, host, initial_url=address)
@@ -201,6 +203,7 @@ def main(argv=None, folder=None, on_ready=None):
     app.setAttribute(Qt.ApplicationAttribute.AA_DontShowIconsInMenus, False)
     window.resize(880, 620)
     window.show()
+    QTimer.singleShot(0, lambda: chrome.apply_native_frame(window))
     if on_ready:
         on_ready(app, window)
     return app.exec()

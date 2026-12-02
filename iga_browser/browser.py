@@ -583,6 +583,8 @@ def load_error_text(code_name):
 # One row 28 pixels high: three icon buttons, the strip of pages (folder tabs, the current one the address), three
 # icon buttons, with ROW_GAP between those seven items and none between the tabs, which overlap as folder tabs do.
 ROW_HEIGHT = 36                 # the one number to change: everything below is worked out from it
+CHROME_ICON_SIZE = 16
+CHROME_CONTROL_SIZE = (30, 28)
 INACTIVE_TOP = 4                # a tab that is not open is this much shorter, bottom aligned (style: margin-top 4px)
 STRIPE = 3                      # the accent stripe along the top of the open tab (skin.TAB_ON)
 BUTTON_WIDTH = ROW_HEIGHT       # the icon buttons are squares of the row's height
@@ -1029,7 +1031,8 @@ def build(win, host, initial_url=None):
 
     def pixel_icon(name, scale=1):
         t = colours()
-        return host.bitmap_icon(ICONS[name], QColor(t["text"]), scale, QColor(t["muted"]))
+        ink = host.chrome_ink() if getattr(win, "uses_caption_tabs", False) else t["text"]
+        return host.bitmap_icon(ICONS[name], QColor(ink), scale, QColor(t["muted"]))
 
     class Page(QWidget):
         caption_tabs_changed = pyqtSignal(tuple, int)
@@ -1216,10 +1219,11 @@ def build(win, host, initial_url=None):
 
         def icon_button(name, slot):
             b = QPushButton("")
-            b.setObjectName("iconbtn")                   # styled as the window's own top-bar icon buttons
+            b.setObjectName("igaNavigationButton" if caption_tabs else "iconbtn")
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)     # as on the other tabs: the D-pad highlight reaches it
-            b.setFixedSize(BUTTON_WIDTH, ROW_HEIGHT)
-            size = 14 if compact and name in ("back", "forward", "reload") else GLYPH * ICON_SCALE
+            b.setFixedSize(*(CHROME_CONTROL_SIZE if caption_tabs else (BUTTON_WIDTH, ROW_HEIGHT)))
+            size = CHROME_ICON_SIZE if caption_tabs else (
+                14 if compact and name in ("back", "forward", "reload") else GLYPH * ICON_SCALE)
             b.setIconSize(QSize(size, size))     # pixel art: whole-number scale
             b.setToolTip(ICON_WORDS[name])
             b.setAccessibleName(ICON_WORDS[name])
@@ -1459,7 +1463,7 @@ def build(win, host, initial_url=None):
                 if compact and kind == "app":
                     kind = "page"
                 mark_lab.setGeometry(*slots["mark"])
-                mark_lab.setPixmap(pixel_icon(kind).pixmap(16, 16) if kind else QPixmap())
+                mark_lab.setPixmap(pixel_icon(kind).pixmap(CHROME_ICON_SIZE, CHROME_ICON_SIZE) if kind else QPixmap())
                 mark_lab.setToolTip(mark_words(url, own))
                 mark_lab.setAccessibleName(mark_words(url, own))
                 hide_favicon = compact and (own or st["info"].get(pid, {}).get("icon") is None)

@@ -2,6 +2,7 @@
 import sys
 from pathlib import Path
 
+from .browser import CHROME_CONTROL_SIZE, CHROME_ICON_SIZE, ROW_HEIGHT
 from .pixelicon import bitmap_icon
 
 
@@ -12,6 +13,27 @@ MENU_GLYPHS = {
     "Privacy": ("########","##....##","##....##",".##..##.","..####..","...##..."),
     "Help": (".####.","##..##","...##.","..##..","......","..##.."),
 }
+
+def apply_native_frame(window):
+    """Ask Windows 11 to draw its frame around the custom title bar."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    class Margins(ctypes.Structure):
+        _fields_ = [(side, ctypes.c_int) for side in ("left", "right", "top", "bottom")]
+
+    dwm = ctypes.WinDLL("dwmapi")
+    handle = wintypes.HWND(int(window.winId()))
+    extend = dwm.DwmExtendFrameIntoClientArea
+    extend.argtypes = (wintypes.HWND, ctypes.POINTER(Margins))
+    extend(handle, ctypes.byref(Margins(1, 1, 1, 1)))
+    set_attribute = dwm.DwmSetWindowAttribute
+    set_attribute.argtypes = (wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD)
+    for attribute, value in ((33, 2), (34, 0xFFFFFFFF)):  # rounded corners, system border colour
+        raw = wintypes.DWORD(value)
+        set_attribute(handle, attribute, ctypes.byref(raw), ctypes.sizeof(raw))
 
 
 def build_menu_bar(window, browser_view):
@@ -44,6 +66,7 @@ def build_menu_bar(window, browser_view):
 
     header = QFrame(window)
     header.setObjectName("igaCaption")
+    header.setFixedHeight(ROW_HEIGHT)
     row = QHBoxLayout(header)
     row.setContentsMargins(9, 3, 4, 4)
     class MenuStrip(QWidget):
@@ -61,8 +84,8 @@ def build_menu_bar(window, browser_view):
             button.setToolTip(name)
             button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-            button.setIconSize(QSize(16, 16))
-            button.setFixedSize(30, 28)
+            button.setIconSize(QSize(CHROME_ICON_SIZE, CHROME_ICON_SIZE))
+            button.setFixedSize(*CHROME_CONTROL_SIZE)
             menu = QMenu(name, button)
             button.setMenu(menu)
             self.row.addWidget(button)
@@ -82,7 +105,7 @@ def build_menu_bar(window, browser_view):
     if logo.isNull():
         title.setText("IGA")
     else:
-        title.setPixmap(logo.scaledToHeight(24, Qt.TransformationMode.FastTransformation))
+        title.setPixmap(logo.scaledToHeight(CHROME_ICON_SIZE, Qt.TransformationMode.FastTransformation))
     title.setFixedWidth(30)
     row.addWidget(title)
     row.addWidget(menu)
@@ -100,7 +123,7 @@ def build_menu_bar(window, browser_view):
     tabs.setUsesScrollButtons(True)
     new_tab = QPushButton("+", header)
     new_tab.setObjectName("igaWindowButton")
-    new_tab.setFixedSize(30, 28)
+    new_tab.setFixedSize(*CHROME_CONTROL_SIZE)
     new_tab.setAccessibleName("New tab")
     new_tab.setToolTip("New tab (Ctrl+T)")
     new_tab.clicked.connect(lambda: browser_view.key_act("new"))
