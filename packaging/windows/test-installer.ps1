@@ -6,8 +6,10 @@ function Run-Checked($Program, $Arguments) {
 }
 $setup = (Resolve-Path "dist/IGA-Setup-windows-x64.exe").Path
 $setupArguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$destination`""
-if ((Get-Item $setup).VersionInfo.CompanyName -ne "AceMedia") {
-    throw "Installer version metadata is missing the AceMedia publisher."
+$company = [string][System.Diagnostics.FileVersionInfo]::GetVersionInfo($setup).CompanyName
+$company = $company.TrimEnd([char]0).Trim()
+if ($company -ne "AceMedia") {
+    throw "Unexpected installer company metadata: '$company'."
 }
 Run-Checked $setup $setupArguments
 try {
