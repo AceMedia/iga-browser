@@ -74,19 +74,29 @@ def main(argv=None, folder=None, on_ready=None):
             hints.setColorScheme(schemes[choice])
         dark = choice == "dark" or (choice == "system" and hints.colorScheme() != Qt.ColorScheme.Light)
         palette.update(palettes["dark" if dark else "light"])
-        if hasattr(window, "recolour_caption"):
-            window.recolour_caption(dark)
         accent = preferences.value("accent", "rose")
         if accent in ("amber", "cyan"):
             palette["accent"] = {"amber": ("#ffc37b", "#8d4800"),
                                  "cyan": ("#75dfeb", "#006a79")}[accent][0 if dark else 1]
+        if hasattr(window, "recolour_caption"):
+            window.recolour_caption(palette["accent"])
         app.setStyleSheet("""
             QMainWindow, QMenuBar, QMenu, QStatusBar { background: $bg; color: $text; }
             QWidget#igatabs, QFrame#igapanel, QTabBar::tab { background: $panel; color: $text; }
             QTabBar::tab:selected, QPushButton:hover { background: $border; }
             QPushButton { background: $panel; color: $text; border: 1px solid $border; }
             QFrame#igaCaption { background: $panel; border-bottom: 1px solid $accent; }
-            QLabel#igaCaptionTitle { color: $accent; font-family: "Press Start 2P", Consolas, monospace; font-size: 9px; }
+            QLabel#igaCaptionTitle { color: $accent; }
+            QToolButton#igaMenuButton, QPushButton#igaWindowButton {
+                background: $bg; color: $text; border: 1px solid $border; border-bottom-width: 3px;
+            }
+            QToolButton#igaMenuButton::menu-indicator { image: none; width: 0; }
+            QToolButton#igaMenuButton:hover, QToolButton#igaMenuButton:focus,
+            QPushButton#igaWindowButton:hover, QPushButton#igaWindowButton:focus { border-color: $accent; }
+            QToolButton#igaMenuButton:pressed, QPushButton#igaWindowButton:pressed {
+                border-top-width: 2px; border-bottom-width: 1px;
+            }
+            QLineEdit#tabfield { border: 1px solid $border; border-bottom: 2px solid $accent; }
             QPushButton:focus, QLineEdit:focus { border: 1px solid $accent; }
             QLineEdit, QListWidget { background: $bg; color: $text; }
         """.replace("$bg", palette["bg"]).replace("$text", palette["text"])
@@ -120,7 +130,6 @@ def main(argv=None, folder=None, on_ready=None):
     escape.activated.connect(lambda: view.escape_do(view.escape_plan()))
     window.say = lambda text: window.statusBar().showMessage(text, 4500)
     menu = chrome.build_menu_bar(window)
-    apply_theme(choice)
     window.statusBar().setSizeGripEnabled(True)
     settings = menu.addMenu("Settings")
 
@@ -168,6 +177,7 @@ def main(argv=None, folder=None, on_ready=None):
     wsl.add_menu(window, menu)
     tor_browser.add_menu(window, menu)
     updates.add_menu(window, menu, preferences, folder, enabled=on_ready is None)
+    apply_theme(choice)
     app.setAttribute(Qt.ApplicationAttribute.AA_DontShowIconsInMenus, False)
     window.resize(880, 620)
     window.show()

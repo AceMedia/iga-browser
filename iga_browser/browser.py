@@ -503,7 +503,7 @@ def page_colours(tokens):
             for k in _COLOUR_KEYS}
 
 
-def _page(title, body, colours):
+def _page(title, body, colours, extra_style=""):
     c = page_colours(colours)
     return ("<!doctype html><html><head><meta charset='utf-8'>"
             "<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:\">"
@@ -513,10 +513,10 @@ def _page(title, body, colours):
             f"padding-bottom:6px;}}a{{color:{c['text']};text-decoration:none;}}a:focus,a:hover{{color:{c['accent']};"
             f"}}li{{background:{c['card']};border:1px solid {c['border']};margin:4px 0;padding:6px 10px;"
             f"list-style:none;}}ul{{padding:0;}}.muted{{color:{c['muted']};}}.addr{{color:{c['muted']};"
-            f"font-size:16px;}}</style></head><body>{body}</body></html>")
+            f"font-size:16px;}}{extra_style}</style></head><body>{body}</body></html>")
 
 
-def start_page(bookmarks, colours, icons=None):
+def start_page(bookmarks, colours, icons=None, *, desktop=False):
     """The start page: the bookmarks as links, each with its site's favicon where one was seen this session
     (`icons`: host to a PNG data: address), and a line about IGA. Every word in it is escaped."""
     icons = icons if isinstance(icons, dict) else {}
@@ -535,6 +535,26 @@ def start_page(bookmarks, colours, icons=None):
     body = (f"<h1>IGA</h1>{marks}<p class='muted'>IGA loads only what you ask "
             f"for. Click the current page's tab, or press Ctrl+L, to type an address. Escape goes back one step at a "
             f"time: from a page to the address, from the address to the browser controls.</p>")
+    if desktop:
+        c = page_colours(colours)
+        body = ("<main><header><h1>IGA</h1><p><kbd>Ctrl</kbd> + <kbd>L</kbd> to type an address</p></header>"
+                f"<section aria-label='Bookmarks'><h2>Bookmarks</h2>{marks}</section></main>")
+        styling = f"""
+          body{{margin:0;font:14px system-ui,sans-serif}}
+          main{{width:min(620px,calc(100% - 40px));margin:clamp(24px,9vh,90px) auto}}
+          header{{padding:20px 24px 25px;background:
+              repeating-linear-gradient(135deg,transparent 0 18px,{c['border']} 18px 20px,transparent 20px 34px)
+              right center/34% 100% no-repeat,{c['card']};
+              border:1px solid {c['border']};border-bottom:3px solid {c['accent']};}}
+          header h1{{font-family:'Press Start 2P',monospace;font-size:24px;border:none;margin:0 0 14px;padding:0}}
+          header p{{margin:0;color:{c['muted']}}}
+          kbd{{border:1px solid {c['border']};border-bottom-width:2px;padding:2px 5px}}
+          h2{{font-size:15px;margin-top:26px}}
+          ul{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:8px}}
+          li{{margin:0;padding:12px;overflow-wrap:anywhere;border-bottom-width:3px}}
+          .addr{{font-size:12px}}
+        """
+        return _page("Start", body, colours, styling)
     return _page("Start", body, colours)
 
 
@@ -1223,7 +1243,7 @@ def build(win, host, initial_url=None):
         address.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)   # a click is the tab's
         mark_lab, fav_lab, text_lab = QLabel(address), QLabel(address), QLabel(address)
         text_lab.setTextFormat(Qt.TextFormat.RichText)
-        text_lab.setFont(host.pixel_font(FONT_PX))
+        text_lab.setFont(host.pixel_font(14 if compact else FONT_PX))
         for lab in (mark_lab, fav_lab):
             lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
@@ -1235,7 +1255,9 @@ def build(win, host, initial_url=None):
 
         field = AddressField(bar)
         field.setObjectName("tabfield")         # style.py: the field colour inside the open tab, no frame of its own
-        field.setFont(host.pixel_font(FONT_PX))
+        field.setFont(host.pixel_font(15 if compact else FONT_PX))
+        if compact:
+            field.setTextMargins(8, 0, 8, 0)
         field.setPlaceholderText("Type an address, then Enter")
         field.setAccessibleName("Address of the current page")
         field.hide()
@@ -1635,7 +1657,7 @@ def build(win, host, initial_url=None):
             view = st["views"][pid]
             st["info"][pid] = dict(st["info"].get(pid, {}), own=kind, shown=shown, title=title, text=text)
             if kind == "start":
-                body = start_page(load_bookmarks(folder), colours(), st["favicons"])
+                body = start_page(load_bookmarks(folder), colours(), st["favicons"], desktop=compact)
             else:
                 body = notice_page(title, text, colours(), address=shown if shown != START else "")
             view.setHtml(body, QUrl("about:blank"))
