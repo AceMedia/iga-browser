@@ -1,0 +1,41 @@
+name: Notarise macOS builds
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  notarise:
+    if: github.ref == 'refs/heads/main'
+    environment: macos-signing
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: macos-arm64, runner: macos-15 }
+          - { target: macos-x64, runner: macos-15-intel }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build, sign and notarise IGA
+        env:
+          IGA_MAC_CERTIFICATE: ${{ secrets.IGA_MAC_CERTIFICATE }}
+          IGA_MAC_CERTIFICATE_PASSWORD: ${{ secrets.IGA_MAC_CERTIFICATE_PASSWORD }}
+          IGA_MAC_SIGNING_IDENTITY: ${{ secrets.IGA_MAC_SIGNING_IDENTITY }}
+          IGA_NOTARY_KEY: ${{ secrets.IGA_NOTARY_KEY }}
+          IGA_NOTARY_KEY_ID: ${{ secrets.IGA_NOTARY_KEY_ID }}
+          IGA_NOTARY_ISSUER: ${{ secrets.IGA_NOTARY_ISSUER }}
+        run: bash packaging/macos/notarise.sh ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IGA-${{ matrix.target }}-notarised
+          path: dist/IGA-${{ matrix.target }}-notarised.zip
+          if-no-files-found: error
