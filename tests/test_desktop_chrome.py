@@ -17,7 +17,7 @@ class DesktopChromeTests(unittest.TestCase):
             if error.name == "PyQt6":
                 self.skipTest(str(error))
             raise
-        from PyQt6.QtCore import QPoint, QTimer, Qt
+        from PyQt6.QtCore import QPoint, QSettings, QTimer, Qt
         from PyQt6.QtGui import QWindow
         from PyQt6.QtTest import QTest
         from PyQt6.QtWidgets import QLineEdit, QMenu, QPushButton, QTabBar, QToolButton
@@ -36,7 +36,8 @@ class DesktopChromeTests(unittest.TestCase):
                     editor = page.findChild(QLineEdit, "tabfield")
                     controls = page.findChildren(QPushButton, "igaNavigationButton")
                     profile = page.findChild(QWebEngineView).page().profile()
-                    self.assertFalse(profile.isOffTheRecord())
+                    self.assertTrue(window.settings["iga_keep_site_data"])
+                    self.assertTrue(profile.isOffTheRecord())
                     self.assertEqual(len(controls), 6)
                     geometry = [button.geometry() for button in controls]
                     window_width = window.width()
@@ -109,6 +110,9 @@ class DesktopChromeTests(unittest.TestCase):
             QTimer.singleShot(10000, app.quit)
 
         with tempfile.TemporaryDirectory() as folder:
+            settings = QSettings(str(Path(folder) / "settings.ini"), QSettings.Format.IniFormat)
+            settings.setValue("iga_clear_on_close", True)
+            settings.sync()
             desktop.main([], folder=Path(folder), on_ready=ready)
         self.assertTrue(outcome, "IGA address row did not open")
         if outcome[0] is not None:
