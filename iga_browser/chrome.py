@@ -1,4 +1,4 @@
-"""IGA's own title bar for the Windows desktop edition."""
+"""IGA's desktop caption, tab strip and drop-down menus."""
 import sys
 from pathlib import Path
 
@@ -37,13 +37,13 @@ def apply_native_frame(window):
 
 
 def build_menu_bar(window, browser_view):
-    if sys.platform != "win32":
-        return window.menuBar()
     from PyQt6.QtCore import QSignalBlocker, QSize, Qt
     from PyQt6.QtGui import QColor, QPixmap
-    from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QTabBar, QToolButton, QWidget
+    from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QSizePolicy, QTabBar, QToolButton, QWidget
 
-    window.setWindowFlag(Qt.WindowType.FramelessWindowHint)
+    custom_frame = sys.platform != "darwin"
+    if custom_frame:
+        window.setWindowFlag(Qt.WindowType.FramelessWindowHint)
 
     def toggle_maximised():
         if window.isMaximized():
@@ -78,9 +78,9 @@ def build_menu_bar(window, browser_view):
 
     header = Caption(window)
     header.setObjectName("igaCaption")
-    header.setFixedHeight(ROW_HEIGHT)
+    header.setFixedHeight(ROW_HEIGHT + 1)
     row = QHBoxLayout(header)
-    row.setContentsMargins(9, 3, 4, 4)
+    row.setContentsMargins(0, 0, 0, 1)
     row.setSpacing(0)
 
     class MenuStrip(QWidget):
@@ -121,7 +121,7 @@ def build_menu_bar(window, browser_view):
         title.setText("IGA")
     else:
         title.setPixmap(logo.scaledToHeight(CHROME_ICON_SIZE, Qt.TransformationMode.FastTransformation))
-    title.setFixedWidth(30)
+    title.setFixedSize(*CHROME_CONTROL_SIZE)
     row.addWidget(title)
     row.addWidget(menu)
 
@@ -140,6 +140,8 @@ def build_menu_bar(window, browser_view):
     tabs = CaptionTabs(header)
     tabs.setObjectName("igaCaptionTabs")
     tabs.setAccessibleName("Open pages")
+    tabs.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+    tabs.setFixedHeight(ROW_HEIGHT)
     tabs.setDrawBase(False)
     tabs.setExpanding(False)
     tabs.setElideMode(Qt.TextElideMode.ElideRight)
@@ -176,13 +178,28 @@ def build_menu_bar(window, browser_view):
                     close.clicked.connect(lambda _checked=False, button=close: close_tab(button))
                     tabs.setTabButton(index, close_side, close)
                 else:
-                    tabs.setTabText(index, title)
+                    if tabs.tabText(index) != title:
+                        tabs.setTabText(index, title)
                 close = tabs.tabButton(index, close_side)
                 close.setAccessibleName(f"Close {title}")
                 close.setToolTip(f"Close {title}")
                 tabs.setTabToolTip(index, title)
             tabs.setCurrentIndex(selected)
 
+    def open_tab_menu(position):
+        index = tabs.tabAt(position)
+        actions = browser_view.caption_tab_actions(index)
+        if actions:
+            popup = QMenu(tabs)
+            for label, callback, enabled in actions:
+                action = popup.addAction(label)
+                action.triggered.connect(lambda _checked=False, callback=callback: callback())
+                action.setEnabled(enabled)
+            popup.aboutToHide.connect(popup.deleteLater)
+            popup.popup(tabs.mapToGlobal(position))
+
+    tabs.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+    tabs.customContextMenuRequested.connect(open_tab_menu)
     window.uses_caption_tabs = True
     browser_view.caption_tabs_changed.connect(sync_tabs)
     tabs.currentChanged.connect(lambda index: browser_view.select_caption_tab(index))
@@ -190,9 +207,11 @@ def build_menu_bar(window, browser_view):
     for label, name, action in (("−", "Minimise", window.showMinimized),
                                 ("□", "Maximise or restore", toggle_maximised),
                                 ("×", "Close", window.close)):
+        if not custom_frame:
+            break
         button = QPushButton(label, header)
         button.setObjectName("igaWindowButton")
-        button.setFixedSize(32, 28)
+        button.setFixedSize(*CHROME_CONTROL_SIZE)
         button.setAccessibleName(name)
         button.setToolTip(name)
         button.clicked.connect(action)

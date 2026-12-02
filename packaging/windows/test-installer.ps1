@@ -4,13 +4,24 @@ function Run-Checked($Program, $Arguments) {
     $process = Start-Process -FilePath $Program -ArgumentList $Arguments -Wait -PassThru
     if ($process.ExitCode) { throw "$Program exited with code $($process.ExitCode)" }
 }
+function Stop-TestBrowser {
+    Get-Process -Name IGA, pythonw -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -in @("$destination\IGA.exe", "$destination\runtime\pythonw.exe") } |
+        Stop-Process
+}
 $setup = (Resolve-Path "dist/IGA-Setup-windows-x64.exe").Path
-$previousSetup = Join-Path $env:RUNNER_TEMP "IGA-Preview-9.exe"
-$previousRelease = "https://github.com/AceMedia/iga-browser/releases/download/v0.1.0-preview.9"
-$previousDigest = "13142528caf3f3664910cdd5084fb89988d10e81619bc3a569985536296d3624"
+$previousSetup = Join-Path $env:RUNNER_TEMP "IGA-Preview-10.exe"
+$previousRelease = "https://github.com/AceMedia/iga-browser/releases/download/v0.1.0-preview.10"
+$previousDigest = "6e8ccc823ff6f6b827d12f8dc24e6de2136e836cdb66caee15ea92e9137df704"
 $expectedVersion = python -c "from iga_browser.updates import CURRENT; print(CURRENT.removeprefix('v'))"
 if ($LASTEXITCODE -ne 0) { throw "Could not read the candidate version." }
 $setupArguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$destination`""
+if ($env:GITHUB_ACTIONS -eq "true") {
+    $profile = python -c "from PyQt6.QtCore import QCoreApplication, QStandardPaths; app = QCoreApplication([]); app.setOrganizationName('AceMedia'); app.setApplicationName('IGA Browser'); print(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))"
+    if ($LASTEXITCODE -ne 0 -or !$profile -or (Test-Path $profile)) {
+        throw "The restart smoke test requires a fresh IGA profile."
+    }
+}
 $company = [string][System.Diagnostics.FileVersionInfo]::GetVersionInfo($setup).CompanyName
 $company = $company.TrimEnd([char]0).Trim()
 if ($company -ne "AceMedia") {
@@ -23,8 +34,8 @@ if ((Get-FileHash $previousSetup -Algorithm SHA256).Hash -ine $previousDigest) {
 Run-Checked $previousSetup $setupArguments
 try {
     Run-Checked "$destination/IGA.exe" "--smoke-test"
-    $staging = Join-Path $env:RUNNER_TEMP "IGA Staged Update"
-    New-Item -ItemType Directory -Path $staging | Out-Null
+    $staging = if ($profile) { $profile } else { Join-Path $env:RUNNER_TEMP "IGA Staged Update" }
+    New-Item -ItemType Directory -Path $staging -Force | Out-Null
     $probe = @'
 import hashlib
 import shutil
@@ -33,25 +44,45 @@ from pathlib import Path
 
 from iga_browser import updates
 
-folder, install, source = map(Path, sys.argv[1:])
+folder, install, source = map(Path, sys.argv[1:4])
 setup = folder / updates.WINDOWS_SETUP
 shutil.copyfile(source, setup)
 with setup.open("rb") as file:
     digest = hashlib.file_digest(file, "sha256").hexdigest()
 sys.executable = str(install / "runtime" / "pythonw.exe")
-updates.start_install(folder, (updates.CURRENT, digest, setup.stat().st_size), relaunch=False)
+updates.start_install(folder, (updates.CURRENT, digest, setup.stat().st_size), relaunch=sys.argv[4] == "true")
 '@
-    $probe | python - $staging $destination $setup
+    $relaunch = if ($profile) { "true" } else { "false" }
+    $probe | python - $staging $destination $setup $relaunch
     if ($LASTEXITCODE -ne 0) { throw "Could not start the staged update." }
     $resultPath = Join-Path $staging "update-result.json"
     $marker = Join-Path $staging "applying-update"
     $deadline = (Get-Date).AddSeconds(120)
-    while ((!(Test-Path $resultPath) -or (Test-Path $marker)) -and (Get-Date) -lt $deadline) {
-        Start-Sleep -Milliseconds 250
+    if ($profile) {
+        $logPath = Join-Path $profile "update-log.txt"
+        $log = ""
+        while ((Get-Date) -lt $deadline) {
+            if (Test-Path $logPath) {
+                $log = Get-Content -Raw $logPath
+                if ($log -match "Changelog (loaded|did not load|load timed out)") { break }
+            }
+            Start-Sleep -Milliseconds 250
+        }
+        $version = [regex]::Escape("v$expectedVersion")
+        if ($log -notmatch "Setup installed IGA $version\." -or
+            $log -notmatch "The updater relaunched IGA $version\." -or
+            $log -notmatch "Changelog loaded in IGA\.") {
+            throw "The installed browser did not record a complete restart and changelog load: $log"
+        }
+        Stop-TestBrowser
+    } else {
+        while ((!(Test-Path $resultPath) -or (Test-Path $marker)) -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Milliseconds 250
+        }
+        $result = Get-Content -Raw $resultPath | ConvertFrom-Json
+        if (!$result.ok -or $result.tag -ne "v$expectedVersion") { throw "The staged upgrade failed: $(Get-Content -Raw $resultPath)" }
     }
     if (Test-Path $marker) { throw "The staged upgrade did not finish." }
-    $result = Get-Content -Raw $resultPath | ConvertFrom-Json
-    if (!$result.ok -or $result.tag -ne "v$expectedVersion") { throw "The staged upgrade failed: $(Get-Content -Raw $resultPath)" }
     Run-Checked "$destination/IGA.exe" "--smoke-test"
     $shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "IGA Browser.lnk"
     if (!(Test-Path $shortcut)) { throw "Start menu shortcut missing." }
@@ -67,6 +98,9 @@ updates.start_install(folder, (updates.CURRENT, digest, setup.stat().st_size), r
     Run-Checked $setup $setupArguments
     Run-Checked "$destination/IGA.exe" "--smoke-test"
 } finally {
+    if ($profile) {
+        Stop-TestBrowser
+    }
     $uninstaller = Get-ChildItem "$destination/unins*.exe" | Select-Object -First 1
     if ($uninstaller) {
         Run-Checked $uninstaller.FullName "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"

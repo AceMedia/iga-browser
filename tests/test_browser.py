@@ -20,6 +20,14 @@ class BrowserTests(unittest.TestCase):
         for address in ("file:///tmp/test", "javascript:alert(1)", "bad address"):
             self.assertIsNone(browser.external_address(address))
 
+    def test_cross_site_tracker_filter_and_opt_out(self):
+        self.assertTrue(browser.block_tracker("stats.g.doubleclick.net", "example.org"))
+        self.assertFalse(browser.block_tracker("stats.g.doubleclick.net", "doubleclick.net"))
+        self.assertFalse(browser.block_tracker("doubleclick.net.example.org", "example.org"))
+        self.assertFalse(browser.block_tracker("accounts.google.com", "example.org"))
+        self.assertFalse(browser.settings_from({})["iga_allow_tracking"])
+        self.assertTrue(browser.settings_from({"iga_allow_tracking": True})["iga_allow_tracking"])
+
     def test_page_limit_and_reopening(self):
         pages = browser.Pages()
         for _ in range(browser.MOST_PAGES - 1):

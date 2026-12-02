@@ -25,7 +25,7 @@ I built IGA so I could open a manual or follow a link on my uConsole while I had
 
 | Feature | How it works |
 | --- | --- |
-| Private sessions | Session site data clears by default. You can opt in to keeping site data and history, and bookmarks stay available. |
+| Privacy and logins | Desktop IGA keeps site logins by default. It blocks third-party storage and requests to known tracking hosts. Settings lets you allow trackers, turn on history, or use a session that clears on exit. |
 | Compact browsing | Up to four open pages, keyboard shortcuts, a download destination chooser and an option to turn page images off. |
 | Appearance | The desktop app has light, dark and system modes, with a choice of accent colours. |
 | Developer Tools | Open the Developer menu or press **Ctrl+Shift+I** to inspect the current desktop page with Chromium DevTools. |
@@ -39,6 +39,14 @@ I built IGA so I could open a manual or follow a link on my uConsole while I had
 | Linux x64 and macOS | Choose your architecture in the [Preview 10 release](https://github.com/AceMedia/iga-browser/releases/tag/v0.1.0-preview.10). macOS builds are ad-hoc signed and await notarisation. |
 | WSL 2 | Install Linux IGA inside Ubuntu with WSLg. The native Windows app can then open it from its **WSL** menu. [WSL guide](https://github.com/AceMedia/iga-browser/wiki/Windows-and-WSL) |
 | uConsole and Ace OS | Enable the optional Browser feature in AIO or use the optional Ace OS package where available. [Integration guide](https://github.com/AceMedia/iga-browser/wiki/AIO-and-Ace-OS) |
+
+### First launch on macOS
+
+Choose the Apple Silicon or Intel archive for your Mac. Compare its SHA-256 hash
+with the matching entry in `SHA256SUMS` on the release page before extracting it.
+Move IGA to Applications and try opening it. If macOS says it cannot check IGA
+for malicious software, go to **System Settings → Privacy & Security → Open
+Anyway** and confirm. [Apple’s first-launch guidance](https://support.apple.com/en-us/102445)
 
 ### Windows updates
 

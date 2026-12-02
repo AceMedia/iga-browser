@@ -1,4 +1,5 @@
-"""Exercise IGA's Windows caption and address-row geometry with real Qt widgets."""
+"""Exercise IGA's caption, address row and pop-up menus with real Qt widgets."""
+import os
 import sys
 import tempfile
 import unittest
@@ -6,13 +7,21 @@ from pathlib import Path
 from unittest.mock import patch
 
 
-@unittest.skipUnless(sys.platform == "win32", "Windows custom caption")
 class DesktopChromeTests(unittest.TestCase):
     def test_address_editing_and_blank_caption_drag(self):
+        if sys.platform.startswith("linux"):
+            os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        try:
+            import PyQt6.QtWebEngineWidgets
+        except ModuleNotFoundError as error:
+            if error.name == "PyQt6":
+                self.skipTest(str(error))
+            raise
         from PyQt6.QtCore import QPoint, QTimer, Qt
         from PyQt6.QtGui import QWindow
         from PyQt6.QtTest import QTest
-        from PyQt6.QtWidgets import QLineEdit, QPushButton, QTabBar
+        from PyQt6.QtWidgets import QLineEdit, QMenu, QPushButton, QTabBar, QToolButton
+        from PyQt6.QtWebEngineWidgets import QWebEngineView
 
         from iga_browser import desktop
 
@@ -26,6 +35,8 @@ class DesktopChromeTests(unittest.TestCase):
                     address = page.findChild(QTabBar, "igaAddressTabs")
                     editor = page.findChild(QLineEdit, "tabfield")
                     controls = page.findChildren(QPushButton, "igaNavigationButton")
+                    profile = page.findChild(QWebEngineView).page().profile()
+                    self.assertFalse(profile.isOffTheRecord())
                     self.assertEqual(len(controls), 6)
                     geometry = [button.geometry() for button in controls]
                     window_width = window.width()
@@ -37,18 +48,56 @@ class DesktopChromeTests(unittest.TestCase):
                     self.assertEqual(address.tabRect(address.currentIndex()).width(), address_width)
                     self.assertEqual([button.geometry() for button in controls], geometry)
                     self.assertTrue(all(button.isVisible() for button in controls))
-                    with patch.object(QWindow, "startSystemMove", return_value=True) as move:
-                        blank = QPoint(caption.width() - 5, caption.height() // 2)
-                        self.assertEqual(caption.tabAt(blank), -1)
-                        QTest.mouseClick(caption, Qt.MouseButton.LeftButton, pos=blank)
-                        move.assert_called_once()
-                        QTest.mouseClick(caption, Qt.MouseButton.LeftButton, pos=caption.tabRect(0).center())
-                        move.assert_called_once()
+                    row = address.parentWidget()
+                    segments = [*controls[:3], address, *controls[3:]]
+                    for left, right in zip(segments, segments[1:]):
+                        self.assertEqual(left.mapTo(row, QPoint(left.width(), 0)).x(),
+                                         right.mapTo(row, QPoint(0, 0)).x())
+                    for count in range(2, 5):
+                        page.key_act("new")
+                        QTest.qWait(80)
+                        self.assertEqual(caption.count(), count)
+                        self.assertEqual(window.width(), window_width)
+                        self.assertEqual(address.tabRect(address.currentIndex()).width(), address_width)
+                    for index in range(caption.count() - 1):
+                        self.assertEqual(caption.tabRect(index).right() + 1, caption.tabRect(index + 1).left())
+                    caption.customContextMenuRequested.emit(caption.tabRect(1).center())
+                    popup = app.activePopupWidget()
+                    self.assertIsInstance(popup, QMenu)
+                    self.assertIn("Close other tabs", [action.text() for action in popup.actions()])
+                    popup.close()
+                    address.setFocus()
+                    controls[-1].click()
+                    popup = app.activePopupWidget()
+                    self.assertIsInstance(popup, QMenu)
+                    self.assertTrue(popup.actions())
+                    popup.close()
+                    site_info = page.findChild(QToolButton, "igaSiteInfo")
+                    site_info.click()
+                    popup = app.activePopupWidget()
+                    self.assertIsInstance(popup, QMenu)
+                    self.assertTrue(popup.actions())
+                    popup.close()
+                    if sys.platform == "win32":
+                        check_caption_drag(caption, QWindow)
+                    elif sys.platform.startswith("linux"):
+                        with patch.object(QWindow, "startSystemResize", return_value=True) as resize:
+                            QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=QPoint(1, 1))
+                            resize.assert_called_once_with(Qt.Edge.LeftEdge | Qt.Edge.TopEdge)
                     outcome.append(None)
                 except Exception as error:
                     outcome.append(error)
                 finally:
                     window.close()
+
+            def check_caption_drag(caption, handle_type):
+                with patch.object(handle_type, "startSystemMove", return_value=True) as move:
+                    blank = QPoint(caption.width() - 5, caption.height() // 2)
+                    self.assertEqual(caption.tabAt(blank), -1)
+                    QTest.mouseClick(caption, Qt.MouseButton.LeftButton, pos=blank)
+                    move.assert_called_once()
+                    QTest.mouseClick(caption, Qt.MouseButton.LeftButton, pos=caption.tabRect(0).center())
+                    move.assert_called_once()
 
             def when_ready():
                 if window.centralWidget().findChild(QLineEdit, "tabfield") is None:

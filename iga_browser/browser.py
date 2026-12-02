@@ -22,7 +22,7 @@ SEARCH_CHOICES = (("none", "No search (addresses only)"), ("duckduckgo", "DuckDu
 # Keys in the app's settings file (data.load_settings) and what each is when it has never been set.
 DEFAULTS = {"iga_search": "none", "iga_search_custom": "", "iga_history": False, "iga_clear_on_close": False,
             "iga_status_bar": False, "iga_open_links": False,
-            "iga_keep_site_data": False, "iga_load_images": True}
+            "iga_keep_site_data": False, "iga_load_images": True, "iga_allow_tracking": False}
 ZOOMS = (0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0)
 
 
@@ -35,7 +35,7 @@ def settings_from(saved):
         out["iga_search"] = saved["iga_search"]
     if isinstance(saved.get("iga_search_custom"), str):
         out["iga_search_custom"] = saved["iga_search_custom"].strip()
-    for key in ("iga_history", "iga_clear_on_close", "iga_status_bar", "iga_open_links"):
+    for key in ("iga_history", "iga_clear_on_close", "iga_status_bar", "iga_open_links", "iga_allow_tracking"):
         out[key] = saved.get(key) is True
     out["iga_keep_site_data"] = saved.get("iga_keep_site_data") is True
     out["iga_load_images"] = saved.get("iga_load_images") is not False
@@ -44,6 +44,22 @@ def settings_from(saved):
 
 def use_disk_profile(prefs):
     return prefs["iga_keep_site_data"] and not prefs["iga_clear_on_close"]
+
+
+# Dedicated analytics and advertising hosts. Avoid blocking multipurpose CDN or sign-in hosts.
+TRACKER_DOMAINS = (
+    "analytics.google.com", "google-analytics.com", "doubleclick.net",
+    "clarity.ms", "hotjar.com", "hotjar.io", "scorecardresearch.com",
+)
+
+
+def block_tracker(host, first_party_host):
+    """Block requests to known tracking hosts from another site."""
+    if not first_party_host:
+        return False
+    return any((host == domain or host.endswith("." + domain))
+               and first_party_host != domain and not first_party_host.endswith("." + domain)
+               for domain in TRACKER_DOMAINS)
 
 
 def setting_to_save(saved, key, value, opening=False):
@@ -584,7 +600,7 @@ def load_error_text(code_name):
 # icon buttons, with ROW_GAP between those seven items and none between the tabs, which overlap as folder tabs do.
 ROW_HEIGHT = 36                 # the one number to change: everything below is worked out from it
 CHROME_ICON_SIZE = 16
-CHROME_CONTROL_SIZE = (30, 28)
+CHROME_CONTROL_SIZE = (30, ROW_HEIGHT)
 INACTIVE_TOP = 4                # a tab that is not open is this much shorter, bottom aligned (style: margin-top 4px)
 STRIPE = 3                      # the accent stripe along the top of the open tab (skin.TAB_ON)
 BUTTON_WIDTH = ROW_HEIGHT       # the icon buttons are squares of the row's height
@@ -1015,9 +1031,10 @@ def build(win, host, initial_url=None):
     import shutil
     import time
     from PyQt6.QtCore import QCoreApplication, QEvent, QSize, Qt, QTimer, QUrl, pyqtSignal
-    from PyQt6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QPixmap, QShortcut
+    from PyQt6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QShortcut
     from PyQt6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-                                 QProgressBar, QPushButton, QStackedWidget, QVBoxLayout, QWidget)
+                                 QMenu, QProgressBar, QPushButton, QSizePolicy, QStackedWidget,
+                                 QToolButton, QVBoxLayout, QWidget)
     folder = host.folder
     browser_profile = os.path.join(folder, "profile")
     pending = os.path.join(folder, "pending")
@@ -1029,10 +1046,15 @@ def build(win, host, initial_url=None):
     def prefs():
         return settings_from(getattr(win, "settings", None) or host.load_settings())
 
+    chrome_icons = {}
+
     def pixel_icon(name, scale=1):
         t = colours()
         ink = host.chrome_ink() if getattr(win, "uses_caption_tabs", False) else t["text"]
-        return host.bitmap_icon(ICONS[name], QColor(ink), scale, QColor(t["muted"]))
+        key = name, scale, ink, t["muted"]
+        if key not in chrome_icons:
+            chrome_icons[key] = host.bitmap_icon(ICONS[name], QColor(ink), scale, QColor(t["muted"]))
+        return chrome_icons[key]
 
     class Page(QWidget):
         caption_tabs_changed = pyqtSignal(tuple, int)
@@ -1066,6 +1088,7 @@ def build(win, host, initial_url=None):
     page.open_graphics = lambda: None
     page.select_caption_tab = lambda _index: None
     page.close_caption_tab = lambda _index: None
+    page.caption_tab_actions = lambda _index: ()
     outer = QVBoxLayout(page)
     outer.setContentsMargins(0, 0, 0, 0)                # edge to edge: the page gets every pixel
     outer.setSpacing(0)
@@ -1123,7 +1146,21 @@ def build(win, host, initial_url=None):
             profile.setHttpCacheMaximumSize(DISK_CACHE_BYTES)
         else:
             profile = QWebEngineProfile(page)
-            profile.setHttpCacheType(QWebEngineProfile.HttpCacheType.NoCache)
+            profile.setHttpCacheType(QWebEngineProfile.HttpCacheType.MemoryHttpCache)
+            profile.setHttpCacheMaximumSize(DISK_CACHE_BYTES)
+        if not startup_prefs["iga_allow_tracking"]:
+            class TrackerFilter(core.QWebEngineUrlRequestInterceptor):
+                def interceptRequest(self, request):
+                    main_frame = core.QWebEngineUrlRequestInfo.ResourceType.ResourceTypeMainFrame
+                    if (request.resourceType() != main_frame
+                            and block_tracker(request.requestUrl().host(), request.firstPartyUrl().host())):
+                        request.block(True)
+
+            st["tracker_filter"] = TrackerFilter(profile)
+            profile.setUrlRequestInterceptor(st["tracker_filter"])
+            cookie_store = profile.cookieStore()
+            cookie_store.setCookieFilter(lambda request: not request.thirdParty)
+            st["cookie_store"] = cookie_store
         for call, value in (("setSpellCheckEnabled", False), ("setPushServiceEnabled", False), ("setDownloadPath", pending)):
             try:
                 getattr(profile, call)(value)
@@ -1214,6 +1251,8 @@ def build(win, host, initial_url=None):
                 bar.setCurrentIndex(i)
                 stack.setCurrentIndex(i)
         tabs = Tabs
+        if caption_tabs:
+            bar.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         bar.setDrawBase(False)
         bar.setExpanding(False)
         bar.setUsesScrollButtons(False)
@@ -1242,7 +1281,8 @@ def build(win, host, initial_url=None):
         def corner(names_slots, left):
             box = QWidget()
             lay = QHBoxLayout(box)
-            lay.setContentsMargins(0, 0, ROW_GAP, 0) if left else lay.setContentsMargins(ROW_GAP, 0, 0, 0)
+            gap = 0 if caption_tabs else ROW_GAP
+            lay.setContentsMargins(0 if left else gap, 0, gap if left else 0, 0)
             lay.setSpacing(0 if compact else ROW_GAP)
             for name, slot in names_slots:
                 lay.addWidget(icon_button(name, slot))
@@ -1253,7 +1293,8 @@ def build(win, host, initial_url=None):
         right_box = corner((("new", lambda: (open_page(), arrive())), ("bookmark", lambda: bookmark_this()),
                             ("menu", lambda: toggle_menu())), False)
         rl = QHBoxLayout(row)                    # row_geometry(): inset, buttons, strip, buttons, inset
-        rl.setContentsMargins(ROW_INSET, 0, ROW_INSET, 0)
+        inset = 0 if caption_tabs else ROW_INSET
+        rl.setContentsMargins(inset, 0, inset, 0)
         rl.setSpacing(0)
         bottom = Qt.AlignmentFlag.AlignBottom
         rl.addWidget(left_box, 0, bottom)
@@ -1263,11 +1304,15 @@ def build(win, host, initial_url=None):
         # inside the current page's tab: the mark, the favicon and the address, or the typing box
         address = QWidget(bar)
         address.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)   # a click is the tab's
-        mark_lab, fav_lab, text_lab = QLabel(address), QLabel(address), QLabel(address)
+        mark_lab = QToolButton(bar)
+        mark_lab.setObjectName("igaSiteInfo")
+        mark_lab.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        mark_lab.clicked.connect(lambda: site_info())
+        mark_lab.hide()
+        fav_lab, text_lab = QLabel(address), QLabel(address)
         text_lab.setTextFormat(Qt.TextFormat.RichText)
         text_lab.setFont(host.pixel_font(14 if compact else FONT_PX))
-        for lab in (mark_lab, fav_lab):
-            lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        fav_lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         class AddressField(QLineEdit):
             def focusOutEvent(self, event):
@@ -1342,7 +1387,7 @@ def build(win, host, initial_url=None):
             cur = pages.index(pages.current)
             width = max(0, page.width())                   # row_layout takes the insets off itself
             if caption_tabs:
-                available = max(0, width - 2 * ROW_INSET - left_box.sizeHint().width() - right_box.sizeHint().width())
+                available = max(0, bar.contentsRect().width())
                 widths = [available if i == cur else 0 for i in range(n)]
                 plan = [{"mode": "address" if i == cur else "hidden", "width": w} for i, w in enumerate(widths)]
             else:
@@ -1447,17 +1492,20 @@ def build(win, host, initial_url=None):
             """Put the mark, favicon and address (or the typing box) inside the current tab, at address_slots(),
             and the titles on the other tabs."""
             try:
-                place_titles()
+                if not caption_tabs:
+                    place_titles()
             except Exception:                     # never let the row's drawing take the tab down
                 pass
             try:
                 if not pages.order or pages.current not in pages.order or not bar.isVisible():
                     address.hide()
+                    mark_lab.hide()
                     return
                 i = pages.index(pages.current)
                 r = bar.tabRect(i)
                 if r.width() <= 0:
                     address.hide()
+                    mark_lab.hide()
                     return
                 pid = pages.current
                 url = shown_url(pid)
@@ -1470,10 +1518,13 @@ def build(win, host, initial_url=None):
                 kind = mark_icon(url, own)
                 if compact and kind == "app":
                     kind = "page"
-                mark_lab.setGeometry(*slots["mark"])
-                mark_lab.setPixmap(pixel_icon(kind).pixmap(CHROME_ICON_SIZE, CHROME_ICON_SIZE) if kind else QPixmap())
-                mark_lab.setToolTip(mark_words(url, own))
-                mark_lab.setAccessibleName(mark_words(url, own))
+                mx, my, mw, mh = slots["mark"]
+                mark_lab.setGeometry(address.x() + mx - 2, my - 2, mw + 4, mh + 4)
+                mark_lab.setIcon(pixel_icon(kind, ICON_SCALE) if kind else QIcon())
+                mark_lab.setIconSize(QSize(mw, mh))
+                words = f"Site information · {mark_words(url, own)}"
+                mark_lab.setToolTip(words)
+                mark_lab.setAccessibleName(words)
                 hide_favicon = compact and (own or st["info"].get(pid, {}).get("icon") is None)
                 if slots["favicon"] is None or hide_favicon:
                     fav_lab.hide()
@@ -1502,8 +1553,11 @@ def build(win, host, initial_url=None):
                     text_lab.show()
                 address.show()
                 address.raise_()
+                mark_lab.setVisible(bool(kind))
+                mark_lab.raise_()
             except Exception:                     # never let the row's drawing take the tab down
                 address.hide()
+                mark_lab.hide()
 
         st["place"] = place_address
 
@@ -1668,19 +1722,38 @@ def build(win, host, initial_url=None):
         def message(text):
             show_panel(panel_spec("message", text=text), lambda *_: close_panel())
 
-        def toggle_menu():
-            if st["panel"] == "menu":
-                close_panel()
-                return
+        def popup_menu(anchor, items):
+            popup = QMenu(anchor)
+            for label, callback in items:
+                action = popup.addAction(label)
+                if callback is None:
+                    action.setEnabled(False)
+                else:
+                    action.triggered.connect(lambda _checked=False, callback=callback: callback())
+            popup.aboutToHide.connect(popup.deleteLater)
+            popup.popup(anchor.mapToGlobal(anchor.rect().bottomLeft()))
 
-            def chosen(bid, *_):
-                close_panel()
-                {"new": lambda: (open_page(), arrive()), "close_page": lambda: close_page(), "reopen": reopen_page,
-                 "start": lambda: show_own(pages.current, "start"), "bookmarks": manage_bookmarks,
-                 "downloads": downloads_list, "find": open_find, "zoom_in": lambda: zoom(1),
-                 "zoom_out": lambda: zoom(-1), "zoom_reset": lambda: zoom(0), "clear": clear_now,
-                 "close": lambda: None}.get(bid, lambda: None)()
-            show_panel(panel_spec("menu"), chosen)
+        def site_info():
+            url = shown_url(pages.current)
+            own = info().get("own")
+            if own or not _web(url):
+                popup_menu(mark_lab, ((mark_words(url, bool(own)), None),))
+                return
+            host_name = urlsplit(url).hostname or ""
+            connection = "Encrypted HTTPS connection" if url.startswith("https://") else "Unencrypted HTTP connection"
+            tracking = ("Third-party storage and known tracking hosts allowed"
+                        if startup_prefs["iga_allow_tracking"] else
+                        "Third-party storage and known tracking hosts blocked")
+            popup_menu(mark_lab, ((host_name, None), (connection, None), (tracking, None)))
+
+        def toggle_menu():
+            commands = {
+                "new": lambda: (open_page(), arrive()), "close_page": close_page, "reopen": reopen_page,
+                "start": lambda: show_own(pages.current, "start"), "bookmarks": manage_bookmarks,
+                "downloads": downloads_list, "find": open_find, "zoom_in": lambda: zoom(1),
+                "zoom_out": lambda: zoom(-1), "zoom_reset": lambda: zoom(0), "clear": clear_now,
+            }
+            popup_menu(buttons["menu"], [(label, commands[key]) for key, label in MENU_ITEMS if key in commands])
 
         # ---- the views
         def show_own(pid, kind, title="", text="", shown=START):
@@ -1700,6 +1773,10 @@ def build(win, host, initial_url=None):
             view.setHtml(body, QUrl("about:blank"))
             relayout()
 
+        title_refresh = QTimer(page)
+        title_refresh.setSingleShot(True)
+        title_refresh.timeout.connect(relayout)
+
         def make_view(pid):
             view = QWebEngineView()
             view.setProperty("typing_zone", True)        # the app's letter shortcuts leave a web page alone
@@ -1707,7 +1784,7 @@ def build(win, host, initial_url=None):
             wp.newWindowRequested.connect(open_requested_window)
             view.setPage(wp)
             deny_permissions(wp, QWebEnginePage)
-            view.titleChanged.connect(lambda *_: relayout())
+            view.titleChanged.connect(lambda *_: title_refresh.start(0))
             view.urlChanged.connect(lambda u: url_changed(pid, u))
             view.loadStarted.connect(lambda: loading(pid, True))
             view.loadProgress.connect(lambda n: progress.setValue(n) if pid == pages.current else None)
@@ -1909,6 +1986,32 @@ def build(win, host, initial_url=None):
                 close_page(pages.order[index])
 
         page.close_caption_tab = close_caption_tab
+
+        def caption_tab_actions(index):
+            if not 0 <= index < len(pages.order):
+                return ()
+            pid = pages.order[index]
+            address = external_address(shown_url(pid)) if not st["info"][pid].get("own") else None
+            room = len(pages.order) < MOST_PAGES
+
+            def reload_tab():
+                choose(pid)
+                act("reload")
+
+            def close_others():
+                for other in tuple(pages.order):
+                    if other != pid:
+                        close_page(other)
+
+            return (
+                ("Reload tab", reload_tab, True),
+                ("Duplicate tab", lambda: open_page(url=address), bool(address) and room),
+                ("Reopen closed tab", reopen_page, bool(st.get("last_closed_page")) and room),
+                ("Close other tabs", close_others, len(pages.order) > 1),
+                ("Close tab", lambda: close_page(pid), True),
+            )
+
+        page.caption_tab_actions = caption_tab_actions
 
         def act(what):
             view = current()
