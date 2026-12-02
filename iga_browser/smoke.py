@@ -21,13 +21,16 @@ class Fixture(BaseHTTPRequestHandler):
 
 
 def run():
-    from PyQt6.QtCore import QTimer
+    from PyQt6.QtCore import QSettings, QTimer
     from PyQt6.QtWidgets import QWidget
 
     flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "").split()
     if os.environ.get("QTWEBENGINE_DISABLE_SANDBOX") not in (None, "", "0") or "--no-sandbox" in flags:
         return 3
     with tempfile.TemporaryDirectory() as directory, ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
+        settings = QSettings(str(Path(directory, "settings.ini")), QSettings.Format.IniFormat)
+        settings.setValue("iga_keep_site_data", False)
+        settings.sync()
         threading.Thread(target=server.serve_forever, daemon=True).start()
 
         def setup(app, window):
