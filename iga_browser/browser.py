@@ -1008,7 +1008,7 @@ def build(win, host, initial_url=None):
     and fonts; only the web page itself is styled by the site. Every decision is a plain function above."""
     import shutil
     import time
-    from PyQt6.QtCore import QCoreApplication, QEvent, QSize, Qt, QTimer, QUrl
+    from PyQt6.QtCore import QCoreApplication, QEvent, QSize, Qt, QTimer, QUrl, pyqtSignal
     from PyQt6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QPixmap, QShortcut
     from PyQt6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget,
                                  QProgressBar, QPushButton, QStackedWidget, QVBoxLayout, QWidget)
@@ -1028,6 +1028,8 @@ def build(win, host, initial_url=None):
         return host.bitmap_icon(ICONS[name], QColor(t["text"]), scale, QColor(t["muted"]))
 
     class Page(QWidget):
+        caption_tabs_changed = pyqtSignal(tuple, int)
+
         def keyPressEvent(self, event):
             """A key with Ctrl or Alt that no child used comes up to here: if it is one of IGA's, do it."""
             mods = event.modifiers()
@@ -1054,6 +1056,7 @@ def build(win, host, initial_url=None):
 
     page = Page()
     page.open_devtools = lambda: None
+    page.select_caption_tab = lambda _index: None
     outer = QVBoxLayout(page)
     outer.setContentsMargins(0, 0, 0, 0)                # edge to edge: the page gets every pixel
     outer.setSpacing(0)
@@ -1097,6 +1100,7 @@ def build(win, host, initial_url=None):
         QWebEngineView = widgets.QWebEngineView
         QWebEngineProfile, QWebEnginePage = core.QWebEngineProfile, core.QWebEnginePage
         QWebEngineSettings = core.QWebEngineSettings
+        caption_tabs = bool(getattr(win, "uses_caption_tabs", False))
 
         host.lock_profile(QApplication.instance())
         _private_folder(folder)
@@ -1320,12 +1324,14 @@ def build(win, host, initial_url=None):
                 return
             cur = pages.index(pages.current)
             width = max(0, page.width())                   # row_layout takes the insets off itself
-            if st["editing"]:
-                widths = [width if i == cur else 0 for i in range(n)]
+            if st["editing"] or caption_tabs:
+                available = width if st["editing"] else strip_width(width)
+                widths = [available if i == cur else 0 for i in range(n)]
                 plan = [{"mode": "address" if i == cur else "hidden", "width": w} for i, w in enumerate(widths)]
             else:
                 plan = row_layout(width, n, cur)
             bar.widths = [p["width"] for p in plan]
+            captions = []
             for i, (pid, place) in enumerate(zip(pages.order, plan)):
                 if i >= bar.count():
                     break
@@ -1334,6 +1340,7 @@ def build(win, host, initial_url=None):
                 view = st["views"].get(pid)
                 title = "" if own or view is None else view.title()
                 label = page_label(title, url, 60)
+                captions.append(label)
                 try:
                     bar.setTabVisible(i, place["mode"] != "hidden")
                 except Exception:
@@ -1363,6 +1370,11 @@ def build(win, host, initial_url=None):
             bar.update()
             QTimer.singleShot(0, lambda: st["place"]())
             refresh_buttons()
+            if caption_tabs:
+                changed = (tuple(captions), cur)
+                if st.get("captions") != changed:
+                    st["captions"] = changed
+                    page.caption_tabs_changed.emit(*changed)
 
         st["relayout"] = relayout
 
@@ -1434,7 +1446,7 @@ def build(win, host, initial_url=None):
                 url = shown_url(pid)
                 own = bool(st["info"].get(pid, {}).get("own"))
                 first, last = i == 0, i == len(pages.order) - 1
-                if st["editing"]:
+                if st["editing"] or caption_tabs:
                     first = last = True                     # the open tab is alone across the row
                 slots = address_slots(r.width(), st["editing"], first, last)
                 address.setGeometry(r.x() + bar.inset(), 0, r.width(), ROW_HEIGHT)
@@ -1802,6 +1814,8 @@ def build(win, host, initial_url=None):
         def choose(pid):
             pages.select(pid)
             tabs.blockSignals(True)
+            if caption_tabs:
+                bar.setTabVisible(pages.index(pid), True)
             tabs.setCurrentIndex(pages.index(pid))
             tabs.blockSignals(False)
             bar.update()
@@ -1810,6 +1824,13 @@ def build(win, host, initial_url=None):
             relayout()
 
         st["choose"] = choose
+
+        def select_caption_tab(index):
+            if 0 <= index < len(pages.order):
+                choose(pages.order[index])
+                arrive()
+
+        page.select_caption_tab = select_caption_tab
 
         def close_page(pid=None):
             pid = pages.current if pid is None else pid

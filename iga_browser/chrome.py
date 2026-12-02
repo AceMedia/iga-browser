@@ -14,12 +14,12 @@ MENU_GLYPHS = {
 }
 
 
-def build_menu_bar(window):
+def build_menu_bar(window, browser_view):
     if sys.platform != "win32":
         return window.menuBar()
-    from PyQt6.QtCore import QSize, Qt
+    from PyQt6.QtCore import QSignalBlocker, QSize, Qt
     from PyQt6.QtGui import QColor, QPixmap
-    from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QToolButton, QWidget
+    from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QTabBar, QToolButton, QWidget
 
     window.setWindowFlag(Qt.WindowType.FramelessWindowHint)
 
@@ -74,7 +74,6 @@ def build_menu_bar(window):
                 button.setIcon(bitmap_icon(MENU_GLYPHS[name], QColor(accent), scale=2))
 
     menu = MenuStrip(header)
-    row.addWidget(menu)
     title = Caption(header)
     title.setAccessibleName("IGA")
     title.setObjectName("igaCaptionTitle")
@@ -84,7 +83,45 @@ def build_menu_bar(window):
         title.setText("IGA")
     else:
         title.setPixmap(logo.scaledToHeight(24, Qt.TransformationMode.FastTransformation))
-    row.addWidget(title, 1)
+    title.setFixedWidth(30)
+    row.addWidget(title)
+    row.addWidget(menu)
+
+    class CaptionTabs(QTabBar):
+        def minimumSizeHint(self):
+            return QSize(0, super().minimumSizeHint().height())
+
+    tabs = CaptionTabs(header)
+    tabs.setObjectName("igaCaptionTabs")
+    tabs.setAccessibleName("Open pages")
+    tabs.setDrawBase(False)
+    tabs.setExpanding(False)
+    tabs.setElideMode(Qt.TextElideMode.ElideRight)
+    tabs.setUsesScrollButtons(True)
+    new_tab = QPushButton("+", header)
+    new_tab.setObjectName("igaWindowButton")
+    new_tab.setFixedSize(30, 28)
+    new_tab.setAccessibleName("New tab")
+    new_tab.setToolTip("New tab (Ctrl+T)")
+    new_tab.clicked.connect(lambda: browser_view.key_act("new"))
+    row.addWidget(new_tab)
+    row.addWidget(tabs, 1)
+
+    def sync_tabs(titles, selected):
+        with QSignalBlocker(tabs):
+            while tabs.count() > len(titles):
+                tabs.removeTab(tabs.count() - 1)
+            for index, title in enumerate(titles):
+                if index >= tabs.count():
+                    tabs.addTab(title)
+                else:
+                    tabs.setTabText(index, title)
+                tabs.setTabToolTip(index, title)
+            tabs.setCurrentIndex(selected)
+
+    window.uses_caption_tabs = True
+    browser_view.caption_tabs_changed.connect(sync_tabs)
+    tabs.currentChanged.connect(lambda index: browser_view.select_caption_tab(index))
     window.recolour_caption = menu.recolour
     for label, name, action in (("−", "Minimise", window.showMinimized),
                                 ("□", "Maximise or restore", toggle_maximised),

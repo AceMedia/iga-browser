@@ -94,6 +94,12 @@ def main(argv=None, folder=None, on_ready=None):
             QPushButton { background: $panel; color: $text; border: 1px solid $border; }
             QFrame#igaCaption { background: $panel; border-bottom: 1px solid $accent; }
             QLabel#igaCaptionTitle { color: $accent; }
+            QTabBar#igaCaptionTabs::tab {
+                color: $text; background: $bg; border: 1px solid $border;
+                border-bottom-width: 3px; padding: 4px 9px; min-width: 38px; max-width: 105px;
+            }
+            QTabBar#igaCaptionTabs::tab:selected { background: $panel; border-bottom-color: $accent; }
+            QTabBar#igaCaptionTabs::tab:hover { color: $accent; }
             QToolButton#igaMenuButton, QPushButton#igaWindowButton {
                 background: $bg; color: $text; border: 1px solid $border; border-bottom-width: 3px;
             }
@@ -137,7 +143,7 @@ def main(argv=None, folder=None, on_ready=None):
     escape = QShortcut(QKeySequence(Qt.Key.Key_Escape), window)
     escape.activated.connect(lambda: view.escape_do(view.escape_plan()))
     window.say = lambda text: window.statusBar().showMessage(text, 4500)
-    menu = chrome.build_menu_bar(window)
+    menu = chrome.build_menu_bar(window, view)
     window.statusBar().setSizeGripEnabled(True)
     settings = menu.addMenu("Settings")
 
