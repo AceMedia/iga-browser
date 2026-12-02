@@ -35,8 +35,8 @@ I built IGA so I could open a manual or follow a link on my uConsole while I had
 
 | Platform | Where to start |
 | --- | --- |
-| Windows x64 | Download the [Windows Preview 8 setup](https://github.com/AceMedia/iga-browser/releases/tag/v0.1.0-preview.8). It includes its runtime and installs per user. The preview is unsigned and Windows may show a warning. |
-| Linux x64 and macOS | Choose your architecture in the [Preview 8 release](https://github.com/AceMedia/iga-browser/releases/tag/v0.1.0-preview.8). macOS builds are ad-hoc signed and await notarisation. |
+| Windows x64 | Download the [Windows Preview 9 setup](https://github.com/AceMedia/iga-browser/releases/tag/v0.1.0-preview.9). It includes its runtime and installs per user. The preview is unsigned and Windows may show a warning. |
+| Linux x64 and macOS | Choose your architecture in the [Preview 9 release](https://github.com/AceMedia/iga-browser/releases/tag/v0.1.0-preview.9). macOS builds are ad-hoc signed and await notarisation. |
 | WSL 2 | Install Linux IGA inside Ubuntu with WSLg. The native Windows app can then open it from its **WSL** menu. [WSL guide](https://github.com/AceMedia/iga-browser/wiki/Windows-and-WSL) |
 | uConsole and Ace OS | Enable the optional Browser feature in AIO or use the optional Ace OS package where available. [Integration guide](https://github.com/AceMedia/iga-browser/wiki/AIO-and-Ace-OS) |
 
