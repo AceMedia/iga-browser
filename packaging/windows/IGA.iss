@@ -2,6 +2,7 @@
 AppId=AceMedia.IGABrowser
 AppName=Ace IGA Browser
 AppVersion={#IGAVersion}
+VersionInfoVersion={#IGANumericVersion}
 AppPublisher=AceMedia
 VersionInfoCompany=AceMedia
 VersionInfoDescription=Ace IGA Browser Setup

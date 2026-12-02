@@ -1,0 +1,55 @@
+import hashlib
+import io
+import shutil
+import unittest
+from unittest.mock import patch
+
+from iga_browser import updates
+
+
+def release(tag, payload=b"MZinstaller"):
+    return {
+        "tag_name": tag,
+        "assets": [{
+            "name": updates.WINDOWS_SETUP,
+            "browser_download_url": f"{updates.RELEASES}/download/{tag}/{updates.WINDOWS_SETUP}",
+            "digest": f"sha256:{hashlib.sha256(payload).hexdigest()}",
+            "size": len(payload),
+        }],
+    }
+
+
+class UpdatesTests(unittest.TestCase):
+    def test_windows_offers_latest_newer_published_compatible_release(self):
+        candidate = release("v0.1.0-preview.3")
+        draft = dict(release("v0.1.0-preview.5"), draft=True)
+        no_installer = dict(release("v0.1.0-preview.4"), assets=[])
+        self.assertEqual(updates.latest([candidate, draft, no_installer], "v0.1.0-preview.2", windows=True),
+                         ("v0.1.0-preview.3", updates.windows_asset(candidate)))
+        self.assertIsNone(updates.latest([candidate], "v0.1.0-preview.3", windows=True))
+
+    def test_windows_rejects_assets_from_other_repositories(self):
+        candidate = release("v0.1.0-preview.3")
+        candidate["assets"][0]["browser_download_url"] = "https://example.org/install.exe"
+        self.assertIsNone(updates.windows_asset(candidate))
+
+    def test_windows_uses_the_website_feed_before_the_github_api(self):
+        candidate = release("v0.1.0-preview.3")
+        with patch.object(updates, "read_feed", side_effect=[OSError("offline"), [candidate]]) as feed:
+            self.assertEqual(updates.check("v0.1.0-preview.2", windows=True),
+                             ("v0.1.0-preview.3", updates.windows_asset(candidate)))
+        self.assertEqual([call.args[0] for call in feed.call_args_list], [updates.WINDOWS_FEED, updates.FEED])
+
+    def test_download_accepts_only_matching_windows_executable(self):
+        payload = b"MZinstaller"
+        asset = updates.windows_asset(release("v0.1.0-preview.3", payload))
+        with patch.object(updates, "urlopen", return_value=io.BytesIO(payload)):
+            path = updates.download_setup(asset)
+            self.addCleanup(shutil.rmtree, path.parent)
+            self.assertEqual(path.read_bytes(), payload)
+        with patch.object(updates, "urlopen", return_value=io.BytesIO(b"MZincorrect")):
+            with self.assertRaisesRegex(ValueError, "digest"):
+                updates.download_setup(asset)
+        with patch.object(updates, "urlopen", return_value=io.BytesIO(payload + b"too long")):
+            with self.assertRaisesRegex(ValueError, "size"):
+                updates.download_setup(asset)

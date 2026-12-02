@@ -107,6 +107,14 @@ def build_menu_bar(window, browser_view):
     row.addWidget(new_tab)
     row.addWidget(tabs, 1)
 
+    close_side = QTabBar.ButtonPosition.RightSide
+
+    def close_tab(button):
+        for index in range(tabs.count()):
+            if tabs.tabButton(index, close_side) is button:
+                browser_view.close_caption_tab(index)
+                break
+
     def sync_tabs(titles, selected):
         with QSignalBlocker(tabs):
             while tabs.count() > len(titles):
@@ -114,8 +122,18 @@ def build_menu_bar(window, browser_view):
             for index, title in enumerate(titles):
                 if index >= tabs.count():
                     tabs.addTab(title)
+                    close = QToolButton(tabs)
+                    close.setObjectName("igaTabClose")
+                    close.setText("×")
+                    close.setFixedSize(17, 18)
+                    close.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+                    close.clicked.connect(lambda _checked=False, button=close: close_tab(button))
+                    tabs.setTabButton(index, close_side, close)
                 else:
                     tabs.setTabText(index, title)
+                close = tabs.tabButton(index, close_side)
+                close.setAccessibleName(f"Close {title}")
+                close.setToolTip(f"Close {title}")
                 tabs.setTabToolTip(index, title)
             tabs.setCurrentIndex(selected)
 

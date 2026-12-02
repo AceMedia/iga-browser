@@ -1057,6 +1057,7 @@ def build(win, host, initial_url=None):
     page = Page()
     page.open_devtools = lambda: None
     page.select_caption_tab = lambda _index: None
+    page.close_caption_tab = lambda _index: None
     outer = QVBoxLayout(page)
     outer.setContentsMargins(0, 0, 0, 0)                # edge to edge: the page gets every pixel
     outer.setSpacing(0)
@@ -1853,6 +1854,12 @@ def build(win, host, initial_url=None):
                 make_view(fresh)
                 show_own(fresh, "start")
             choose(pages.current)
+
+        def close_caption_tab(index):
+            if 0 <= index < len(pages.order):
+                close_page(pages.order[index])
+
+        page.close_caption_tab = close_caption_tab
 
         def act(what):
             view = current()

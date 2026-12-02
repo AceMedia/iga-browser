@@ -100,6 +100,8 @@ def main(argv=None, folder=None, on_ready=None):
             }
             QTabBar#igaCaptionTabs::tab:selected { background: $panel; border-bottom-color: $accent; }
             QTabBar#igaCaptionTabs::tab:hover { color: $accent; }
+            QToolButton#igaTabClose { background: transparent; color: $text; border: 1px solid transparent; }
+            QToolButton#igaTabClose:hover, QToolButton#igaTabClose:focus { border-color: $accent; color: $accent; }
             QToolButton#igaMenuButton, QPushButton#igaWindowButton {
                 background: $bg; color: $text; border: 1px solid $border; border-bottom-width: 3px;
             }

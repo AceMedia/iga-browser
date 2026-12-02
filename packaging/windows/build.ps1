@@ -11,7 +11,9 @@ $archive = Join-Path $root "build/python-embedded.zip"
 $version = python -c "import platform; print(platform.python_version())"
 Assert-Command "Python version"
 $appVersion = python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])"
-Assert-Command "IGA version"
+Assert-Command "IGA package version"
+$releaseVersion = python -c "from iga_browser.updates import CURRENT; print(CURRENT.removeprefix('v'))"
+Assert-Command "IGA release version"
 $minor = $version.Split('.')[0..1] -join ''
 New-Item -ItemType Directory -Force $payload, $dist | Out-Null
 Invoke-WebRequest -Uri "https://www.python.org/ftp/python/$version/python-$version-embed-amd64.zip" -OutFile $archive
@@ -41,5 +43,5 @@ Assert-Command "Windows launcher build"
 
 $iscc = "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe"
 if (!(Test-Path $iscc)) { throw "Install Inno Setup 6.6 or later before building." }
-& $iscc "/DIGAversion=$appVersion" "/DPayload=$payload" "/O$dist" "$PSScriptRoot/IGA.iss"
+& $iscc "/DIGAversion=$releaseVersion" "/DIGANumericVersion=$appVersion" "/DPayload=$payload" "/O$dist" "$PSScriptRoot/IGA.iss"
 Assert-Command "Inno Setup"
