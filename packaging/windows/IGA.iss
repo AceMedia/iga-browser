@@ -1,8 +1,11 @@
 [Setup]
 AppId=AceMedia.IGABrowser
-AppName=IGA Browser
+AppName=Ace IGA Browser
 AppVersion={#IGAVersion}
 AppPublisher=AceMedia
+VersionInfoCompany=AceMedia
+VersionInfoDescription=Ace IGA Browser Setup
+VersionInfoProductName=Ace IGA Browser
 AppPublisherURL=https://iga.acemedia.ninja/
 AppSupportURL=https://github.com/AceMedia/iga-browser/issues
 DefaultDirName={localappdata}\Programs\IGA Browser
@@ -15,6 +18,10 @@ UninstallDisplayIcon={app}\IGA.exe
 Compression=lzma2/fast
 SolidCompression=yes
 WizardStyle=modern
+WizardImageFile=wizard-panel.bmp
+WizardSmallImageFile=wizard-mark.bmp
+SetupIconFile=iga-setup.ico
+DisableWelcomePage=no
 
 [Files]
 Source: "{#Payload}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

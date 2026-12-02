@@ -31,7 +31,9 @@ $cmd = Join-Path $root "build/iga-launcher-build.cmd"
 @(
     "@echo off",
     "call `"$installation\VC\Auxiliary\Build\vcvars64.bat`" || exit /b 1",
-    "cl /nologo /O2 /MT /W4 /Fo:`"$root\build\iga-launcher.obj`" /Fe:`"$payload\IGA.exe`" `"$PSScriptRoot\launcher.c`" user32.lib /link /SUBSYSTEM:WINDOWS"
+    "pushd `"$PSScriptRoot`" || exit /b 1",
+    "rc /nologo /fo `"$root\build\iga-icon.res`" launcher.rc || exit /b 1",
+    "cl /nologo /O2 /MT /W4 /Fo:`"$root\build\iga-launcher.obj`" /Fe:`"$payload\IGA.exe`" `"$PSScriptRoot\launcher.c`" `"$root\build\iga-icon.res`" user32.lib /link /SUBSYSTEM:WINDOWS"
 ) | Set-Content -Encoding ascii $cmd
 cmd.exe /d /c $cmd
 Assert-Command "Windows launcher build"

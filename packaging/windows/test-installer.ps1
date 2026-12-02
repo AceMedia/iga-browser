@@ -5,11 +5,24 @@ function Run-Checked($Program, $Arguments) {
     if ($process.ExitCode) { throw "$Program exited with code $($process.ExitCode)" }
 }
 $setup = (Resolve-Path "dist/IGA-Setup-windows-x64.exe").Path
-Run-Checked $setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$destination`""
+$setupArguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$destination`""
+if ((Get-Item $setup).VersionInfo.CompanyName -ne "AceMedia") {
+    throw "Installer version metadata is missing the AceMedia publisher."
+}
+Run-Checked $setup $setupArguments
 try {
     Run-Checked "$destination/IGA.exe" "--smoke-test"
     $shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "IGA Browser.lnk"
     if (!(Test-Path $shortcut)) { throw "Start menu shortcut missing." }
+    $registration = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AceMedia.IGABrowser_is1"
+    if ($registration.Publisher -ne "AceMedia") { throw "Windows uninstall entry is missing the publisher." }
+    foreach ($asset in @("caption-dark.png", "caption-light.png", "iga-icon.png")) {
+        if (!(Test-Path "$destination/runtime/packages/iga_browser/art/$asset")) {
+            throw "Installed artwork missing: $asset"
+        }
+    }
+    Run-Checked $setup $setupArguments
+    Run-Checked "$destination/IGA.exe" "--smoke-test"
 } finally {
     $uninstaller = Get-ChildItem "$destination/unins*.exe" | Select-Object -First 1
     if ($uninstaller) {

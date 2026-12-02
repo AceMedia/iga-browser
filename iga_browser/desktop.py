@@ -3,12 +3,12 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import browser, chrome, pixelicon, wsl
+from . import browser, chrome, pixelicon, tor_browser, updates, wsl
 
 
 def main(argv=None, folder=None, on_ready=None):
     from PyQt6.QtCore import QLockFile, QSettings, QSize, QStandardPaths, Qt
-    from PyQt6.QtGui import QAction, QActionGroup, QFont, QFontDatabase, QKeySequence, QShortcut
+    from PyQt6.QtGui import QAction, QActionGroup, QFont, QFontDatabase, QIcon, QKeySequence, QShortcut
     from PyQt6.QtWidgets import QApplication, QMainWindow, QTabBar
 
     args = list(sys.argv[1:] if argv is None else argv)
@@ -21,6 +21,7 @@ def main(argv=None, folder=None, on_ready=None):
     app = QApplication([sys.argv[0]])
     app.setOrganizationName("AceMedia")
     app.setApplicationName("IGA Browser")
+    app.setWindowIcon(QIcon(str(Path(__file__).resolve().parent / "art" / "iga-icon.png")))
     app.setDesktopFileName("ninja.acemedia.iga")
     fonts = Path(__file__).resolve().parent / "fonts"
     for name in ("BricolageGrotesque.ttf", "PressStart2P-Regular.ttf"):
@@ -73,6 +74,8 @@ def main(argv=None, folder=None, on_ready=None):
             hints.setColorScheme(schemes[choice])
         dark = choice == "dark" or (choice == "system" and hints.colorScheme() != Qt.ColorScheme.Light)
         palette.update(palettes["dark" if dark else "light"])
+        if hasattr(window, "recolour_caption"):
+            window.recolour_caption(dark)
         accent = preferences.value("accent", "rose")
         if accent in ("amber", "cyan"):
             palette["accent"] = {"amber": ("#ffc37b", "#8d4800"),
@@ -117,6 +120,7 @@ def main(argv=None, folder=None, on_ready=None):
     escape.activated.connect(lambda: view.escape_do(view.escape_plan()))
     window.say = lambda text: window.statusBar().showMessage(text, 4500)
     menu = chrome.build_menu_bar(window)
+    apply_theme(choice)
     window.statusBar().setSizeGripEnabled(True)
     settings = menu.addMenu("Settings")
 
@@ -162,6 +166,8 @@ def main(argv=None, folder=None, on_ready=None):
     inspect_action.setShortcut(QKeySequence("Ctrl+Shift+I"))
     inspect_action.triggered.connect(lambda: view.open_devtools())
     wsl.add_menu(window, menu)
+    tor_browser.add_menu(window, menu)
+    updates.add_menu(window, menu, preferences, folder, enabled=on_ready is None)
     app.setAttribute(Qt.ApplicationAttribute.AA_DontShowIconsInMenus, False)
     window.resize(880, 620)
     window.show()
