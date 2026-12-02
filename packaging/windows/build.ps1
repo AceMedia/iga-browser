@@ -41,9 +41,5 @@ Assert-Command "Windows launcher build"
 
 $iscc = "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe"
 if (!(Test-Path $iscc)) { throw "Install Inno Setup 6.6 or later before building." }
-$compiler = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($iscc)
-if ([version]::new($compiler.FileMajorPart, $compiler.FileMinorPart) -lt [version]"6.6") {
-    throw "Inno Setup 6.6 or later is required for light and dark setup styles."
-}
 & $iscc "/DIGAversion=$appVersion" "/DPayload=$payload" "/O$dist" "$PSScriptRoot/IGA.iss"
 Assert-Command "Inno Setup"
