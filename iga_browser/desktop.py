@@ -53,7 +53,8 @@ def main(argv=None, folder=None, on_ready=None):
         return 0
 
     preferences = QSettings(str(folder / "settings.ini"), QSettings.Format.IniFormat)
-    regular_preferences = QSettings(str(regular_folder / "settings.ini"), QSettings.Format.IniFormat)
+    regular_preferences = (QSettings(str(regular_folder / "settings.ini"), QSettings.Format.IniFormat)
+                           if private_mode else preferences)
 
     def restore_urls():
         if private_mode or not preferences.value("restore_tabs", False, type=bool):
@@ -63,7 +64,8 @@ def main(argv=None, folder=None, on_ready=None):
                      if (url := browser.external_address(item)))[:browser.DESKTOP_PAGES]
 
     def save_session():
-        if not private_mode and preferences.value("restore_tabs", False, type=bool):
+        if (not private_mode and view.session_ready()
+                and preferences.value("restore_tabs", False, type=bool)):
             preferences.setValue("saved_tabs", list(view.session_urls()))
             preferences.sync()
 
@@ -267,6 +269,22 @@ def main(argv=None, folder=None, on_ready=None):
 
     view = browser.build(window, host, initial_url=address,
                          restore_urls=restore_urls()[:browser.DESKTOP_PAGES - int(bool(address))])
+    session_timer = QTimer(window)
+    session_timer.setSingleShot(True)
+    session_timer.setInterval(300)
+    session_timer.timeout.connect(save_session)
+    if not private_mode:
+        def schedule_session_save():
+            if preferences.value("restore_tabs", False, type=bool):
+                session_timer.start()
+
+        def log_restored(count):
+            noun = "tab" if count == 1 else "tabs"
+            updates.log_update(folder, f"Restored {count} regular {noun}.")
+
+        view.session_changed.connect(schedule_session_save)
+        view.session_restored.connect(log_restored)
+        app.aboutToQuit.connect(save_session)
     if not private_mode:
         window.open_passwords = lambda: passwords.open_manager(window, str(folder))
     window.show_bookmark_bar = preferences.value("show_bookmark_bar", False, type=bool) and not private_mode
@@ -401,8 +419,12 @@ def main(argv=None, folder=None, on_ready=None):
         if checked:
             save_session()
         else:
+            session_timer.stop()
             preferences.remove("saved_tabs")
-            preferences.sync()
+        preferences.sync()
+        if preferences.status() != QSettings.Status.NoError:
+            restore.setChecked(preferences.value("restore_tabs", False, type=bool))
+            QMessageBox.warning(window, "Tab restoration", "IGA could not save the tab restore setting.")
 
     restore.triggered.connect(change_restore)
 
@@ -462,7 +484,6 @@ def main(argv=None, folder=None, on_ready=None):
     if on_ready is None and not private_mode:
         notice = updates.release_notice(preferences, folder)
         if notice == "updated":
-            view.session_restored.connect(lambda count: updates.log_update(folder, f"Restored {count} regular tabs."))
             changelog_timeout = QTimer(window)
             changelog_timeout.setSingleShot(True)
 

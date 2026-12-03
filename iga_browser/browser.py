@@ -1066,6 +1066,7 @@ def build(win, host, initial_url=None, restore_urls=()):
     class Page(QWidget):
         caption_tabs_changed = pyqtSignal(tuple, int)
         session_restored = pyqtSignal(int)
+        session_changed = pyqtSignal()
         caption_details_changed = pyqtSignal()
 
         def keyPressEvent(self, event):
@@ -1125,6 +1126,7 @@ def build(win, host, initial_url=None, restore_urls=()):
     queued_urls = []
     page.open_external = lambda address, on_load=None, release_note=False: queued_urls.append((address, on_load, release_note))
     page.session_urls = lambda: ()
+    page.session_ready = lambda: False
     page.caption_details = lambda: ()
     page.refresh_bookmark_bar = lambda: None
     page.agent_is_private = lambda: False
@@ -1779,7 +1781,9 @@ def build(win, host, initial_url=None, restore_urls=()):
                 show_own(pages.current, "start")
             else:
                 info()["own"] = None
+                info()["session_url"] = external_address(where)
                 view.setUrl(QUrl(where))
+                page.session_changed.emit()
             view.setFocus()
 
         field.returnPressed.connect(lambda: (go(field.text()), collapse(to_view=True)))
@@ -1919,6 +1923,7 @@ def build(win, host, initial_url=None, restore_urls=()):
         def show_own(pid, kind, title="", text="", shown=START):
             view = st["views"][pid]
             st["info"][pid] = dict(st["info"].get(pid, {}), own=kind, shown=shown, title=title, text=text)
+            page.session_changed.emit()
             if kind == "graphics":
                 from pathlib import Path
 
@@ -2016,8 +2021,10 @@ def build(win, host, initial_url=None, restore_urls=()):
             i = st["info"].setdefault(pid, {})
             if url.scheme() in ("http", "https"):
                 i["was_own"], i["own"] = i.get("own") or i.get("was_own"), None
+                i["session_url"] = external_address(url.toString())
             elif not i.get("own") and i.get("was_own"):        # Back to one of the app's own pages
                 i["own"] = i["was_own"]
+            page.session_changed.emit()
             relayout()
 
         def refresh_progress():
@@ -2204,6 +2211,7 @@ def build(win, host, initial_url=None, restore_urls=()):
                 show_own(fresh, "start")
             choose(pages.current)
             page.caption_details_changed.emit()
+            page.session_changed.emit()
             if closed.get("private") and not any(item.get("private") for item in st["info"].values()):
                 end_private_session()
 
@@ -2765,11 +2773,13 @@ def build(win, host, initial_url=None, restore_urls=()):
         page.set_row_hidden = set_row_hidden
         page.arrive = arrive
         def session_urls():
-            urls = [external_address(shown_url(pid)) for pid in pages.order
-                    if not (st["info"][pid].get("own") or st["info"][pid].get("release_note") or st["info"][pid].get("private"))]
+            urls = [entry.get("session_url")
+                    for pid in pages.order if (entry := st["info"][pid])
+                    and not (entry.get("own") or entry.get("release_note") or entry.get("private"))]
             return tuple(url for url in urls if url)
 
         page.session_urls = session_urls
+        page.session_ready = lambda: True
         st["ready"] = True
         page.open_external = lambda address, on_load=None, release_note=False: open_page(
             url=address, on_load=on_load, release_note=release_note)

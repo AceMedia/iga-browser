@@ -10,9 +10,9 @@ function Stop-TestBrowser {
         Stop-Process
 }
 $setup = (Resolve-Path "dist/IGA-Setup-windows-x64.exe").Path
-$previousSetup = Join-Path $env:RUNNER_TEMP "IGA-Preview-14.exe"
-$previousRelease = "https://github.com/AceMedia/iga-browser/releases/download/v0.1.0-preview.14"
-$previousDigest = "dbd7838edd072d14121b11a6f8794c7bc0188099c1b2ded1dc3b3047c5ee1ffc"
+$previousSetup = Join-Path $env:RUNNER_TEMP "IGA-Preview-15.exe"
+$previousRelease = "https://github.com/AceMedia/iga-browser/releases/download/v0.1.0-preview.15"
+$previousDigest = "94c08888b41c3f23a54aee90874c28e91244545da61ec148475a333699d9bea3"
 $expectedVersion = python -c "from iga_browser.updates import CURRENT; print(CURRENT.removeprefix('v'))"
 if ($LASTEXITCODE -ne 0) { throw "Could not read the candidate version." }
 $setupArguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$destination`""
@@ -103,6 +103,8 @@ updates.start_install(folder, (updates.CURRENT, digest, setup.stat().st_size), r
         if ($LASTEXITCODE -ne 0) { throw "The installed Tor or Windows Credential Manager check failed." }
         python packaging/ssh-ci.py "$runtime/python.exe" "$runtime/launcher.py"
         if ($LASTEXITCODE -ne 0) { throw "The installed OpenSSH and ConPTY check failed." }
+        & "$runtime/python.exe" "$PWD/packaging/windows/test-session-restart.py"
+        if ($LASTEXITCODE -ne 0) { throw "The installed ordinary tab restart check failed." }
     }
     $shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "IGA Browser.lnk"
     if (!(Test-Path $shortcut)) { throw "Start menu shortcut missing." }
