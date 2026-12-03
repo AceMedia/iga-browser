@@ -1,9 +1,8 @@
 """Exercise the packaged application's native PTY through a loopback SSH server."""
 import asyncio
-import csv
 import json
 from pathlib import Path
-import subprocess
+from secrets import token_urlsafe
 import sys
 from tempfile import TemporaryDirectory
 
@@ -19,6 +18,12 @@ class Server(asyncssh.SSHServer):
 
     def validate_public_key(self, username, key):
         return username == "fixture" and key == client_key.convert_to_public()
+
+    def password_auth_supported(self):
+        return sys.platform == "win32"
+
+    def validate_password(self, username, password):
+        return username == "fixture" and password == fixture_password
 
     def session_requested(self):
         return Session()
@@ -45,19 +50,15 @@ class Session(asyncssh.SSHServerSession):
 
 
 async def main():
-    global client_key
+    global client_key, fixture_password
     client_key = asyncssh.generate_private_key("ssh-ed25519")
+    fixture_password = token_urlsafe(24)
     host_key = asyncssh.generate_private_key("ssh-ed25519")
     with TemporaryDirectory(prefix="iga-ssh-ci-") as folder:
         folder = Path(folder)
         client = folder / "client"
-        client_key.write_private_key(client)
-        if sys.platform == "win32":
-            identity = subprocess.check_output(["whoami", "/user", "/fo", "csv", "/nh"], text=True)
-            _, sid = next(csv.reader(identity.splitlines()))
-            subprocess.run(["icacls", str(client), "/inheritance:r", "/grant:r", f"*{sid}:(R)"],
-                           check=True, stdout=subprocess.DEVNULL)
-        else:
+        if sys.platform != "win32":
+            client_key.write_private_key(client)
             client.chmod(0o600)
         async with asyncssh.create_server(Server, "127.0.0.1", 0, server_host_keys=[host_key]) as server:
             port = server.get_port()
@@ -65,8 +66,8 @@ async def main():
             public_key = host_key.export_public_key().decode().strip()
             known_hosts.write_text(f"[127.0.0.1]:{port} {public_key}\n", encoding="ascii")
             fixture = folder / "fixture.json"
-            fixture.write_text(json.dumps({"port": port, "identity": str(client),
-                                           "known_hosts": str(known_hosts)}))
+            authentication = {"password": fixture_password} if sys.platform == "win32" else {"identity": str(client)}
+            fixture.write_text(json.dumps({"port": port, "known_hosts": str(known_hosts), **authentication}))
             app = await asyncio.create_subprocess_exec(*sys.argv[1:], "--ssh-smoke", str(fixture))
             try:
                 code = await asyncio.wait_for(app.wait(), 30)

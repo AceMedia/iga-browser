@@ -84,9 +84,12 @@ def check_ssh(fixture):
     from . import terminal
 
     settings = json.loads(Path(fixture).read_text())
-    args = terminal.ssh_arguments("127.0.0.1", settings["port"], "fixture", settings["identity"])
-    args[1:1] = ["-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes", "-o",
-                 "IdentitiesOnly=yes", "-o", f'UserKnownHostsFile="{settings["known_hosts"]}"']
+    password = settings.get("password")
+    args = terminal.ssh_arguments("127.0.0.1", settings["port"], "fixture", settings.get("identity", ""))
+    authentication = (["-o", "PreferredAuthentications=password", "-o", "NumberOfPasswordPrompts=1"]
+                      if password else ["-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes"])
+    args[1:1] = ["-o", "StrictHostKeyChecking=yes", "-o",
+                 f'UserKnownHostsFile="{settings["known_hosts"]}"', *authentication]
     process = terminal.spawn_pty(args, 24, 80)
     chunks = []
 
@@ -103,10 +106,16 @@ def check_ssh(fixture):
             if marker in "".join(chunks):
                 return
             time.sleep(0.05)
-        raise RuntimeError(f"SSH fixture never returned {marker}: {''.join(chunks)}")
+        output = "".join(chunks)
+        if password:
+            output = output.replace(password, "[fixture password]")
+        raise RuntimeError(f"SSH fixture never returned {marker}: {output}")
 
     Thread(target=read, daemon=True).start()
     try:
+        if password:
+            wait_for("password:")
+            process.write(password + "")
         wait_for("FIXTURE_SSH_PTY")
         process.setwinsize(32, 96)
         wait_for("FIXTURE_RESIZE_96x32")
@@ -115,5 +124,6 @@ def check_ssh(fixture):
     finally:
         process.close(force=True)
     backend = "ConPTY" if sys.platform == "win32" else "POSIX PTY"
-    print(f"PASS OpenSSH host key and user key, {backend}, remote resize and input.", flush=True)
+    method = "interactive password" if password else "user key"
+    print(f"PASS OpenSSH host key and {method}, {backend}, remote resize and input.", flush=True)
     return 0
