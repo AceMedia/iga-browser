@@ -7,7 +7,8 @@ STEPS = (
     ("Make the start page yours", "Use the bookmark icon to keep a useful page. Your bookmarks "
      "appear on the local start page and stay available between sessions."),
     ("Choose what stays", "Use Settings to decide whether to keep site logins and history. "
-     "IGA keeps site logins on this device by default. It blocks third-party storage and known trackers. Enable Clear the session on exit for a temporary session."),
+     "IGA keeps site logins on this device by default. It blocks third-party storage and known trackers. "
+     "Use the title bar’s Private button for a separate temporary window."),
     ("Find the desktop tools", "Use Settings → Appearance for the colour theme, Developer → Developer Tools "
      "to inspect your current page, or Help → Browser tour to replay this guide."),
 )

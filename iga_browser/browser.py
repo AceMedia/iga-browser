@@ -313,9 +313,9 @@ class Pages:
         if open_first:
             self.open()
 
-    def open(self):
+    def open(self, extra=False):
         """Open a page after the current one and make it current. Returns (its number, '') or (None, why not)."""
-        if len(self.order) >= MOST_PAGES:
+        if len(self.order) >= MOST_PAGES + int(extra):
             return None, TOO_MANY
         pid, self._next = self._next, self._next + 1
         at = self.order.index(self.current) + 1 if self.current in self.order else len(self.order)
@@ -1028,7 +1028,7 @@ def load_engine():
     return QtWebEngineWidgets, QtWebEngineCore
 
 
-def build(win, host, initial_url=None):
+def build(win, host, initial_url=None, restore_urls=()):
     """The IGA tab. It holds a light placeholder until it is first shown; only then is Qt WebEngine loaded. Every
     control is an ordinary widget of the app (icon buttons like the window's own top-bar buttons, the app's
     buttons, line edits, list and card frames), so it takes the app's style sheet, theme, contrast, feature colour
@@ -1063,6 +1063,7 @@ def build(win, host, initial_url=None):
 
     class Page(QWidget):
         caption_tabs_changed = pyqtSignal(tuple, int)
+        session_restored = pyqtSignal(int)
 
         def keyPressEvent(self, event):
             """A key with Ctrl or Alt that no child used comes up to here: if it is one of IGA's, do it."""
@@ -1118,8 +1119,9 @@ def build(win, host, initial_url=None):
     page.shutdown_engine = lambda: None
     page.set_row_hidden = lambda hidden: None
     page.arrive = lambda: None
-    queued_urls = [(initial_url, None)] if initial_url else []
-    page.open_external = lambda address, on_load=None: queued_urls.append((address, on_load))
+    queued_urls = []
+    page.open_external = lambda address, on_load=None, release_note=False: queued_urls.append((address, on_load, release_note))
+    page.session_urls = lambda: ()
 
     def start():
         try:
@@ -1921,12 +1923,14 @@ def build(win, host, initial_url=None):
 
         page.open_devtools = open_devtools
 
-        def open_page(blank=False, url=None, on_load=None):
-            pid, why = pages.open()
+        def open_page(blank=False, url=None, on_load=None, release_note=False):
+            pid, why = pages.open(extra=release_note)
             if pid is None:
                 message(why)
                 return None
             make_view(pid)
+            if release_note:
+                st["info"][pid]["release_note"] = True
             choose(pid)
             if url:
                 if on_load is not None:
@@ -2215,6 +2219,20 @@ def build(win, host, initial_url=None):
                     ask_download(entry)
             show_panel(panel_spec("folders", name=entry["name"], folder=where, entries=rows), pressed)
 
+        def download_progress(completed=False):
+            progress = getattr(win, "set_transfer_progress", None)
+            if progress is None:
+                return
+            active = [entry for entry in st["downloads"] if entry["state"] == "going"]
+            if not active:
+                if completed:
+                    win.complete_transfer_progress("downloads")
+                else:
+                    progress("downloads")
+                return
+            total = sum(entry["total"] for entry in active) if all(entry["total"] > 0 for entry in active) else 0
+            progress("downloads", sum(entry["got"] for entry in active), total)
+
         def download(req):
             try:
                 suggested = req.downloadFileName()
@@ -2230,6 +2248,7 @@ def build(win, host, initial_url=None):
                 message(f"The download could not start: {exc}")
                 return
             st["downloads"].append(entry)
+            download_progress()
 
             def update(*_):
                 try:
@@ -2242,6 +2261,7 @@ def build(win, host, initial_url=None):
                     pass
                 if entry["state"] != "going":
                     settle(entry)
+                download_progress(entry["state"] == "done")
             for sig in ("receivedBytesChanged", "stateChanged", "isFinishedChanged"):
                 if hasattr(req, sig):
                     getattr(req, sig).connect(update)
@@ -2390,13 +2410,25 @@ def build(win, host, initial_url=None):
         page.stop = stop
         page.set_row_hidden = set_row_hidden
         page.arrive = arrive
+        def session_urls():
+            urls = [external_address(shown_url(pid)) for pid in pages.order
+                    if not (st["info"][pid].get("own") or st["info"][pid].get("release_note"))]
+            return tuple(url for url in urls if url)
+
+        page.session_urls = session_urls
         st["ready"] = True
-        page.open_external = lambda address, on_load=None: open_page(url=address, on_load=on_load)
+        page.open_external = lambda address, on_load=None, release_note=False: open_page(
+            url=address, on_load=on_load, release_note=release_note)
+        if initial_url:
+            page.open_external(initial_url)
+        restored = sum(page.open_external(url) is not None for url in restore_urls)
+        if restored:
+            page.session_restored.emit(restored)
         if queued_urls:
-            for queued_url, on_load in queued_urls:
-                page.open_external(queued_url, on_load)
+            for queued_url, on_load, release_note in queued_urls:
+                page.open_external(queued_url, on_load, release_note)
             queued_urls.clear()
-        else:
+        elif not pages.order:
             open_page()
         set_row_hidden(getattr(win, "iga_fs", 0) == 2)
         arrive()

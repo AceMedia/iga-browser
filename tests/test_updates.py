@@ -22,6 +22,14 @@ def release(tag, payload=b"MZinstaller"):
 
 
 class UpdatesTests(unittest.TestCase):
+    def test_manual_windows_check_confirms_a_stale_website_feed_with_github(self):
+        with patch.object(updates, "read_feed", side_effect=[
+            [release("v0.1.0-preview.11")], [release("v0.1.0-preview.12")],
+        ]) as feed:
+            tag, _asset = updates.check("v0.1.0-preview.11", windows=True, verify_if_current=True)
+        self.assertEqual(tag, "v0.1.0-preview.12")
+        self.assertEqual([call.args[0] for call in feed.call_args_list], [updates.WINDOWS_FEED, updates.FEED])
+
     def test_windows_offers_latest_newer_published_compatible_release(self):
         candidate = release("v0.1.0-preview.3")
         draft = dict(release("v0.1.0-preview.5"), draft=True)
@@ -45,10 +53,13 @@ class UpdatesTests(unittest.TestCase):
     def test_download_accepts_only_matching_windows_executable(self):
         payload = b"MZinstaller"
         asset = updates.windows_asset(release("v0.1.0-preview.3", payload))
+        progress = Mock()
         with patch.object(updates, "urlopen", return_value=io.BytesIO(payload)):
-            path = updates.download_setup(asset)
+            path = updates.download_setup(asset, progress=progress)
             self.addCleanup(shutil.rmtree, path.parent)
             self.assertEqual(path.read_bytes(), payload)
+            self.assertEqual([call.args for call in progress.call_args_list],
+                             [(0, len(payload)), (len(payload), len(payload))])
         with patch.object(updates, "urlopen", return_value=io.BytesIO(b"MZincorrect")):
             with self.assertRaisesRegex(ValueError, "digest"):
                 updates.download_setup(asset)

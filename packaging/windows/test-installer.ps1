@@ -10,9 +10,9 @@ function Stop-TestBrowser {
         Stop-Process
 }
 $setup = (Resolve-Path "dist/IGA-Setup-windows-x64.exe").Path
-$previousSetup = Join-Path $env:RUNNER_TEMP "IGA-Preview-11.exe"
-$previousRelease = "https://github.com/AceMedia/iga-browser/releases/download/v0.1.0-preview.11"
-$previousDigest = "100cb5fcf09e29c61ebfa3a139884ed15822bda464ef1b999ae5029d8430aa14"
+$previousSetup = Join-Path $env:RUNNER_TEMP "IGA-Preview-12.exe"
+$previousRelease = "https://github.com/AceMedia/iga-browser/releases/download/v0.1.0-preview.12"
+$previousDigest = "252ad610ab430d3e9cd298964b099c2dc09cf119535732982c43e6853c8c15cd"
 $expectedVersion = python -c "from iga_browser.updates import CURRENT; print(CURRENT.removeprefix('v'))"
 if ($LASTEXITCODE -ne 0) { throw "Could not read the candidate version." }
 $setupArguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$destination`""
@@ -49,12 +49,18 @@ import sys
 from pathlib import Path
 
 from iga_browser import updates
+from PyQt6.QtCore import QSettings
 
 folder, install, source = map(Path, sys.argv[1:4])
 setup = folder / updates.WINDOWS_SETUP
 shutil.copyfile(source, setup)
 with setup.open("rb") as file:
     digest = hashlib.file_digest(file, "sha256").hexdigest()
+if sys.argv[4] == "true":
+    settings = QSettings(str(folder / "settings.ini"), QSettings.Format.IniFormat)
+    settings.setValue("restore_tabs", True)
+    settings.setValue("saved_tabs", [f"https://example.org/?tab={index}" for index in range(4)])
+    settings.sync()
 sys.executable = str(install / "runtime" / "pythonw.exe")
 updates.start_install(folder, (updates.CURRENT, digest, setup.stat().st_size), relaunch=sys.argv[4] == "true")
 '@
@@ -77,6 +83,7 @@ updates.start_install(folder, (updates.CURRENT, digest, setup.stat().st_size), r
         $version = [regex]::Escape("v$expectedVersion")
         if ($log -notmatch "Setup installed IGA $version\." -or
             $log -notmatch "The updater relaunched IGA $version\." -or
+            $log -notmatch "Restored 4 regular tabs\." -or
             $log -notmatch "Changelog loaded in IGA\.") {
             throw "The installed browser did not record a complete restart and changelog load: $log"
         }

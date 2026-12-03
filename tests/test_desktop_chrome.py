@@ -50,6 +50,19 @@ class DesktopChromeTests(unittest.TestCase):
                     self.assertEqual([button.geometry() for button in controls], geometry)
                     self.assertTrue(all(button.isVisible() for button in controls))
                     self.assertEqual(page.geometry().bottom(), window.contentsRect().bottom())
+                    progress = window.findChild(QWidget, "igaTransferProgress")
+                    self.assertFalse(progress.isVisible())
+                    window.set_transfer_progress("downloads", 25, 100)
+                    self.assertTrue(progress.isVisible())
+                    self.assertEqual(progress.height(), 1)
+                    self.assertEqual(progress.geometry().bottom(), progress.parentWidget().height() - 1)
+                    self.assertIn("25%", progress.toolTip())
+                    window.set_transfer_progress("update", 50, 100)
+                    self.assertIn("50%", progress.toolTip())
+                    window.set_transfer_progress("update")
+                    self.assertIn("25%", progress.toolTip())
+                    window.set_transfer_progress("downloads")
+                    self.assertFalse(progress.isVisible())
                     row = address.parentWidget()
                     segments = [*controls[:3], address, *controls[3:]]
                     for left, right in zip(segments, segments[1:]):
@@ -85,14 +98,23 @@ class DesktopChromeTests(unittest.TestCase):
                     if sys.platform != "darwin":
                         grips = window.findChildren(QWidget, "igaResizeGrip")
                         self.assertEqual(len(grips), 8)
-                        corners = [grip for grip in grips if grip.width() == grip.height()]
-                        self.assertEqual(len(corners), 4)
-                        with patch.object(QWindow, "startSystemResize", return_value=True) as resize:
-                            for grip in corners:
-                                QTest.mouseClick(grip, Qt.MouseButton.LeftButton)
-                            self.assertEqual({call.args[0] for call in resize.call_args_list},
-                                             {h | v for h in (Qt.Edge.LeftEdge, Qt.Edge.RightEdge)
-                                              for v in (Qt.Edge.TopEdge, Qt.Edge.BottomEdge)})
+                        for width, height in ((window.width(), window.height()), (720, 480)):
+                            window.resize(width, height)
+                            QTest.qWait(40)
+                            with patch.object(QWindow, "startSystemResize", return_value=True) as resize:
+                                for x, h in ((1, Qt.Edge.LeftEdge), (width // 2, Qt.Edge(0)),
+                                             (width - 2, Qt.Edge.RightEdge)):
+                                    for y, v in ((1, Qt.Edge.TopEdge), (height // 2, Qt.Edge(0)),
+                                                 (height - 2, Qt.Edge.BottomEdge)):
+                                        if not (h or v):
+                                            continue
+                                        point = QPoint(x, y)
+                                        grip = window.childAt(point)
+                                        self.assertIn(grip, grips)
+                                        QTest.mouseClick(grip, Qt.MouseButton.LeftButton,
+                                                         pos=grip.mapFrom(window, point))
+                                        self.assertEqual(resize.call_args.args, (h | v,))
+                                self.assertEqual(resize.call_count, 8)
                     outcome.append(None)
                 except Exception as error:
                     outcome.append(error)

@@ -31,7 +31,9 @@ def install_edge_resize(window):
 
     class Grip(QWidget):
         def mousePressEvent(self, event):
-            if event.button() == Qt.MouseButton.LeftButton and window.windowHandle().startSystemResize(self.edges):
+            handle = window.windowHandle()
+            if (event.button() == Qt.MouseButton.LeftButton and handle is not None
+                    and handle.startSystemResize(self.edges)):
                 event.accept()
             else:
                 super().mousePressEvent(event)
@@ -52,7 +54,7 @@ def install_edge_resize(window):
                     if vertical:
                         grip.edges |= Qt.Edge.TopEdge if vertical < 0 else Qt.Edge.BottomEdge
                     if vertical and horizontal:
-                        cursor = Qt.CursorShape.SizeFDiagCursor if vertical == horizontal else Qt.CursorShape.SizeBDiagCursor
+                        cursor = Qt.CursorShape.SizeBDiagCursor if vertical == horizontal else Qt.CursorShape.SizeFDiagCursor
                     else:
                         cursor = Qt.CursorShape.SizeVerCursor if vertical else Qt.CursorShape.SizeHorCursor
                     grip.setCursor(cursor)
@@ -61,14 +63,16 @@ def install_edge_resize(window):
             self.layout()
 
         def layout(self):
-            margin = 5
+            edge = 6
+            corner = 12
             width, height = window.width(), window.height()
             show = not (window.isMaximized() or window.isFullScreen())
             for h, v, grip in self.grips:
-                x = 0 if h < 0 else width - margin if h > 0 else margin
-                y = 0 if v < 0 else height - margin if v > 0 else margin
-                grip.setGeometry(x, y, margin if h else width - 2 * margin,
-                                 margin if v else height - 2 * margin)
+                thickness = corner if h and v else edge
+                x = 0 if h < 0 else width - thickness if h > 0 else corner
+                y = 0 if v < 0 else height - thickness if v > 0 else corner
+                grip.setGeometry(x, y, thickness if h else width - 2 * corner,
+                                 thickness if v else height - 2 * corner)
                 grip.setVisible(show)
                 grip.raise_()
 
@@ -103,7 +107,7 @@ def apply_native_frame(window):
 
 
 def build_menu_bar(window, browser_view):
-    from PyQt6.QtCore import QSignalBlocker, QSize, Qt
+    from PyQt6.QtCore import QSignalBlocker, QSize, Qt, QTimer
     from PyQt6.QtGui import QColor, QPixmap
     from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QSizePolicy, QTabBar, QToolButton, QWidget
 
@@ -134,6 +138,10 @@ def build_menu_bar(window, browser_view):
         return True
 
     class Caption(QFrame):
+        def resizeEvent(self, event):
+            super().resizeEvent(event)
+            line.setGeometry(0, self.height() - 1, self.width(), 1)
+
         def mousePressEvent(self, event):
             if not caption_press(event):
                 super().mousePressEvent(event)
@@ -142,8 +150,72 @@ def build_menu_bar(window, browser_view):
             if not caption_double_click(event):
                 super().mouseDoubleClickEvent(event)
 
+    class ProgressLine(QFrame):
+        def paintEvent(self, event):
+            from PyQt6.QtGui import QPainter
+            current = transfers.get("update") or transfers.get("downloads")
+            if current is None:
+                return
+            received, total = current
+            painter = QPainter(self)
+            if total > 0:
+                painter.fillRect(0, 0, round(self.width() * min(1, received / total)), 1, progress_colour)
+            else:
+                width = max(1, self.width() // 5)
+                x = (pulse * 9) % (self.width() + width) - width
+                painter.fillRect(x, 0, width, 1, progress_colour)
+
     header = Caption(window)
     header.setObjectName("igaCaption")
+    transfers = {}
+    progress_colour = QColor("#ff799e")
+    pulse = 0
+    line = ProgressLine(header)
+    line.setObjectName("igaTransferProgress")
+    line.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    line.hide()
+    phase = QTimer(header)
+    phase.setInterval(45)
+
+    def animate():
+        nonlocal pulse
+        pulse += 1
+        line.update()
+
+    phase.timeout.connect(animate)
+
+    def set_transfer(source, received=None, total=0):
+        if received is None:
+            transfers.pop(source, None)
+        else:
+            transfers[source] = (received, total)
+        current = transfers.get("update") or transfers.get("downloads")
+        line.setGeometry(0, header.height() - 1, header.width(), 1)
+        line.setVisible(current is not None)
+        line.setToolTip("" if current is None else
+                        (f"Transfer · {min(100, current[0] * 100 // current[1])}%" if current[1] > 0
+                         else "Transfer in progress · size unknown"))
+        line.raise_()
+        if current is not None and current[1] <= 0:
+            if not phase.isActive():
+                phase.start()
+        else:
+            phase.stop()
+        line.update()
+
+    window.set_transfer_progress = set_transfer
+
+    def complete_transfer(source):
+        set_transfer(source, 1, 1)
+        completed = transfers[source]
+
+        def clear():
+            if transfers.get(source) is completed:
+                set_transfer(source)
+
+        QTimer.singleShot(550, clear)
+
+    window.complete_transfer_progress = complete_transfer
     header.setFixedHeight(ROW_HEIGHT + 1)
     row = QHBoxLayout(header)
     row.setContentsMargins(0, 0, 0, 1)
@@ -216,6 +288,14 @@ def build_menu_bar(window, browser_view):
     new_tab.clicked.connect(lambda: browser_view.key_act("new"))
     row.addWidget(new_tab)
     row.addWidget(tabs, 1)
+    private = QPushButton("Private" if window.private_mode else "Private…", header)
+    private.setObjectName("igaPrivateButton")
+    private.setFixedHeight(ROW_HEIGHT)
+    private.setCheckable(window.private_mode)
+    private.setChecked(window.private_mode)
+    private.setToolTip("Return to the regular window" if window.private_mode else "Open a private window")
+    private.clicked.connect(lambda: window.toggle_private())
+    row.addWidget(private)
 
     close_side = QTabBar.ButtonPosition.RightSide
 
@@ -266,6 +346,9 @@ def build_menu_bar(window, browser_view):
     browser_view.caption_tabs_changed.connect(sync_tabs)
     tabs.currentChanged.connect(lambda index: browser_view.select_caption_tab(index))
     def recolour_caption(accent):
+        nonlocal progress_colour
+        progress_colour = QColor(accent)
+        line.update()
         menu.recolour(accent)
         if title.accessibleName() == "IGA":
             title.setPixmap(QPixmap.fromImage(bitmap_image(GLOBE, QColor(accent), scale=2)))

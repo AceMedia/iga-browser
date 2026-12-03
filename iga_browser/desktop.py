@@ -1,5 +1,7 @@
 """Desktop launcher for Windows, macOS and Linux."""
 import sys
+import subprocess
+from tempfile import TemporaryDirectory
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -8,10 +10,13 @@ from . import agent, browser, chrome, pixelicon, tor_browser, tour, updates, wsl
 
 def main(argv=None, folder=None, on_ready=None):
     from PyQt6.QtCore import QLockFile, QSettings, QSize, QStandardPaths, Qt, QTimer
-    from PyQt6.QtGui import QAction, QActionGroup, QFont, QFontDatabase, QIcon, QKeySequence, QShortcut
+    from PyQt6.QtGui import QAction, QActionGroup, QFont, QFontDatabase, QIcon, QKeySequence, QPalette, QShortcut
     from PyQt6.QtWidgets import QApplication, QMainWindow, QMessageBox, QTabBar, QToolTip
 
     args = list(sys.argv[1:] if argv is None else argv)
+    private_mode = bool(args and args[0] == "--private")
+    if private_mode:
+        args.pop(0)
     address = browser.external_address(args[0]) if len(args) == 1 else None
     if args and address is None:
         print("Usage: iga-browser [http-or-https-address]", file=sys.stderr)
@@ -30,6 +35,10 @@ def main(argv=None, folder=None, on_ready=None):
     if folder is None:
         folder = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
     folder = Path(folder)
+    regular_folder = folder
+    temporary = TemporaryDirectory(prefix="iga-private-") if private_mode else None
+    if temporary is not None:
+        folder = Path(temporary.name)
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     lock = QLockFile(str(folder / "browser.lock"))
     lock.setStaleLockTime(0)
@@ -42,11 +51,27 @@ def main(argv=None, folder=None, on_ready=None):
         return 0
 
     preferences = QSettings(str(folder / "settings.ini"), QSettings.Format.IniFormat)
+    regular_preferences = QSettings(str(regular_folder / "settings.ini"), QSettings.Format.IniFormat)
+
+    def restore_urls():
+        if private_mode or not preferences.value("restore_tabs", False, type=bool):
+            return ()
+        values = preferences.value("saved_tabs", [], type=list)
+        return tuple(url for item in values if isinstance(item, str)
+                     if (url := browser.external_address(item)))[:browser.MOST_PAGES]
+
+    def save_session():
+        if not private_mode and preferences.value("restore_tabs", False, type=bool):
+            preferences.setValue("saved_tabs", list(view.session_urls()))
+            preferences.sync()
 
     def load_settings():
         defaults = {**browser.DEFAULTS, "iga_keep_site_data": True}
-        return {key: preferences.value(key, default, type=type(default))
-                for key, default in defaults.items()}
+        values = {key: regular_preferences.value(key, default, type=type(default))
+                  for key, default in defaults.items()}
+        if private_mode:
+            values.update(iga_keep_site_data=False, iga_history=False, iga_clear_on_close=True)
+        return values
 
     class NativeTabBar(QTabBar):
         def minimumSizeHint(self):
@@ -60,11 +85,41 @@ def main(argv=None, folder=None, on_ready=None):
             if not self.apply_update_on_close():
                 event.ignore()
                 return
+            save_session()
             view.stop()
             super().closeEvent(event)
 
     window = Window()
-    window.setWindowTitle("IGA Browser")
+    window.private_mode = private_mode
+    window.setWindowTitle("IGA Browser · Private" if private_mode else "IGA Browser")
+    private_process = None
+
+    def private_window_open():
+        return private_process is not None and private_process.poll() is None
+
+    def toggle_private():
+        nonlocal private_process
+        if private_mode:
+            window.close()
+            return
+        if private_window_open():
+            window.say("A private IGA window is already open.")
+            return
+        executable = Path(sys.executable)
+        native = executable.parent.parent / "IGA.exe"
+        if sys.platform == "win32" and native.is_file():
+            command = [str(executable), str(executable.parent / "launcher.py")]
+        elif getattr(sys, "frozen", False):
+            command = [str(executable)]
+        else:
+            command = [str(executable), "-m", "iga_browser"]
+        try:
+            private_process = subprocess.Popen([*command, "--private"])
+        except OSError:
+            window.say("Could not open a private window.")
+
+    window.toggle_private = toggle_private
+    window.private_window_open = private_window_open
     window.settings = load_settings()
     palettes = {
         "dark": {"bg": "#1c1a20", "card": "#24212a", "text": "#f0ebf1", "muted": "#b0a9b6",
@@ -82,8 +137,10 @@ def main(argv=None, folder=None, on_ready=None):
             hints.setColorScheme(schemes[choice])
         dark = choice == "dark" or (choice == "system" and hints.colorScheme() != Qt.ColorScheme.Light)
         palette.update(palettes["dark" if dark else "light"])
-        accent = preferences.value("accent", "rose")
-        if accent in ("amber", "cyan"):
+        accent = regular_preferences.value("accent", "rose")
+        if accent == "system":
+            palette["accent"] = app.palette().color(QPalette.ColorRole.Highlight).name()
+        elif accent in ("amber", "cyan"):
             palette["accent"] = {"amber": ("#ffc37b", "#8d4800"),
                                  "cyan": ("#75dfeb", "#006a79")}[accent][0 if dark else 1]
         if hasattr(window, "recolour_caption"):
@@ -123,6 +180,9 @@ def main(argv=None, folder=None, on_ready=None):
             }
             QPushButton:focus, QLineEdit:focus { border: 1px solid $accent; }
             QLineEdit#tabfield, QLineEdit#tabfield:focus { border: none; }
+            QPushButton#igaPrivateButton { background: $bg; border: none; border-left: 1px solid $border; padding: 0 8px; }
+            QPushButton#igaPrivateButton:checked, QPushButton#igaPrivateButton:hover,
+            QPushButton#igaPrivateButton:focus { color: $accent; }
             QToolButton#igaSiteInfo { background: transparent; border: none; }
             QToolButton#igaSiteInfo:hover, QToolButton#igaSiteInfo:focus { background: $border; }
             QTabBar#igaAddressTabs::tab { padding: 0; }
@@ -136,7 +196,7 @@ def main(argv=None, folder=None, on_ready=None):
             .replace("$accent", palette["accent"]))
 
     window.refresh_caption = lambda: window.recolour_caption(palette["accent"])
-    choice = preferences.value("theme", "dark")
+    choice = regular_preferences.value("theme", "system")
     if choice not in ("system", "dark", "light"):
         choice = "dark"
     apply_theme(choice)
@@ -159,7 +219,8 @@ def main(argv=None, folder=None, on_ready=None):
         chrome_ink=lambda: palette["accent"],
         lock_profile=lambda _app: None,  # QLockFile spans the entire desktop session.
     )
-    view = browser.build(window, host, initial_url=address)
+    view = browser.build(window, host, initial_url=address,
+                         restore_urls=restore_urls()[:browser.MOST_PAGES - int(bool(address))])
     window.setCentralWidget(view)
     app.aboutToQuit.connect(lambda: view.shutdown_engine())
     escape = QShortcut(QKeySequence(Qt.Key.Key_Escape), window)
@@ -168,6 +229,27 @@ def main(argv=None, folder=None, on_ready=None):
     menu = chrome.build_menu_bar(window, view)
     chrome.install_edge_resize(window)
     settings = menu.addMenu("Settings")
+    restore = settings.addAction("Reopen tabs on startup…")
+    restore.setCheckable(True)
+    restore.setEnabled(not private_mode)
+    restore.setChecked(not private_mode and preferences.value("restore_tabs", False, type=bool))
+
+    def change_restore(checked):
+        if checked and QMessageBox.question(
+            window, "Reopen tabs on startup?",
+            "IGA will save regular tab addresses on this device so it can reopen them. "
+            "Anyone who can access your profile can read those addresses. Private-window tabs are excluded.",
+        ) != QMessageBox.StandardButton.Yes:
+            restore.setChecked(False)
+            return
+        preferences.setValue("restore_tabs", checked)
+        if checked:
+            save_session()
+        else:
+            preferences.remove("saved_tabs")
+            preferences.sync()
+
+    restore.triggered.connect(change_restore)
 
     def save(key, checked):
         preferences.setValue(key, checked)
@@ -175,13 +257,14 @@ def main(argv=None, folder=None, on_ready=None):
         window.say("Restart IGA to apply this setting.")
 
     for key, label in (("iga_keep_site_data", "Keep site logins and data"),
-                       ("iga_clear_on_close", "Clear the session on exit"),
+                       ("iga_clear_on_close", "Clear site data on exit"),
                        ("iga_history", "Remember visited pages"),
                        ("iga_allow_tracking", "Allow third-party cookies and trackers"),
                        ("iga_load_images", "Load page images")):
         action = QAction(label, settings)
         action.setCheckable(True)
         action.setChecked(window.settings[key])
+        action.setEnabled(not private_mode)
         action.toggled.connect(lambda checked, key=key: save(key, checked))
         settings.addAction(action)
     themes = settings.addMenu("Appearance")
@@ -191,9 +274,9 @@ def main(argv=None, folder=None, on_ready=None):
         group.setExclusive(True)
 
         def change(value):
-            preferences.setValue(key, value)
-            preferences.sync()
-            apply_theme(preferences.value("theme", choice))
+            regular_preferences.setValue(key, value)
+            regular_preferences.sync()
+            apply_theme(regular_preferences.value("theme", choice))
             view.recolour()
 
         for value, label in options:
@@ -205,10 +288,11 @@ def main(argv=None, folder=None, on_ready=None):
 
     appearance_option(themes, "theme", (("system", "Follow system"), ("dark", "Dark"), ("light", "Light")), choice)
     appearance_option(themes.addMenu("Accent colour"), "accent",
-                      (("rose", "Ace pink"), ("amber", "Amber"), ("cyan", "Cyan")),
+                      (("system", "Follow system"), ("rose", "Ace pink"), ("amber", "Amber"), ("cyan", "Cyan")),
                       preferences.value("accent", "rose"))
     tools_menu = menu.addMenu("Developer")
-    agent.attach(window, tools_menu, view)
+    if not private_mode:
+        agent.attach(window, tools_menu, view)
     inspect_action = tools_menu.addAction("Developer Tools")
     inspect_action.setShortcut(QKeySequence("Ctrl+Shift+I"))
     inspect_action.triggered.connect(lambda: view.open_devtools())
@@ -217,10 +301,11 @@ def main(argv=None, folder=None, on_ready=None):
     graphics_action.triggered.connect(lambda: view.open_graphics())
     wsl.add_menu(window, menu)
     tor_browser.add_menu(window, menu)
-    help_menu = updates.add_menu(window, menu, preferences, folder, enabled=on_ready is None)
-    if on_ready is None:
+    help_menu = updates.add_menu(window, menu, preferences, folder, enabled=on_ready is None and not private_mode)
+    if on_ready is None and not private_mode:
         notice = updates.release_notice(preferences, folder)
         if notice == "updated":
+            view.session_restored.connect(lambda count: updates.log_update(folder, f"Restored {count} regular tabs."))
             changelog_timeout = QTimer(window)
             changelog_timeout.setSingleShot(True)
 
@@ -232,7 +317,7 @@ def main(argv=None, folder=None, on_ready=None):
             changelog_timeout.timeout.connect(
                 lambda: updates.log_update(folder, "Changelog load timed out."))
             changelog_timeout.start(30000)
-            view.open_external(updates.CHANGELOG, on_load=changelog_loaded)
+            view.open_external(updates.CHANGELOG, on_load=changelog_loaded, release_note=True)
             QTimer.singleShot(0, lambda: window.say(f"Updated to IGA {updates.CURRENT}."))
         elif notice == "failed":
             QTimer.singleShot(0, lambda: QMessageBox.warning(
@@ -271,4 +356,8 @@ def main(argv=None, folder=None, on_ready=None):
     QTimer.singleShot(0, lambda: chrome.apply_native_frame(window))
     if on_ready:
         on_ready(app, window)
-    return app.exec()
+    result = app.exec()
+    if temporary is not None:
+        lock.unlock()
+        temporary.cleanup()
+    return result

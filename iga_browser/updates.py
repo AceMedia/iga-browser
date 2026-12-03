@@ -17,7 +17,7 @@ RELEASES = "https://github.com/AceMedia/iga-browser/releases"
 FEED = "https://api.github.com/repos/AceMedia/iga-browser/releases?per_page=10"
 WINDOWS_FEED = "https://iga.acemedia.ninja/updates.json"
 TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)(?:-preview\.(\d+))?")
-CURRENT = "v0.1.0-preview.12"
+CURRENT = "v0.1.0-preview.13"
 CHANGELOG = "https://iga.acemedia.ninja/changelog/"
 WINDOWS_SETUP = "IGA-Setup-windows-x64.exe"
 MAX_SETUP_BYTES = 500 * 1024 * 1024
@@ -57,13 +57,15 @@ def windows_asset(entry):
     return None
 
 
-def download_setup(asset, folder=None):
+def download_setup(asset, folder=None, progress=None):
     url, digest, size = asset
     directory = Path(tempfile.mkdtemp(prefix="iga-update-", dir=folder))
     installer = directory / WINDOWS_SETUP
     hasher = hashlib.sha256()
     total = 0
     try:
+        if progress is not None:
+            progress(0, size)
         with urlopen(url, timeout=30) as response, installer.open("xb") as output:
             for block in iter(lambda: response.read(256 * 1024), b""):
                 total += len(block)
@@ -71,6 +73,8 @@ def download_setup(asset, folder=None):
                     raise ValueError("The installer exceeded the release size.")
                 hasher.update(block)
                 output.write(block)
+                if progress is not None:
+                    progress(total, size)
         if total != size or hasher.hexdigest() != digest:
             raise ValueError("The installer did not match the release digest.")
         with installer.open("rb") as output:
@@ -83,7 +87,8 @@ def download_setup(asset, folder=None):
 
 
 def read_feed(url):
-    request = Request(url, headers={"Accept": "application/json", "User-Agent": "Ace-IGA-update-check"})
+    request = Request(url, headers={"Accept": "application/json", "User-Agent": "Ace-IGA-update-check",
+                                    "Cache-Control": "no-cache"})
     with urlopen(request, timeout=10) as response:
         data = response.read(2_000_001)
     if len(data) > 2_000_000:
@@ -94,17 +99,19 @@ def read_feed(url):
     return entries
 
 
-def check(current=CURRENT, windows=False):
+def check(current=CURRENT, windows=False, verify_if_current=False):
     if windows:
         try:
-            return latest(read_feed(WINDOWS_FEED), current, windows=True)
+            offered = latest(read_feed(WINDOWS_FEED), current, windows=True)
+            if offered is not None or not verify_if_current:
+                return offered
         except (OSError, ValueError):
             pass
     return latest(read_feed(FEED), current, windows)
 
 
-def stage_update(folder, tag, asset):
-    installer = download_setup(asset, folder)
+def stage_update(folder, tag, asset, progress=None):
+    installer = download_setup(asset, folder, progress)
     try:
         _, digest, size = asset
         manifest = installer.parent / "pending.json"
@@ -172,7 +179,7 @@ try {{
     if ($length -ne {size} -or $checksum -ine {quote(digest)}) {{
         throw 'The staged update no longer matches the release.'
     }}
-    $argument = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCLOSEAPPLICATIONS /DIR="' +
+    $argument = '/{'SILENT' if relaunch else 'VERYSILENT'} /SUPPRESSMSGBOXES /NORESTART /NOCLOSEAPPLICATIONS /DIR="' +
         (Split-Path -Parent $launcher) + '"'
     $setup = Start-Process -FilePath $installer -WorkingDirectory (Split-Path -Parent $installer) -Wait -PassThru -ArgumentList $argument
     $ok = $setup.ExitCode -eq 0
@@ -286,8 +293,10 @@ def add_menu(window, menu, preferences, folder, enabled=True):
     executor = None
     pending = None
     requested = False
+    verifying = False
     announced = None
     downloading = False
+    transfer = [(0, 0)]
     native_setup = sys.platform == "win32" and (Path(sys.executable).parent.parent / "IGA.exe").is_file()
 
     staged = pending_update(folder) if native_setup and enabled else None
@@ -297,6 +306,9 @@ def add_menu(window, menu, preferences, folder, enabled=True):
     def apply_on_close():
         if staged is None:
             return True
+        if getattr(window, "private_window_open", lambda: False)():
+            window.say("Close the private IGA window before applying the update.")
+            return False
         try:
             start_install(folder, staged, reopen)
         except OSError:
@@ -320,7 +332,7 @@ def add_menu(window, menu, preferences, folder, enabled=True):
         poll.start()
 
     def start(manual_check=False):
-        nonlocal requested
+        nonlocal requested, verifying
         if staged is not None:
             if manual_check:
                 window.say("The update is ready. Choose Restart to update in Help.")
@@ -332,7 +344,8 @@ def add_menu(window, menu, preferences, folder, enabled=True):
         requested = requested or manual_check
         if pending is not None:
             return
-        submit(check, CURRENT, native_setup)
+        verifying = manual_check
+        submit(check, CURRENT, native_setup, verifying)
 
     def diagnostics(message):
         if not debug.isChecked():
@@ -343,8 +356,13 @@ def add_menu(window, menu, preferences, folder, enabled=True):
         except OSError:
             window.say("IGA could not save local update diagnostics.")
 
+    def progress(received, total):
+        transfer[0] = (received, total)
+
     def complete():
-        nonlocal executor, pending, requested, announced, downloading, staged
+        nonlocal executor, pending, requested, announced, downloading, staged, verifying
+        if downloading:
+            window.set_transfer_progress("update", *transfer[0])
         if not pending.done():
             return
         poll.stop()
@@ -359,9 +377,11 @@ def add_menu(window, menu, preferences, folder, enabled=True):
                 if staged is None:
                     raise ValueError("Staged update is missing")
             except Exception as error:
+                window.set_transfer_progress("update")
                 diagnostics(type(error).__name__)
                 QMessageBox.warning(window, "IGA update", "IGA could not download or verify the update.")
                 return
+            window.complete_transfer_progress("update")
             restart.setVisible(True)
             result = QMessageBox.question(
                 window, "IGA update ready",
@@ -381,7 +401,11 @@ def add_menu(window, menu, preferences, folder, enabled=True):
         diagnostics(f"Latest offered release {release[0]}" if release else "No newer release")
         if not release:
             if show_result:
-                window.say("No newer IGA release is available.")
+                if native_setup and not verifying:
+                    requested = verifying = True
+                    submit(check, CURRENT, native_setup, True)
+                    return
+                window.say(f"IGA {CURRENT} is up to date.")
             return
         tag, setup = release
         if tag == announced and not show_result:
@@ -393,7 +417,9 @@ def add_menu(window, menu, preferences, folder, enabled=True):
             if setup:
                 downloading = True
                 window.say("Downloading IGA in the background.")
-                submit(stage_update, folder, tag, setup)
+                transfer[0] = (0, setup[2])
+                window.set_transfer_progress("update", *transfer[0])
+                submit(stage_update, folder, tag, setup, progress)
             else:
                 QDesktopServices.openUrl(QUrl(f"{RELEASES}/tag/{tag}"))
 

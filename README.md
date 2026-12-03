@@ -51,11 +51,22 @@ Anyway** and confirm. [Apple’s first-launch guidance](https://support.apple.co
 ### Windows updates
 
 Choose **Help → Check for updates** at any time. Once you accept a download,
-IGA verifies it in the background. Choose **Restart to update** to apply it
-and reopen IGA, or keep browsing and let setup run after you close the app.
+IGA shows its progress on the one-pixel line above the address bar and verifies
+the installer in the background. The line follows **Settings → Appearance →
+Accent colour**, and also shows ordinary file downloads. Choose **Restart to
+update** to show setup progress and reopen IGA, or keep browsing and let setup run
+after you close the app.
 After a successful upgrade, IGA opens its changelog in a new tab. Automatic
 checks can be turned off in Help. **Help → Update log** keeps the last 40 update
 entries locally, including setup, browser startup and changelog loading.
+
+### Reopen tabs and browse privately
+
+Enable **Settings → Reopen tabs on startup** to save regular web addresses on
+this device when IGA closes. This is off by default. Turning it off deletes the
+saved list. The title-bar **Private** button opens a separate temporary window
+with its own site data. Its tabs are excluded from session restore. Click the
+private window's title-bar button to close it and return to the regular window.
 
 ## Run from source
 
