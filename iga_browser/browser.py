@@ -989,6 +989,11 @@ def chromium_flags(existing):
     words = (existing or "").split()
     if QUIET_FLAG not in words:
         words.append(QUIET_FLAG)
+    features = next((i for i, word in enumerate(words) if word.startswith("--enable-features=")), None)
+    if features is None:
+        words.append("--enable-features=OverlayScrollbar")
+    elif "OverlayScrollbar" not in words[features].split("=", 1)[1].split(","):
+        words[features] += ",OverlayScrollbar"
     return " ".join(words)
 
 
@@ -1089,6 +1094,7 @@ def build(win, host, initial_url=None):
     page.select_caption_tab = lambda _index: None
     page.close_caption_tab = lambda _index: None
     page.caption_tab_actions = lambda _index: ()
+    page.agent_view = lambda: None
     outer = QVBoxLayout(page)
     outer.setContentsMargins(0, 0, 0, 0)                # edge to edge: the page gets every pixel
     outer.setSpacing(0)
@@ -1166,6 +1172,20 @@ def build(win, host, initial_url=None):
                 getattr(profile, call)(value)
             except Exception:
                 pass
+        scrollbar = core.QWebEngineScript()
+        scrollbar.setName("IGA muted scrollbars")
+        scrollbar.setWorldId(core.QWebEngineScript.ScriptWorldId.ApplicationWorld.value)
+        scrollbar.setInjectionPoint(core.QWebEngineScript.InjectionPoint.DocumentReady)
+        scrollbar.setRunsOnSubFrames(True)
+        scrollbar.setSourceCode("""
+            if (document.head) {
+                const style = document.createElement('style');
+                style.textContent = 'html { scrollbar-color: #8886 transparent; }'
+                    + '@supports not (scrollbar-color: auto) { ::-webkit-scrollbar-thumb { background: #8886; } }';
+                document.head.appendChild(style);
+            }
+        """)
+        profile.scripts().insert(scrollbar)
         es = profile.settings()
         for name, value in ENGINE_SETTINGS:
             attr = getattr(QWebEngineSettings.WebAttribute, name, None)
@@ -1223,7 +1243,7 @@ def build(win, host, initial_url=None):
         stack = QStackedWidget()                 # one page holder per tab, in the strip's order
         row = QWidget()
         row.setObjectName("igatabs")             # style.py: the compact folder tabs of IGA's row
-        row.setFixedHeight(ROW_HEIGHT)           # exactly its tallest child: the buttons, the tabs, the typing box
+        row.setFixedHeight(ROW_HEIGHT + int(caption_tabs))
         bar.setFixedHeight(ROW_HEIGHT)
 
         class Tabs:
@@ -1294,7 +1314,7 @@ def build(win, host, initial_url=None):
                             ("menu", lambda: toggle_menu())), False)
         rl = QHBoxLayout(row)                    # row_geometry(): inset, buttons, strip, buttons, inset
         inset = 0 if caption_tabs else ROW_INSET
-        rl.setContentsMargins(inset, 0, inset, 0)
+        rl.setContentsMargins(inset, 0, inset, int(caption_tabs))
         rl.setSpacing(0)
         bottom = Qt.AlignmentFlag.AlignBottom
         rl.addWidget(left_box, 0, bottom)
@@ -1640,6 +1660,8 @@ def build(win, host, initial_url=None):
             view.setFocus()
 
         field.returnPressed.connect(lambda: (go(field.text()), collapse(to_view=True)))
+        page.agent_view = current
+        page.agent_navigate = go
 
         # ---- panels: IGA's own, non-modal, under the row
         def close_panel():

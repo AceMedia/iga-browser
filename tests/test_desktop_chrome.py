@@ -20,7 +20,7 @@ class DesktopChromeTests(unittest.TestCase):
         from PyQt6.QtCore import QPoint, QSettings, QTimer, Qt
         from PyQt6.QtGui import QWindow
         from PyQt6.QtTest import QTest
-        from PyQt6.QtWidgets import QLineEdit, QMenu, QPushButton, QTabBar, QToolButton
+        from PyQt6.QtWidgets import QLineEdit, QMenu, QPushButton, QTabBar, QToolButton, QWidget
         from PyQt6.QtWebEngineWidgets import QWebEngineView
 
         from iga_browser import desktop
@@ -49,6 +49,7 @@ class DesktopChromeTests(unittest.TestCase):
                     self.assertEqual(address.tabRect(address.currentIndex()).width(), address_width)
                     self.assertEqual([button.geometry() for button in controls], geometry)
                     self.assertTrue(all(button.isVisible() for button in controls))
+                    self.assertEqual(page.geometry().bottom(), window.contentsRect().bottom())
                     row = address.parentWidget()
                     segments = [*controls[:3], address, *controls[3:]]
                     for left, right in zip(segments, segments[1:]):
@@ -81,10 +82,17 @@ class DesktopChromeTests(unittest.TestCase):
                     popup.close()
                     if sys.platform == "win32":
                         check_caption_drag(caption, QWindow)
-                    elif sys.platform.startswith("linux"):
+                    if sys.platform != "darwin":
+                        grips = window.findChildren(QWidget, "igaResizeGrip")
+                        self.assertEqual(len(grips), 8)
+                        corners = [grip for grip in grips if grip.width() == grip.height()]
+                        self.assertEqual(len(corners), 4)
                         with patch.object(QWindow, "startSystemResize", return_value=True) as resize:
-                            QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=QPoint(1, 1))
-                            resize.assert_called_once_with(Qt.Edge.LeftEdge | Qt.Edge.TopEdge)
+                            for grip in corners:
+                                QTest.mouseClick(grip, Qt.MouseButton.LeftButton)
+                            self.assertEqual({call.args[0] for call in resize.call_args_list},
+                                             {h | v for h in (Qt.Edge.LeftEdge, Qt.Edge.RightEdge)
+                                              for v in (Qt.Edge.TopEdge, Qt.Edge.BottomEdge)})
                     outcome.append(None)
                 except Exception as error:
                     outcome.append(error)

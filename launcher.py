@@ -4,6 +4,10 @@ from iga_browser.desktop import main
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--mcp"]:
+        from iga_browser.agent import main as serve_mcp
+        serve_mcp()
+        raise SystemExit(0)
     if sys.argv[1:] == ["--smoke-test"]:
         from iga_browser.smoke import run
         raise SystemExit(run())

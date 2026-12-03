@@ -3,13 +3,13 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import browser, chrome, pixelicon, tor_browser, tour, updates, wsl
+from . import agent, browser, chrome, pixelicon, tor_browser, tour, updates, wsl
 
 
 def main(argv=None, folder=None, on_ready=None):
-    from PyQt6.QtCore import QEvent, QLockFile, QSettings, QSize, QStandardPaths, Qt, QTimer
+    from PyQt6.QtCore import QLockFile, QSettings, QSize, QStandardPaths, Qt, QTimer
     from PyQt6.QtGui import QAction, QActionGroup, QFont, QFontDatabase, QIcon, QKeySequence, QShortcut
-    from PyQt6.QtWidgets import QApplication, QMainWindow, QMessageBox, QTabBar
+    from PyQt6.QtWidgets import QApplication, QMainWindow, QMessageBox, QTabBar, QToolTip
 
     args = list(sys.argv[1:] if argv is None else argv)
     address = browser.external_address(args[0]) if len(args) == 1 else None
@@ -56,33 +56,6 @@ def main(argv=None, folder=None, on_ready=None):
             return 0
 
     class Window(QMainWindow):
-        def changeEvent(self, event):
-            super().changeEvent(event)
-            if self.resize_border and event.type() == QEvent.Type.WindowStateChange:
-                border = 0 if self.isMaximized() or self.isFullScreen() else self.resize_border
-                self.setContentsMargins(border, border, border, border)
-
-        def mousePressEvent(self, event):
-            if self.resize_border and event.button() == Qt.MouseButton.LeftButton:
-                border = self.resize_border
-                x, y = event.position().x(), event.position().y()
-                edges = Qt.Edge(0)
-                if not self.isMaximized() and not self.isFullScreen():
-                    if x < border:
-                        edges |= Qt.Edge.LeftEdge
-                    elif x >= self.width() - border:
-                        edges |= Qt.Edge.RightEdge
-                    if y < border:
-                        edges |= Qt.Edge.TopEdge
-                    elif y >= self.height() - border:
-                        edges |= Qt.Edge.BottomEdge
-                if edges and self.windowHandle().startSystemResize(edges):
-                    event.accept()
-                    return
-            super().mousePressEvent(event)
-
-        resize_border = 4 if sys.platform.startswith("linux") else 0
-
         def closeEvent(self, event):
             if not self.apply_update_on_close():
                 event.ignore()
@@ -91,8 +64,6 @@ def main(argv=None, folder=None, on_ready=None):
             super().closeEvent(event)
 
     window = Window()
-    border = window.resize_border
-    window.setContentsMargins(border, border, border, border)
     window.setWindowTitle("IGA Browser")
     window.settings = load_settings()
     palettes = {
@@ -131,6 +102,7 @@ def main(argv=None, folder=None, on_ready=None):
             QPushButton { background: $panel; color: $text; border: 1px solid $border; }
             QFrame#igaCaption { background: $bg; border-bottom: 1px solid $border; }
             QLabel#igaCaptionTitle { color: $accent; border-right: 1px solid $border; }
+            QWidget#igatabs { border-bottom: 1px solid $border; }
             QTabBar#igaCaptionTabs::tab, QTabBar#igaAddressTabs::tab,
             QToolButton#igaMenuButton, QPushButton#igaWindowButton, QPushButton#igaNavigationButton {
                 color: $text; background: $bg; border: none; border-right: 1px solid $border;
@@ -163,6 +135,7 @@ def main(argv=None, folder=None, on_ready=None):
             .replace("$panel", palette["card"]).replace("$border", palette["border"])
             .replace("$accent", palette["accent"]))
 
+    window.refresh_caption = lambda: window.recolour_caption(palette["accent"])
     choice = preferences.value("theme", "dark")
     if choice not in ("system", "dark", "light"):
         choice = "dark"
@@ -191,9 +164,9 @@ def main(argv=None, folder=None, on_ready=None):
     app.aboutToQuit.connect(lambda: view.shutdown_engine())
     escape = QShortcut(QKeySequence(Qt.Key.Key_Escape), window)
     escape.activated.connect(lambda: view.escape_do(view.escape_plan()))
-    window.say = lambda text: window.statusBar().showMessage(text, 4500)
+    window.say = lambda text: chrome.show_notice(window, text, QToolTip)
     menu = chrome.build_menu_bar(window, view)
-    window.statusBar().setSizeGripEnabled(True)
+    chrome.install_edge_resize(window)
     settings = menu.addMenu("Settings")
 
     def save(key, checked):
@@ -235,6 +208,7 @@ def main(argv=None, folder=None, on_ready=None):
                       (("rose", "Ace pink"), ("amber", "Amber"), ("cyan", "Cyan")),
                       preferences.value("accent", "rose"))
     tools_menu = menu.addMenu("Developer")
+    agent.attach(window, tools_menu, view)
     inspect_action = tools_menu.addAction("Developer Tools")
     inspect_action.setShortcut(QKeySequence("Ctrl+Shift+I"))
     inspect_action.triggered.connect(lambda: view.open_devtools())

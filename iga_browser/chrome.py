@@ -1,18 +1,84 @@
 """IGA's desktop caption, tab strip and drop-down menus."""
 import sys
-from pathlib import Path
 
 from .browser import CHROME_CONTROL_SIZE, CHROME_ICON_SIZE, ROW_HEIGHT
-from .pixelicon import bitmap_icon
+from .pixelicon import bitmap_icon, bitmap_image
 
 
 MENU_GLYPHS = {
-    "Settings": ("..##..","######","##..##","##..##","######","..##.."),
+    "Settings": ("..#..#..", ".######.", "########", ".##..##.", ".##..##.", "########", ".######.", "..#..#.."),
     "Developer": ("..#..#..", ".#..#.#.", "#...#..#", ".#.#..#.", "..#..#.."),
     "WSL": ("########","#......#","#.#....#","#..#...#","#.#.##.#","########"),
     "Privacy": ("########","##....##","##....##",".##..##.","..####..","...##..."),
     "Help": (".####.","##..##","...##.","..##..","......","..##.."),
 }
+
+GLOBE = ("..####..", ".#.#..#.", "##.#..##", "########",
+         "##..#.##", "##..#.##", ".#..#.#.", "..####..")
+
+
+def show_notice(window, text, tooltip):
+    from PyQt6.QtCore import QPoint
+    tooltip.showText(window.mapToGlobal(QPoint(12, max(0, window.height() - 44))), text, window, msecShowTime=4500)
+
+
+def install_edge_resize(window):
+    """Hit targets overlay the page without reserving any layout space."""
+    if sys.platform == "darwin":
+        return
+    from PyQt6.QtCore import QEvent, QObject, Qt
+    from PyQt6.QtWidgets import QWidget
+
+    class Grip(QWidget):
+        def mousePressEvent(self, event):
+            if event.button() == Qt.MouseButton.LeftButton and window.windowHandle().startSystemResize(self.edges):
+                event.accept()
+            else:
+                super().mousePressEvent(event)
+
+    class GripLayout(QObject):
+        def __init__(self):
+            super().__init__(window)
+            self.grips = []
+            for vertical in (-1, 0, 1):
+                for horizontal in (-1, 0, 1):
+                    if not (vertical or horizontal):
+                        continue
+                    grip = Grip(window)
+                    grip.setObjectName("igaResizeGrip")
+                    grip.edges = Qt.Edge(0)
+                    if horizontal:
+                        grip.edges |= Qt.Edge.LeftEdge if horizontal < 0 else Qt.Edge.RightEdge
+                    if vertical:
+                        grip.edges |= Qt.Edge.TopEdge if vertical < 0 else Qt.Edge.BottomEdge
+                    if vertical and horizontal:
+                        cursor = Qt.CursorShape.SizeFDiagCursor if vertical == horizontal else Qt.CursorShape.SizeBDiagCursor
+                    else:
+                        cursor = Qt.CursorShape.SizeVerCursor if vertical else Qt.CursorShape.SizeHorCursor
+                    grip.setCursor(cursor)
+                    self.grips.append((horizontal, vertical, grip))
+            window.installEventFilter(self)
+            self.layout()
+
+        def layout(self):
+            margin = 5
+            width, height = window.width(), window.height()
+            show = not (window.isMaximized() or window.isFullScreen())
+            for h, v, grip in self.grips:
+                x = 0 if h < 0 else width - margin if h > 0 else margin
+                y = 0 if v < 0 else height - margin if v > 0 else margin
+                grip.setGeometry(x, y, margin if h else width - 2 * margin,
+                                 margin if v else height - 2 * margin)
+                grip.setVisible(show)
+                grip.raise_()
+
+        def eventFilter(self, watched, event):
+            if event.type() in (QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.WindowStateChange):
+                self.layout()
+            return False
+
+    window.resize_grips = GripLayout()
+
 
 def apply_native_frame(window):
     """Ask Windows 11 to draw its frame around the custom title bar."""
@@ -116,11 +182,7 @@ def build_menu_bar(window, browser_view):
     title.setAccessibleName("IGA")
     title.setObjectName("igaCaptionTitle")
     title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    logo = QPixmap(str(Path(__file__).resolve().parent / "art" / "iga-icon.png"))
-    if logo.isNull():
-        title.setText("IGA")
-    else:
-        title.setPixmap(logo.scaledToHeight(CHROME_ICON_SIZE, Qt.TransformationMode.FastTransformation))
+
     title.setFixedSize(*CHROME_CONTROL_SIZE)
     row.addWidget(title)
     row.addWidget(menu)
@@ -203,7 +265,14 @@ def build_menu_bar(window, browser_view):
     window.uses_caption_tabs = True
     browser_view.caption_tabs_changed.connect(sync_tabs)
     tabs.currentChanged.connect(lambda index: browser_view.select_caption_tab(index))
-    window.recolour_caption = menu.recolour
+    def recolour_caption(accent):
+        menu.recolour(accent)
+        if title.accessibleName() == "IGA":
+            title.setPixmap(QPixmap.fromImage(bitmap_image(GLOBE, QColor(accent), scale=2)))
+
+    window.recolour_caption = recolour_caption
+    window.caption_globe = title
+    window.caption_tabs = tabs
     for label, name, action in (("−", "Minimise", window.showMinimized),
                                 ("□", "Maximise or restore", toggle_maximised),
                                 ("×", "Close", window.close)):

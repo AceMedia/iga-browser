@@ -68,6 +68,14 @@ python -m iga_browser
 
 Pass one HTTP or HTTPS address after `python -m iga_browser` to open it on startup. See the [Development guide](https://github.com/AceMedia/iga-browser/wiki/Development) for tests and packaging.
 
+## Local agent access
+
+In the desktop browser, choose **Developer → Enable local agent access**, select the agent label and confirm access. IGA copies a temporary token and shows a single-pixel rainbow border and an indicator in place of the globe. The label identifies the session you selected.
+
+Configure an MCP stdio client to run `python -m iga_browser.agent` using the Python environment where IGA is installed. On Windows, use the installed browser’s `runtime\python.exe`. For a Linux bundle or macOS app, run the bundle executable with `--mcp`. Pass the copied token in the client's `IGA_AGENT_TOKEN` environment variable. Start a new MCP process if you enable another session. The client can inspect visible text and controls, navigate, scroll, click and type by CSS selector, and manage tabs. It can act on pages where you're signed in.
+
+Click the rainbow agent icon to see the last action, copy the temporary token again or stop access. Agents can also request a screenshot of the current web panel. Stopping access revokes the token immediately. The session ends when IGA closes or after 15 minutes without an authorised command. Browser access uses a same-user local socket and starts off for each launch. [Model Context Protocol documentation](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports)
+
 ## Report a problem
 
 Include your operating system and architecture, how you installed IGA, the release tag or commit, and the steps that reproduce it. Remove any private links, account names and browsing data from screenshots and logs. [Open an issue](https://github.com/AceMedia/iga-browser/issues/new/choose)
