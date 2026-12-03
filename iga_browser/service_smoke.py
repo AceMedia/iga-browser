@@ -115,7 +115,7 @@ def check_ssh(fixture):
     try:
         if password:
             wait_for("password:")
-            process.write(password + "")
+            process.write(password + chr(13))
         wait_for("FIXTURE_SSH_PTY")
         process.setwinsize(32, 96)
         wait_for("FIXTURE_RESIZE_96x32")
