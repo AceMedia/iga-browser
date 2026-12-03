@@ -2,7 +2,7 @@
 
 ## SSH terminal tabs
 
-Add **New SSH tab** to the tab menu. A connection form accepts a host, port, username and optional identity file. A tab owns one connection and one terminal. Closing the tab prompts before disconnecting an active session.
+The desktop candidate has **New SSH tab** in the browser and Developer menus. The connection form accepts a host, port, username and optional identity file. A tab owns one connection and one terminal. Closing the tab prompts before disconnecting an active session.
 
 Use the platform’s OpenSSH client with a native pseudoterminal. Use a PTY on Linux and macOS and ConPTY on Windows. Launch OpenSSH with a validated argument list. Let the client handle agent keys, passphrases and host-key verification. Never add options that skip host-key checks. Passwords and passphrases go to the terminal and stay out of IGA settings and logs.
 

@@ -9,7 +9,9 @@ description = "A small Chromium browser for the desktop and the uConsole"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
-dependencies = ["PyQt6>=6.9,<6.12", "PyQt6-WebEngine>=6.9,<6.12", "keyring>=25,<26"]
+dependencies = ["PyQt6>=6.9,<6.12", "PyQt6-WebEngine>=6.9,<6.12", "keyring>=25,<26", "pyte>=0.8,<0.9",
+                "ptyprocess>=0.7,<0.8; platform_system != 'Windows'",
+                "pywinpty>=3,<4; platform_system == 'Windows'"]
 
 [project.optional-dependencies]
 bundle = ["PyInstaller>=6.18,<7", "build>=1.2,<2"]

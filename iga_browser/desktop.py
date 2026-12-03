@@ -1,18 +1,18 @@
 """Desktop launcher for Windows, macOS and Linux."""
 import os
-import sys
 import subprocess
-from tempfile import TemporaryDirectory
+import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
-from . import agent, browser, chrome, passwords, pixelicon, tor_browser, tour, updates, wsl
+from . import agent, browser, chrome, passwords, pixelicon, terminal, tor_browser, tour, updates, wsl
 
 
 def main(argv=None, folder=None, on_ready=None):
     from PyQt6.QtCore import QLockFile, QSettings, QSize, QStandardPaths, Qt, QTimer
     from PyQt6.QtGui import QAction, QActionGroup, QFont, QFontDatabase, QIcon, QKeySequence, QPalette, QShortcut
-    from PyQt6.QtWidgets import QApplication, QMainWindow, QMessageBox, QTabBar, QToolTip
+    from PyQt6.QtWidgets import QApplication, QMainWindow, QMessageBox, QStackedWidget, QTabBar, QToolTip
 
     args = list(sys.argv[1:] if argv is None else argv)
     tor_mode = bool(args and args[0] == "--tor")
@@ -60,7 +60,7 @@ def main(argv=None, folder=None, on_ready=None):
             return ()
         values = preferences.value("saved_tabs", [], type=list)
         return tuple(url for item in values if isinstance(item, str)
-                     if (url := browser.external_address(item)))[:browser.MOST_PAGES]
+                     if (url := browser.external_address(item)))[:browser.DESKTOP_PAGES]
 
     def save_session():
         if not private_mode and preferences.value("restore_tabs", False, type=bool):
@@ -84,13 +84,22 @@ def main(argv=None, folder=None, on_ready=None):
 
     class Window(QMainWindow):
         def closeEvent(self, event):
+            if any(pane.connected for _title, pane in terminal_tabs) and QMessageBox.question(
+                self, "Disconnect SSH sessions?", "Closing IGA will disconnect active SSH sessions."
+            ) != QMessageBox.StandardButton.Yes:
+                event.ignore()
+                return
             if not self.apply_update_on_close():
                 event.ignore()
                 return
+            for _title, pane in terminal_tabs:
+                pane.disconnect()
             save_session()
             view.stop()
             super().closeEvent(event)
 
+    terminal_tabs = []
+    terminal_stack = None
     window = Window()
     window.private_mode = private_mode
     window.tor_mode = tor_mode
@@ -166,6 +175,8 @@ def main(argv=None, folder=None, on_ready=None):
             QFrame#igaCaption { background: $bg; border-bottom: 1px solid $border; }
             QLabel#igaCaptionTitle { color: $accent; }
             QWidget#igatabs { border-bottom: 1px solid $border; }
+            QProgressBar#igaPageProgress { border: none; background: $border; }
+            QProgressBar#igaPageProgress::chunk { background: $accent; }
             QTabBar#igaCaptionTabs::tab, QTabBar#igaAddressTabs::tab,
             QToolButton#igaMenuButton, QPushButton#igaWindowButton, QPushButton#igaMinimiseButton, QPushButton#igaNavigationButton {
                 color: $text; background: $bg; border: none; border-right: 1px solid $border;
@@ -187,6 +198,8 @@ def main(argv=None, folder=None, on_ready=None):
             }
             QPushButton:focus, QLineEdit:focus { border: 1px solid $accent; }
             QLineEdit#tabfield, QLineEdit#tabfield:focus { border: none; }
+            QWidget#igaBookmarkBar { background: $panel; border-bottom: 1px solid $border; }
+            QLabel#igaTransferLabel { color: $accent; font-size: 11px; border-left: 1px solid $border; }
             QPushButton#igaPrivateButton { background: $bg; border: none; border-left: 1px solid $border; padding: 0 8px; }
             QPushButton#igaMinimiseButton, QPushButton#igaMinimiseButton:focus {
                 border-left: 1px solid $border; border-right: 1px solid $border;
@@ -253,9 +266,12 @@ def main(argv=None, folder=None, on_ready=None):
         tor_watch.start(1000)
 
     view = browser.build(window, host, initial_url=address,
-                         restore_urls=restore_urls()[:browser.MOST_PAGES - int(bool(address))])
+                         restore_urls=restore_urls()[:browser.DESKTOP_PAGES - int(bool(address))])
     if not private_mode:
         window.open_passwords = lambda: passwords.open_manager(window, str(folder))
+    window.show_bookmark_bar = preferences.value("show_bookmark_bar", False, type=bool) and not private_mode
+    window.pause_background_tabs = preferences.value("pause_background_tabs", False, type=bool)
+    window.compact_browser_menu = preferences.value("compact_browser_menu", False, type=bool)
     window.setCentralWidget(view)
     app.aboutToQuit.connect(lambda: view.shutdown_engine())
     escape = QShortcut(QKeySequence(Qt.Key.Key_Escape), window)
@@ -263,7 +279,111 @@ def main(argv=None, folder=None, on_ready=None):
     window.say = lambda text: chrome.show_notice(window, text, QToolTip)
     menu = chrome.build_menu_bar(window, view)
     chrome.install_edge_resize(window)
+
+    def set_tab_location(where):
+        preferences.setValue("tab_location", where)
+        preferences.sync()
+        window.place_tabs(where)
+
+    def toggle_bookmark_bar():
+        if private_mode:
+            return
+        window.show_bookmark_bar = not window.show_bookmark_bar
+        preferences.setValue("show_bookmark_bar", window.show_bookmark_bar)
+        preferences.sync()
+        view.refresh_bookmark_bar()
+
+    window.set_tab_location = set_tab_location
+    window.toggle_bookmark_bar = toggle_bookmark_bar
+    window.place_tabs(preferences.value("tab_location", "top"))
+    def active_terminal():
+        if terminal_stack is None:
+            return -1
+        return next((index for index, (_title, pane) in enumerate(terminal_tabs)
+                     if terminal_stack.currentWidget() is pane), -1)
+
+    def select_terminal(index):
+        if terminal_stack is None:
+            return
+        pane = terminal_tabs[index][1] if 0 <= index < len(terminal_tabs) else view
+        terminal_stack.setCurrentWidget(pane)
+        escape.setEnabled(pane is view)
+        if pane is not view:
+            pane.setFocus()
+
+    def close_terminal(index):
+        if not 0 <= index < len(terminal_tabs):
+            return
+        _title, pane = terminal_tabs[index]
+        if pane.connected and QMessageBox.question(
+            window, "Disconnect SSH?", "Close this terminal and disconnect the SSH session?"
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        if active_terminal() == index:
+            select_terminal(-1)
+        terminal_tabs.pop(index)
+        pane.disconnect()
+        terminal_stack.removeWidget(pane)
+        pane.deleteLater()
+        window.refresh_caption_tabs()
+
+    def new_terminal():
+        nonlocal terminal_stack
+        if len(terminal_tabs) >= 4:
+            window.say("Close an SSH tab before opening another.")
+            return
+        connection = terminal.connect_dialog(window)
+        if connection is None:
+            return
+        try:
+            args = terminal.ssh_arguments(*connection)
+            pane = terminal.build(window, args)
+        except (ImportError, ValueError, OSError) as error:
+            QMessageBox.warning(window, "Could not open SSH tab", str(error))
+            return
+        if terminal_stack is None:
+            window.takeCentralWidget()
+            terminal_stack = QStackedWidget(window)
+            terminal_stack.addWidget(view)
+            window.setCentralWidget(terminal_stack)
+        terminal_tab = ("SSH · " + args[-1], pane)
+        terminal_tabs.append(terminal_tab)
+        terminal_stack.addWidget(pane)
+        select_terminal(len(terminal_tabs) - 1)
+        window.refresh_caption_tabs()
+
+    window.terminal_tabs = terminal_tabs
+    window.active_terminal = active_terminal
+    window.select_terminal = select_terminal
+    window.close_terminal = close_terminal
+    if not private_mode:
+        window.open_terminal = new_terminal
     settings = menu.addMenu("Settings")
+    tab_settings = settings.addMenu("Tabs and menus")
+    placement = QActionGroup(tab_settings)
+    placement.setExclusive(True)
+    for label, value in (("Tabs at top", "top"), ("Tabs on left", "left"), ("Tabs on right", "right")):
+        action = tab_settings.addAction(label)
+        action.setCheckable(True)
+        action.setChecked(preferences.value("tab_location", "top") == value)
+        action.triggered.connect(lambda _checked, where=value: set_tab_location(where))
+        placement.addAction(action)
+    tab_settings.addAction("Toggle bookmarks bar", toggle_bookmark_bar)
+
+    def option(label, key, attribute):
+        action = tab_settings.addAction(label)
+        action.setCheckable(True)
+        action.setChecked(getattr(window, attribute))
+
+        def save_option(checked):
+            setattr(window, attribute, checked)
+            preferences.setValue(key, checked)
+            preferences.sync()
+
+        action.toggled.connect(save_option)
+
+    option("Compact address-bar menu", "compact_browser_menu", "compact_browser_menu")
+    option("Pause inactive tabs when idle", "pause_background_tabs", "pause_background_tabs")
     restore = settings.addAction("Reopen tabs on startup…")
     restore.setCheckable(True)
     restore.setEnabled(not private_mode)
@@ -327,6 +447,7 @@ def main(argv=None, folder=None, on_ready=None):
                       preferences.value("accent", "rose"))
     tools_menu = menu.addMenu("Developer")
     if not private_mode:
+        tools_menu.addAction("New SSH tab…", new_terminal)
         agent.attach(window, tools_menu, view)
     inspect_action = tools_menu.addAction("Developer Tools")
     inspect_action.setShortcut(QKeySequence("Ctrl+Shift+I"))

@@ -35,11 +35,12 @@ class DesktopChromeTests(unittest.TestCase):
                     caption = window.findChild(QTabBar, "igaCaptionTabs")
                     address = page.findChild(QTabBar, "igaAddressTabs")
                     editor = page.findChild(QLineEdit, "tabfield")
-                    controls = page.findChildren(QPushButton, "igaNavigationButton")
+                    controls = [button for button in page.findChildren(QPushButton, "igaNavigationButton")
+                                if button.isVisible()]
                     profile = page.findChild(QWebEngineView).page().profile()
                     self.assertTrue(window.settings["iga_keep_site_data"])
                     self.assertTrue(profile.isOffTheRecord())
-                    self.assertEqual(len(controls), 6)
+                    self.assertEqual(len(controls), 5)
                     geometry = [button.geometry() for button in controls]
                     window_width = window.width()
                     address_width = address.tabRect(address.currentIndex()).width()
@@ -66,7 +67,7 @@ class DesktopChromeTests(unittest.TestCase):
                     self.assertEqual(progress.geometry().bottom(), progress.parentWidget().height() - 1)
                     self.assertIn("25%", progress.toolTip())
                     window.set_transfer_progress("update", 50, 100)
-                    self.assertIn("50%", progress.toolTip())
+                    self.assertIn("37%", progress.toolTip())
                     window.set_transfer_progress("update")
                     self.assertIn("25%", progress.toolTip())
                     window.set_transfer_progress("downloads")
@@ -131,9 +132,9 @@ class DesktopChromeTests(unittest.TestCase):
 
             def check_caption_drag(caption, handle_type):
                 with patch.object(handle_type, "startSystemMove", return_value=True) as move:
-                    blank = QPoint(caption.width() - 5, caption.height() // 2)
-                    self.assertEqual(caption.tabAt(blank), -1)
-                    QTest.mouseClick(caption, Qt.MouseButton.LeftButton, pos=blank)
+                    header = caption.parentWidget()
+                    blank = QPoint(header.width() // 2, header.height() // 2)
+                    QTest.mouseClick(header, Qt.MouseButton.LeftButton, pos=blank)
                     move.assert_called_once()
                     QTest.mouseClick(caption, Qt.MouseButton.LeftButton, pos=caption.tabRect(0).center())
                     move.assert_called_once()

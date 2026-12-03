@@ -76,6 +76,20 @@ The password manager stores passwords in the operating system’s vault and
 lets you add and copy them manually. It needs Windows Credential Manager, macOS
 Keychain or an available Secret Service on Linux.
 
+### Tab layout and SSH
+
+Right-click the title bar or use **Settings → Tabs and menus** to put tabs at
+the top or in either sidebar, show the bookmarks bar or use a compact menu.
+Desktop IGA supports up to 12 web tabs. **Pause inactive tabs when idle** is
+optional and suspends only eligible inactive pages without tracked activity.
+Private tabs use temporary site data and a purple marker. Closing the last
+private tab ends that temporary session.
+
+Choose **New SSH tab** from the browser menu to connect with the system’s
+OpenSSH client. IGA uses a native pseudoterminal, and OpenSSH handles host-key
+verification and authentication. SSH tabs stay separate from browser history,
+session restoration and browser MCP tools.
+
 ### Browse through Tor
 
 Install the Tor daemon and put its executable on PATH. In IGA, choose

@@ -113,6 +113,11 @@ def attach(window, menu, browser):
 
     def dispatch(name, args, finish):
         args = checked_arguments(name, args)
+        if window.active_terminal() >= 0 or browser.agent_is_private():
+            raise ValueError("Select a web tab to use browser tools.")
+        web_titles, web_index = window.web_caption_state()
+        details = browser.caption_details()
+        regular = [index for index, (_icon, private) in enumerate(details) if not private]
         view = browser.agent_view()
         if view is None:
             raise ValueError("The browser is still starting.")
@@ -124,8 +129,9 @@ def attach(window, menu, browser):
             return finish("Navigation requested.")
         if name in ("browser_select_tab", "browser_close_tab"):
             index = args["number"] - 1
-            if not 0 <= index < window.caption_tabs.count():
+            if not 0 <= index < len(regular):
                 raise ValueError("No tab at that position.")
+            index = regular[index]
             if name == "browser_close_tab":
                 browser.close_caption_tab(index)
                 return finish("Tab closed.")
@@ -137,9 +143,7 @@ def attach(window, menu, browser):
             return finish("Browser command requested.")
         web = external_address(view.url().toString()) is not None
         if name == "browser_state":
-            tabs = window.caption_tabs
-            state = {"tabs": [tabs.tabText(i) for i in range(tabs.count())],
-                     "current_tab": tabs.currentIndex() + 1}
+            state = {"tabs": [web_titles[index] for index in regular], "current_tab": regular.index(web_index) + 1}
             if not web:
                 return finish(state)
             script = "({title:document.title,url:location.href,text:document.body?.innerText.slice(0,12000) || ''})"

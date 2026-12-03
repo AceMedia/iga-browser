@@ -33,7 +33,7 @@ security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password
 security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
 
 python -m pip install ".[bundle]"
-python -m PyInstaller --noconfirm --onedir --windowed --collect-data iga_browser --name IGA \
+python -m PyInstaller --noconfirm --onedir --windowed --icon iga_browser/art/iga-icon.icns --collect-data iga_browser --name IGA \
     --osx-bundle-identifier ninja.acemedia.iga --codesign-identity "$IGA_MAC_SIGNING_IDENTITY" \
     --osx-entitlements-file packaging/macos/webengine-entitlements.plist launcher.py
 

@@ -4,6 +4,9 @@ from iga_browser.desktop import main
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--ssh-smoke":
+        from iga_browser.service_smoke import check_ssh
+        raise SystemExit(check_ssh(sys.argv[2]))
     if sys.argv[1:] == ["--mcp"]:
         from iga_browser.agent import main as serve_mcp
         serve_mcp()

@@ -74,3 +74,46 @@ def run():
     check_vault()
     check_tor()
     return 0
+
+
+def check_ssh(fixture):
+    """Confirm OpenSSH negotiated a remote PTY, resized it and delivered input."""
+    import sys
+    import time
+    from threading import Thread
+    from . import terminal
+
+    settings = json.loads(Path(fixture).read_text())
+    args = terminal.ssh_arguments("127.0.0.1", settings["port"], "fixture", settings["identity"])
+    args[1:1] = ["-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes", "-o",
+                 "IdentitiesOnly=yes", "-o", f'UserKnownHostsFile="{settings["known_hosts"]}"']
+    process = terminal.spawn_pty(args, 24, 80)
+    chunks = []
+
+    def read():
+        try:
+            while chunk := process.read(4096):
+                chunks.append(chunk)
+        except (OSError, EOFError):
+            pass
+
+    def wait_for(marker):
+        deadline = time.monotonic() + 7
+        while time.monotonic() < deadline:
+            if marker in "".join(chunks):
+                return
+            time.sleep(0.05)
+        raise RuntimeError(f"SSH fixture never returned {marker}: {''.join(chunks)}")
+
+    Thread(target=read, daemon=True).start()
+    try:
+        wait_for("FIXTURE_SSH_PTY")
+        process.setwinsize(32, 96)
+        wait_for("FIXTURE_RESIZE_96x32")
+        process.write("iga-terminal-probe\r")
+        wait_for("FIXTURE_INPUT_OK")
+    finally:
+        process.close(force=True)
+    backend = "ConPTY" if sys.platform == "win32" else "POSIX PTY"
+    print(f"PASS OpenSSH host key and user key, {backend}, remote resize and input.", flush=True)
+    return 0

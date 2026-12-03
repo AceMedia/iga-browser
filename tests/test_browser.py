@@ -1,9 +1,19 @@
 import unittest
 
-from iga_browser import browser, passwords, tor_browser
+from iga_browser import browser, passwords, terminal, tor_browser
 
 
 class BrowserTests(unittest.TestCase):
+    def test_ssh_arguments_retain_host_verification_and_reject_option_injection(self):
+        from unittest.mock import patch
+
+        with patch.object(terminal, "which", return_value="/usr/bin/ssh"):
+            args = terminal.ssh_arguments("[::1]", 2222, "fixture")
+            self.assertIn("StrictHostKeyChecking=ask", args)
+            self.assertEqual(args[-2:], ["--", "::1"])
+            with self.assertRaises(ValueError):
+                terminal.ssh_arguments("-oProxyCommand=bad", 22, "fixture")
+
     def test_tor_proxy_has_no_loopback_bypass(self):
         flags = tor_browser.proxy_flags(9050)
         self.assertIn("--proxy-server=socks5://127.0.0.1:9050", flags)

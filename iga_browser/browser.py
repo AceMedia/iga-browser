@@ -10,6 +10,7 @@ from urllib.parse import quote_plus, urlsplit
 TAB = "IGA"
 START = "iga:start"                     # the address bar's name for the app's own start page
 MOST_PAGES = 4
+DESKTOP_PAGES = 12
 DISK_CACHE_BYTES = 16 * 1024 * 1024
 HISTORY_MOST = 500
 NOT_ADDRESS = "That is not an address. Choose a search engine in Settings > IGA to search from the address bar."
@@ -308,15 +309,16 @@ class Pages:
     last one leaves one blank page. The tab starts with none (open_first=False) and opens its first page itself,
     so that every page in the model has a view and a place in the strip."""
 
-    def __init__(self, open_first=True):
+    def __init__(self, open_first=True, limit=MOST_PAGES):
+        self.limit = limit
         self.order, self.current, self._next = [], None, 1
         if open_first:
             self.open()
 
     def open(self, extra=False):
         """Open a page after the current one and make it current. Returns (its number, '') or (None, why not)."""
-        if len(self.order) >= MOST_PAGES + int(extra):
-            return None, TOO_MANY
+        if len(self.order) >= self.limit + int(extra):
+            return None, TOO_MANY if self.limit == MOST_PAGES else f"IGA is at its {self.limit}-tab limit. Close a tab first."
         pid, self._next = self._next, self._next + 1
         at = self.order.index(self.current) + 1 if self.current in self.order else len(self.order)
         self.order.insert(at, pid)
@@ -1064,6 +1066,7 @@ def build(win, host, initial_url=None, restore_urls=()):
     class Page(QWidget):
         caption_tabs_changed = pyqtSignal(tuple, int)
         session_restored = pyqtSignal(int)
+        caption_details_changed = pyqtSignal()
 
         def keyPressEvent(self, event):
             """A key with Ctrl or Alt that no child used comes up to here: if it is one of IGA's, do it."""
@@ -1122,6 +1125,9 @@ def build(win, host, initial_url=None, restore_urls=()):
     queued_urls = []
     page.open_external = lambda address, on_load=None, release_note=False: queued_urls.append((address, on_load, release_note))
     page.session_urls = lambda: ()
+    page.caption_details = lambda: ()
+    page.refresh_bookmark_bar = lambda: None
+    page.agent_is_private = lambda: False
 
     def start():
         try:
@@ -1188,6 +1194,34 @@ def build(win, host, initial_url=None, restore_urls=()):
             }
         """)
         profile.scripts().insert(scrollbar)
+        if caption_tabs:
+            activity = core.QWebEngineScript()
+            activity.setName("IGA page transfer indicator")
+            activity.setWorldId(core.QWebEngineScript.ScriptWorldId.MainWorld.value)
+            activity.setInjectionPoint(core.QWebEngineScript.InjectionPoint.DocumentCreation)
+            activity.setSourceCode("""
+                (() => {
+                    let pending = 0;
+                    const log = console.info.bind(console);
+                    const start = () => { if (++pending === 1) log('IGA_PAGE_TRANSFER_START'); };
+                    const end = () => { if (--pending === 0) log('IGA_PAGE_TRANSFER_END'); };
+                    const fetchPage = window.fetch;
+                    window.fetch = function(...args) {
+                        const request = fetchPage.apply(this, args);
+                        start();
+                        request.then(end, end);
+                        return request;
+                    };
+                    const send = XMLHttpRequest.prototype.send;
+                    XMLHttpRequest.prototype.send = function(...args) {
+                        start();
+                        this.addEventListener('loadend', end, {once: true});
+                        try { return send.apply(this, args); }
+                        catch (error) { this.removeEventListener('loadend', end); end(); throw error; }
+                    };
+                })();
+            """)
+            profile.scripts().insert(activity)
         es = profile.settings()
         for name, value in ENGINE_SETTINGS:
             attr = getattr(QWebEngineSettings.WebAttribute, name, None)
@@ -1195,13 +1229,58 @@ def build(win, host, initial_url=None, restore_urls=()):
                 es.setAttribute(attr, value)
         es.setAttribute(QWebEngineSettings.WebAttribute.AutoLoadImages, startup_prefs["iga_load_images"])
         st["profile"] = profile
-        pages = Pages(open_first=False)         # open_page() below makes the first, with its view and its tab
+        pages = Pages(open_first=False, limit=DESKTOP_PAGES if caption_tabs else MOST_PAGES)         # open_page() below makes the first, with its view and its tab
         st["pages"] = pages
 
-        def open_requested_window(request):
+        def private_profile():
+            if "private_profile" not in st:
+                from tempfile import TemporaryDirectory
+                temporary = TemporaryDirectory(prefix="iga-private-tabs-")
+                session = QWebEngineProfile(page)
+                session.setHttpCacheType(QWebEngineProfile.HttpCacheType.MemoryHttpCache)
+                session.setHttpCacheMaximumSize(DISK_CACHE_BYTES)
+                session.setDownloadPath(temporary.name)
+                session.setSpellCheckEnabled(False)
+                if hasattr(session, "setPushServiceEnabled"):
+                    session.setPushServiceEnabled(False)
+                for script in profile.scripts().toList():
+                    session.scripts().insert(script)
+                private_settings = session.settings()
+                for name, value in ENGINE_SETTINGS:
+                    attr = getattr(QWebEngineSettings.WebAttribute, name, None)
+                    if attr is not None:
+                        private_settings.setAttribute(attr, value)
+                private_settings.setAttribute(QWebEngineSettings.WebAttribute.AutoLoadImages, startup_prefs["iga_load_images"])
+                store = session.cookieStore()
+                store.setCookieFilter(lambda request: not request.thirdParty)
+                st["private_cookie_store"] = store
+                if "tracker_filter" in st:
+                    session.setUrlRequestInterceptor(st["tracker_filter"])
+                session.downloadRequested.connect(lambda request: download(request, temporary.name))
+                st["private_profile"], st["private_downloads"] = session, temporary
+            return st["private_profile"]
+
+        def end_private_session():
+            private = st.pop("private_profile", None)
+            if private is None:
+                return
+            temporary = st.pop("private_downloads")
+            for entry in st["downloads"]:
+                if entry["folder"] == temporary.name and entry["state"] == "going":
+                    entry["req"].cancel()
+            private.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            st.pop("private_cookie_store", None)
+            temporary.cleanup()
+
+        page.caption_details = lambda: tuple((st["info"].get(pid, {}).get("icon"),
+                                               bool(st["info"].get(pid, {}).get("private")))
+                                              for pid in pages.order)
+
+        def open_requested_window(request, private=False):
             if not request.isUserInitiated():
                 return
-            pid = open_page(blank=True)
+            pid = open_page(blank=True, private=private)
             if pid is not None:
                 request.openIn(st["views"][pid].page())
 
@@ -1283,6 +1362,13 @@ def build(win, host, initial_url=None, restore_urls=()):
         bar.setFocusPolicy(Qt.FocusPolicy.StrongFocus)          # Escape from a page lands on the tabs
         bar.setAccessibleName("IGA's open pages. The current one is the address: press Enter or Ctrl+L to type")
         outer.addWidget(row)
+        bookmark_bar = QWidget()
+        bookmark_bar.setObjectName("igaBookmarkBar")
+        bookmark_layout = QHBoxLayout(bookmark_bar)
+        bookmark_layout.setContentsMargins(0, 0, 0, 1)
+        bookmark_layout.setSpacing(1)
+        bookmark_bar.hide()
+        outer.addWidget(bookmark_bar)
         outer.addWidget(stack, 1)
         buttons = {}
 
@@ -1314,6 +1400,8 @@ def build(win, host, initial_url=None, restore_urls=()):
                            ("reload", lambda: act("reload_or_stop"))), True)
         right_box = corner((("new", lambda: (open_page(), arrive())), ("bookmark", lambda: bookmark_this()),
                             ("menu", lambda: toggle_menu())), False)
+        if caption_tabs:
+            buttons["new"].hide()
         rl = QHBoxLayout(row)                    # row_geometry(): inset, buttons, strip, buttons, inset
         inset = 0 if caption_tabs else ROW_INSET
         rl.setContentsMargins(inset, 0, inset, int(caption_tabs))
@@ -1365,10 +1453,15 @@ def build(win, host, initial_url=None, restore_urls=()):
         tv.addWidget(panel)
         progress = QProgressBar()
         progress.setTextVisible(False)
-        progress.setMaximumHeight(4)
+        progress.setObjectName("igaPageProgress")
+        progress.setMaximumHeight(1 if caption_tabs else 4)
         progress.setRange(0, 100)
         progress.hide()
-        tv.addWidget(progress)
+        if caption_tabs:
+            progress.setParent(row)
+            progress.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        else:
+            tv.addWidget(progress)
         st["holders"] = {}
 
         def current():
@@ -1376,6 +1469,31 @@ def build(win, host, initial_url=None, restore_urls=()):
 
         def info(pid=None):
             return st["info"].setdefault(pages.current if pid is None else pid, {})
+
+        def refresh_bookmark_bar():
+            enabled = getattr(win, "show_bookmark_bar", False) and not info().get("private")
+            bookmark_bar.setVisible(enabled)
+            if not enabled:
+                return
+            while bookmark_layout.count():
+                item = bookmark_layout.takeAt(0)
+                if item.widget():
+                    item.widget().deleteLater()
+            for mark in load_bookmarks(folder)[:7]:
+                label = mark["title"]
+                button = QPushButton(label if len(label) <= 20 else label[:19] + "…")
+                button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+                button.setMaximumWidth(120)
+                button.setToolTip(mark["url"])
+                button.clicked.connect(lambda _checked=False, url=mark["url"]: go(url))
+                bookmark_layout.addWidget(button, 1)
+            more = QPushButton("Bookmarks…")
+            more.clicked.connect(manage_bookmarks)
+            bookmark_layout.addWidget(more)
+            bookmark_layout.addStretch()
+
+        page.refresh_bookmark_bar = refresh_bookmark_bar
+        page.agent_is_private = lambda: bool(info().get("private"))
 
         def shown_url(pid):
             i = st["info"].get(pid, {})
@@ -1408,6 +1526,9 @@ def build(win, host, initial_url=None, restore_urls=()):
                 return
             cur = pages.index(pages.current)
             width = max(0, page.width())                   # row_layout takes the insets off itself
+            if caption_tabs:
+                progress.setGeometry(0, row.height() - 1, row.width(), 1)
+                progress.raise_()
             if caption_tabs:
                 available = max(0, bar.contentsRect().width())
                 widths = [available if i == cur else 0 for i in range(n)]
@@ -1598,7 +1719,7 @@ def build(win, host, initial_url=None, restore_urls=()):
             for name in ("back", "forward", "new", "bookmark", "menu"):
                 buttons[name].setIcon(pixel_icon(name, ICON_SCALE))
             url = shown_url(pages.current)
-            buttons["bookmark"].setEnabled(_web(url) and not info().get("own"))
+            buttons["bookmark"].setEnabled(_web(url) and not (info().get("own") or info().get("private")))
 
         def focus_current():
             if bar.isVisible():
@@ -1779,14 +1900,19 @@ def build(win, host, initial_url=None, restore_urls=()):
                 ("Close tab", close_page), ("", None), ("Downloads", downloads_list),
                 ("History", history_list), ("Bookmarks", manage_bookmarks),
             ]
+            terminal = getattr(win, "open_terminal", None)
+            if caption_tabs and not getattr(win, "private_mode", False):
+                items.insert(1, ("New private tab", open_private_tab))
+            if terminal is not None:
+                items.insert(2, ("New SSH tab…", terminal))
             passwords = getattr(win, "open_passwords", None)
             if passwords is not None:
                 items.append(("Saved passwords", passwords))
-            items.extend([
-                ("", None), ("Find in page", open_find), ("Zoom in", lambda: zoom(1)),
-                ("Zoom out", lambda: zoom(-1)), ("Reset zoom", lambda: zoom(0)),
-                ("", None), ("Clear browsing data", clear_now),
-            ])
+            items.extend([("", None), ("Find in page", open_find)])
+            if not getattr(win, "compact_browser_menu", False):
+                items.extend([("Zoom in", lambda: zoom(1)), ("Zoom out", lambda: zoom(-1)),
+                              ("Reset zoom", lambda: zoom(0))])
+            items.extend([("", None), ("Clear browsing data", clear_now)])
             popup_menu(buttons["menu"], items)
 
         # ---- the views
@@ -1811,17 +1937,29 @@ def build(win, host, initial_url=None, restore_urls=()):
         title_refresh.setSingleShot(True)
         title_refresh.timeout.connect(relayout)
 
-        def make_view(pid):
+        class BrowserPage(QWebEnginePage):
+            def javaScriptConsoleMessage(self, level, message, line, source):
+                if caption_tabs and message in ("IGA_PAGE_TRANSFER_START", "IGA_PAGE_TRANSFER_END"):
+                    pid = self.iga_page_id
+                    if pid in st["info"]:
+                        info(pid)["background_loading"] = message.endswith("_START")
+                        if pid == pages.current:
+                            refresh_progress()
+                    return
+                super().javaScriptConsoleMessage(level, message, line, source)
+
+        def make_view(pid, private=False):
             view = QWebEngineView()
             view.setProperty("typing_zone", True)        # the app's letter shortcuts leave a web page alone
-            wp = QWebEnginePage(profile, view)
-            wp.newWindowRequested.connect(open_requested_window)
+            wp = BrowserPage(private_profile() if private else profile, view)
+            wp.iga_page_id = pid
+            wp.newWindowRequested.connect(lambda request: open_requested_window(request, private))
             view.setPage(wp)
             deny_permissions(wp, QWebEnginePage)
             view.titleChanged.connect(lambda *_: title_refresh.start(0))
             view.urlChanged.connect(lambda u: url_changed(pid, u))
             view.loadStarted.connect(lambda: loading(pid, True))
-            view.loadProgress.connect(lambda n: progress.setValue(n) if pid == pages.current else None)
+            view.loadProgress.connect(lambda value: page_progress(pid, value))
             view.loadFinished.connect(lambda ok: finished(pid, ok))
             if hasattr(view, "iconChanged"):
                 view.iconChanged.connect(lambda icon: got_icon(pid, icon))
@@ -1830,7 +1968,7 @@ def build(win, host, initial_url=None, restore_urls=()):
             if hasattr(wp, "fullScreenRequested"):
                 wp.fullScreenRequested.connect(page_fullscreen)
             st["views"][pid] = view
-            st["info"][pid] = {}
+            st["info"][pid] = {"private": private}
             holder = QWidget()
             hv = QVBoxLayout(holder)
             hv.setContentsMargins(0, 0, 0, 0)
@@ -1846,6 +1984,10 @@ def build(win, host, initial_url=None, restore_urls=()):
             if pid not in st["info"]:
                 return
             st["info"][pid]["icon"] = icon
+            page.caption_details_changed.emit()
+            if st["info"][pid].get("private"):
+                relayout()
+                return
             try:
                 from PyQt6.QtCore import QBuffer, QByteArray, QIODevice
                 raw = QByteArray()
@@ -1878,18 +2020,35 @@ def build(win, host, initial_url=None, restore_urls=()):
                 i["own"] = i["was_own"]
             relayout()
 
+        def refresh_progress():
+            state = info()
+            active = state.get("loading")
+            background = caption_tabs and state.get("background_loading")
+            progress.setRange(0, 100 if active or not background else 0)
+            progress.setValue(state.get("progress", 0))
+            progress.setVisible(bool(active or background))
+            if caption_tabs:
+                progress.raise_()
+
+        def page_progress(pid, value):
+            if pid in st["info"]:
+                info(pid)["progress"] = value
+                if pid == pages.current:
+                    refresh_progress()
+
         def loading(pid, on):
-            st["info"].setdefault(pid, {})["loading"] = on
+            state = info(pid)
+            state["loading"] = on
+            if on:
+                state.update(progress=0, background_loading=False)
             if pid == pages.current:
-                progress.setVisible(on)
-                if on:
-                    progress.setValue(0)
+                refresh_progress()
                 refresh_buttons()
 
         def finished(pid, ok):
             loading(pid, False)
             view = st["views"].get(pid)
-            if ok and view is not None and not st["info"][pid].get("own"):
+            if ok and view is not None and not (info(pid).get("own") or info(pid).get("private")):
                 add_visit(folder, view.url().toString(), view.title(), time.time(), prefs()["iga_history"])
             relayout()
 
@@ -1926,22 +2085,23 @@ def build(win, host, initial_url=None, restore_urls=()):
             tools.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
             tools.setWindowTitle("IGA Developer Tools")
             tools.resize(1000, 680)
-            tools.setPage(QWebEnginePage(profile, tools))
+            tools.setPage(QWebEnginePage(inspected.profile(), tools))
             theme_devtools(tools.page())
             inspected.setDevToolsPage(tools.page())
             tools.show()
 
         page.open_devtools = open_devtools
 
-        def open_page(blank=False, url=None, on_load=None, release_note=False):
+        def open_page(blank=False, url=None, on_load=None, release_note=False, private=False):
             pid, why = pages.open(extra=release_note)
             if pid is None:
                 message(why)
                 return None
-            make_view(pid)
+            make_view(pid, private)
             if release_note:
                 st["info"][pid]["release_note"] = True
             choose(pid)
+            page.caption_details_changed.emit()
             if url:
                 if on_load is not None:
                     view = st["views"][pid]
@@ -1956,6 +2116,12 @@ def build(win, host, initial_url=None, restore_urls=()):
                 show_own(pid, "start")
             return pid
 
+        def open_private_tab():
+            if open_page(private=True) is not None:
+                arrive()
+
+        page.open_private_tab = open_private_tab
+
         def open_graphics():
             pid = open_page(blank=True)
             if pid is not None:
@@ -1964,7 +2130,15 @@ def build(win, host, initial_url=None, restore_urls=()):
         page.open_graphics = open_graphics
 
         def choose(pid):
+            previous = st.get("previous_active")
+            if previous in st["info"]:
+                info(previous)["active_at"] = time.monotonic()
             pages.select(pid)
+            st["previous_active"] = pid
+            engine_page = current().page()
+            if caption_tabs and engine_page.lifecycleState() == QWebEnginePage.LifecycleState.Frozen:
+                engine_page.setLifecycleState(QWebEnginePage.LifecycleState.Active)
+            refresh_bookmark_bar()
             tabs.blockSignals(True)
             if caption_tabs:
                 bar.setTabVisible(pages.index(pid), True)
@@ -1972,10 +2146,28 @@ def build(win, host, initial_url=None, restore_urls=()):
             tabs.blockSignals(False)
             bar.update()
             move_top(pid)
-            progress.setVisible(bool(info().get("loading")))
+            refresh_progress()
             relayout()
 
         st["choose"] = choose
+
+        if caption_tabs:
+            def pause_idle():
+                if not getattr(win, "pause_background_tabs", False):
+                    return
+                now = time.monotonic()
+                for pid, view in st["views"].items():
+                    state = info(pid)
+                    engine_page = view.page()
+                    if (pid != pages.current and not state.get("loading") and not state.get("background_loading")
+                            and now - state.get("active_at", now) >= 120
+                            and engine_page.lifecycleState() == QWebEnginePage.LifecycleState.Active
+                            and engine_page.recommendedState() != QWebEnginePage.LifecycleState.Active):
+                        engine_page.setLifecycleState(QWebEnginePage.LifecycleState.Frozen)
+
+            pause_timer = QTimer(page)
+            pause_timer.timeout.connect(pause_idle)
+            pause_timer.start(30000)
 
         def select_caption_tab(index):
             if 0 <= index < len(pages.order):
@@ -1990,7 +2182,7 @@ def build(win, host, initial_url=None, restore_urls=()):
             fresh = pages.close(pid)
             view = st["views"].pop(pid)
             closed = st["info"].pop(pid, {})
-            address = external_address(view.url().toString()) if not closed.get("own") else None
+            address = external_address(view.url().toString()) if not (closed.get("own") or closed.get("private")) else None
             if address:
                 st["last_closed_page"] = address
             holder = st["holders"].pop(pid, None)
@@ -2000,6 +2192,9 @@ def build(win, host, initial_url=None, restore_urls=()):
             tabs.blockSignals(True)
             tabs.removeTab(at)
             tabs.blockSignals(False)
+            inspector = view.page().devToolsPage()
+            if inspector is not None and inspector.parent() is not None:
+                inspector.parent().close()
             view.page().deleteLater()            # the page goes first: Qt WebEngine warns if a profile outlives it
             view.deleteLater()
             if holder is not None:
@@ -2008,6 +2203,9 @@ def build(win, host, initial_url=None, restore_urls=()):
                 make_view(fresh)
                 show_own(fresh, "start")
             choose(pages.current)
+            page.caption_details_changed.emit()
+            if closed.get("private") and not any(item.get("private") for item in st["info"].values()):
+                end_private_session()
 
         def reopen_page():
             address = st.get("last_closed_page")
@@ -2028,7 +2226,7 @@ def build(win, host, initial_url=None, restore_urls=()):
                 return ()
             pid = pages.order[index]
             address = external_address(shown_url(pid)) if not st["info"][pid].get("own") else None
-            room = len(pages.order) < MOST_PAGES
+            room = len(pages.order) < pages.limit
 
             def reload_tab():
                 choose(pid)
@@ -2041,7 +2239,7 @@ def build(win, host, initial_url=None, restore_urls=()):
 
             return (
                 ("Reload tab", reload_tab, True),
-                ("Duplicate tab", lambda: open_page(url=address), bool(address) and room),
+                ("Duplicate tab", lambda: open_page(url=address, private=info(pid).get("private", False)), bool(address) and room),
                 ("Reopen closed tab", reopen_page, bool(st.get("last_closed_page")) and room),
                 ("Close other tabs", close_others, len(pages.order) > 1),
                 ("Close tab", lambda: close_page(pid), True),
@@ -2094,6 +2292,8 @@ def build(win, host, initial_url=None, restore_urls=()):
             st["finding"] = True
 
         def bookmark_this():
+            if info().get("private"):
+                return
             view = current()
             if view is None or info().get("own"):
                 return
@@ -2135,6 +2335,7 @@ def build(win, host, initial_url=None, restore_urls=()):
             show_panel(panel_spec("bookmarks", bookmarks=marks), pressed)
 
         def refresh_start_pages():
+            refresh_bookmark_bar()
             for pid in list(pages.order):
                 own = st["info"].get(pid, {}).get("own")
                 if own:
@@ -2311,7 +2512,7 @@ def build(win, host, initial_url=None, restore_urls=()):
         # ---- downloads: written to IGA's private folder while you choose where they go
         def settle(entry):
             what = download_next(entry["state"], entry.get("target"), entry.get("moved"))
-            src = os.path.join(pending, entry["file"])
+            src = os.path.join(entry["folder"], entry["file"])
             try:
                 if what == "move" and os.path.exists(src):
                     shutil.move(src, entry["target"])
@@ -2385,15 +2586,15 @@ def build(win, host, initial_url=None, restore_urls=()):
             total = sum(entry["total"] for entry in active) if all(entry["total"] > 0 for entry in active) else 0
             progress("downloads", sum(entry["got"] for entry in active), total)
 
-        def download(req):
+        def download(req, staging=pending):
             try:
                 suggested = req.downloadFileName()
             except Exception:
                 suggested = ""
-            name = safe_name(suggested, pending)
-            entry = {"name": name, "file": name, "got": 0, "total": 0, "state": "going", "req": req}
+            name = safe_name(suggested, staging)
+            entry = {"name": name, "file": name, "folder": staging, "got": 0, "total": 0, "state": "going", "req": req}
             try:
-                req.setDownloadDirectory(pending)
+                req.setDownloadDirectory(staging)
                 req.setDownloadFileName(name)
                 req.accept()
             except Exception as exc:
@@ -2546,6 +2747,7 @@ def build(win, host, initial_url=None, restore_urls=()):
             for engine_page in page.findChildren(QWebEnginePage):
                 engine_page.deleteLater()
             QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            end_private_session()
 
         def recolour():
             for browser_view in st["views"].values():
@@ -2564,7 +2766,7 @@ def build(win, host, initial_url=None, restore_urls=()):
         page.arrive = arrive
         def session_urls():
             urls = [external_address(shown_url(pid)) for pid in pages.order
-                    if not (st["info"][pid].get("own") or st["info"][pid].get("release_note"))]
+                    if not (st["info"][pid].get("own") or st["info"][pid].get("release_note") or st["info"][pid].get("private"))]
             return tuple(url for url in urls if url)
 
         page.session_urls = session_urls
