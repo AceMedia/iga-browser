@@ -17,7 +17,7 @@ RELEASES = "https://github.com/AceMedia/iga-browser/releases"
 FEED = "https://api.github.com/repos/AceMedia/iga-browser/releases?per_page=10"
 WINDOWS_FEED = "https://iga.acemedia.ninja/updates.json"
 TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)(?:-preview\.(\d+))?")
-CURRENT = "v0.1.0-preview.13"
+CURRENT = "v0.1.0-preview.14"
 CHANGELOG = "https://iga.acemedia.ninja/changelog/"
 WINDOWS_SETUP = "IGA-Setup-windows-x64.exe"
 MAX_SETUP_BYTES = 500 * 1024 * 1024
@@ -428,6 +428,10 @@ def add_menu(window, menu, preferences, folder, enabled=True):
             start()
 
     manual.triggered.connect(lambda: start(True))
+    if getattr(window, "private_mode", False):
+        manual.setVisible(False)
+        automatic.setVisible(False)
+        debug.setVisible(False)
     timer.timeout.connect(check_if_enabled)
     poll.timeout.connect(complete)
     if enabled:

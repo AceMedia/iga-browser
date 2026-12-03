@@ -48,6 +48,24 @@ jobs:
           windowed=()
           if [[ "$RUNNER_OS" != Linux ]]; then windowed=(--windowed); fi
           python -m PyInstaller --noconfirm --onedir "${windowed[@]}" --collect-data iga_browser --name IGA --osx-bundle-identifier ninja.acemedia.iga launcher.py
+      - name: Prepare pinned Tor for desktop services checks
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          tor_dir=$(python packaging/fetch-tor-ci.py "${{ matrix.target }}" "$RUNNER_TEMP/iga-tor")
+          printf '%s\n' "$tor_dir" >> "$GITHUB_PATH"
+      - name: Test Tor and macOS Keychain in the bundled app
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          previous=$(security default-keychain -d user | tr -d '"' | xargs)
+          keychain="$RUNNER_TEMP/iga-ci.keychain-db"
+          password=$(openssl rand -hex 24)
+          security create-keychain -p "$password" "$keychain"
+          trap 'security default-keychain -d user -s "$previous"; security delete-keychain "$keychain"' EXIT
+          security unlock-keychain -p "$password" "$keychain"
+          security default-keychain -d user -s "$keychain"
+          dist/IGA.app/Contents/MacOS/IGA --desktop-services-smoke
       - name: Smoke test bundled browser and package artifact
         if: runner.os != 'Windows'
         shell: bash

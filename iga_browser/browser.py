@@ -1037,7 +1037,7 @@ def build(win, host, initial_url=None, restore_urls=()):
     import time
     from PyQt6.QtCore import QCoreApplication, QEvent, QSize, Qt, QTimer, QUrl, pyqtSignal
     from PyQt6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QShortcut
-    from PyQt6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+    from PyQt6.QtWidgets import (QApplication, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMessageBox,
                                  QMenu, QProgressBar, QPushButton, QSizePolicy, QStackedWidget,
                                  QToolButton, QVBoxLayout, QWidget)
     folder = host.folder
@@ -1749,6 +1749,9 @@ def build(win, host, initial_url=None, restore_urls=()):
         def popup_menu(anchor, items):
             popup = QMenu(anchor)
             for label, callback in items:
+                if not label:
+                    popup.addSeparator()
+                    continue
                 action = popup.addAction(label)
                 if callback is None:
                     action.setEnabled(False)
@@ -1771,13 +1774,20 @@ def build(win, host, initial_url=None, restore_urls=()):
             popup_menu(mark_lab, ((host_name, None), (connection, None), (tracking, None)))
 
         def toggle_menu():
-            commands = {
-                "new": lambda: (open_page(), arrive()), "close_page": close_page, "reopen": reopen_page,
-                "start": lambda: show_own(pages.current, "start"), "bookmarks": manage_bookmarks,
-                "downloads": downloads_list, "find": open_find, "zoom_in": lambda: zoom(1),
-                "zoom_out": lambda: zoom(-1), "zoom_reset": lambda: zoom(0), "clear": clear_now,
-            }
-            popup_menu(buttons["menu"], [(label, commands[key]) for key, label in MENU_ITEMS if key in commands])
+            items = [
+                ("New tab", lambda: (open_page(), arrive())), ("Reopen closed tab", reopen_page),
+                ("Close tab", close_page), ("", None), ("Downloads", downloads_list),
+                ("History", history_list), ("Bookmarks", manage_bookmarks),
+            ]
+            passwords = getattr(win, "open_passwords", None)
+            if passwords is not None:
+                items.append(("Saved passwords", passwords))
+            items.extend([
+                ("", None), ("Find in page", open_find), ("Zoom in", lambda: zoom(1)),
+                ("Zoom out", lambda: zoom(-1)), ("Reset zoom", lambda: zoom(0)),
+                ("", None), ("Clear browsing data", clear_now),
+            ])
+            popup_menu(buttons["menu"], items)
 
         # ---- the views
         def show_own(pid, kind, title="", text="", shown=START):
@@ -2132,11 +2142,153 @@ def build(win, host, initial_url=None, restore_urls=()):
                     show_own(pid, own, i.get("title", ""), i.get("text", ""), i.get("shown", START))
             relayout()
 
+        def manager(title):
+            existing = st.get(title)
+            if existing is not None:
+                existing.raise_()
+                existing.activateWindow()
+                return None
+            dialog = QDialog(win)
+            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            dialog.setWindowTitle(title)
+            dialog.resize(540, 360)
+            layout = QVBoxLayout(dialog)
+            st[title] = dialog
+            dialog.finished.connect(lambda _result: st.pop(title, None))
+            return dialog, layout
+
+        def manager_button(layout, label, callback):
+            button = QPushButton(label)
+            button.clicked.connect(lambda _checked=False: callback())
+            layout.addWidget(button)
+            return button
+
         def downloads_list():
-            lines = [download_line(d["name"], d["got"], d["total"],
-                                   "going" if d["state"] == "done" and not d.get("moved") else d["state"])
-                     for d in st["downloads"]]
-            show_panel(panel_spec("downloads", lines=lines), lambda *_: close_panel())
+            panel = manager("Downloads")
+            if panel is None:
+                return
+            from pathlib import Path
+            from PyQt6.QtGui import QDesktopServices
+
+            dialog, layout = panel
+            note = QLabel("No downloads in this session.")
+            listing = QListWidget()
+            layout.addWidget(note)
+            layout.addWidget(listing)
+            actions = QHBoxLayout()
+            layout.addLayout(actions)
+            snapshot = ()
+
+            def selected():
+                index = listing.currentRow()
+                return st["downloads"][index] if 0 <= index < len(st["downloads"]) else {}
+
+            def refresh():
+                nonlocal snapshot
+                rows = tuple((d["name"], d["got"], d["total"], d["state"], bool(d.get("moved")), bool(d.get("target")))
+                             for d in st["downloads"])
+                if rows != snapshot:
+                    listing.blockSignals(True)
+                    row = listing.currentRow()
+                    listing.clear()
+                    for name, got, total, status, moved, target in rows:
+                        if status == "done" and not (moved and target):
+                            line = f"{name}: ready to save"
+                        else:
+                            line = download_line(name, got, total, status)
+                            if status == "going":
+                                line += f" · {min(100, got * 100 // total)}%" if total > 0 else " · size unknown"
+                        listing.addItem(line)
+                    listing.setCurrentRow(min(max(0, row), len(rows) - 1))
+                    listing.blockSignals(False)
+                    snapshot = rows
+                active = sum(row[3] == "going" for row in rows)
+                note.setText(f"{active} active · {len(rows)} this session" if rows else "No downloads in this session.")
+                current = selected()
+                cancel.setEnabled(current.get("state") == "going")
+                save.setEnabled(bool(current and current.get("state") in ("going", "done") and not current.get("moved")))
+                reveal.setEnabled(bool(current.get("state") == "done" and current.get("moved") and current.get("target")))
+
+            def cancel_download():
+                entry = selected()
+                if entry.get("state") == "going":
+                    entry["req"].cancel()
+
+            def show_folder():
+                target = selected().get("target")
+                if target:
+                    QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(target).parent)))
+
+            def save_download():
+                entry = selected()
+                if entry and entry["state"] in ("going", "done") and not entry.get("moved"):
+                    folder_name = QFileDialog.getExistingDirectory(dialog, "Save to folder", downloads_folder())
+                    if folder_name:
+                        choose_target(entry, folder_name)
+
+            cancel = manager_button(actions, "Cancel download", cancel_download)
+            save = manager_button(actions, "Save to folder…", save_download)
+            reveal = manager_button(actions, "Show folder", show_folder)
+            actions.addStretch()
+            manager_button(actions, "Close", dialog.close)
+            listing.currentRowChanged.connect(lambda _row: refresh())
+            timer = QTimer(dialog)
+            timer.timeout.connect(refresh)
+            timer.start(250)
+            refresh()
+            dialog.show()
+
+        def history_list():
+            panel = manager("History")
+            if panel is None:
+                return
+            dialog, layout = panel
+            banner = QLabel("Visited pages are recorded only when history is enabled in Settings.")
+            banner.setWordWrap(True)
+            layout.addWidget(banner)
+            search = QLineEdit()
+            search.setPlaceholderText("Filter by page title or address")
+            layout.addWidget(search)
+            listing = QListWidget()
+            layout.addWidget(listing)
+            actions = QHBoxLayout()
+            layout.addLayout(actions)
+            visible = []
+
+            def refresh():
+                query = search.text().casefold()
+                visible[:] = [row for row in load_history(folder)
+                              if query in (str(row.get("title", "")) + " " + row["url"]).casefold()]
+                listing.clear()
+                listing.addItems([f'{row.get("title") or row["url"]} · {row["url"]}' for row in visible])
+
+            def open_visit():
+                row = listing.currentRow()
+                if 0 <= row < len(visible):
+                    go(visible[row]["url"])
+                    dialog.close()
+
+            def remove_visit():
+                row = listing.currentRow()
+                if 0 <= row < len(visible):
+                    url = visible[row]["url"]
+                    _write_private(history_path(folder), [item for item in load_history(folder) if item["url"] != url])
+                    refresh()
+
+            def clear_visits():
+                if QMessageBox.question(dialog, "Clear history?", "Delete all recorded visits on this device?") == QMessageBox.StandardButton.Yes:
+                    clear_history(folder)
+                    refresh()
+
+            manager_button(actions, "Open page", open_visit)
+            manager_button(actions, "Remove entry", remove_visit)
+            manager_button(actions, "Clear history", clear_visits)
+            actions.addStretch()
+            manager_button(actions, "Close", dialog.close)
+            search.textChanged.connect(refresh)
+            listing.itemActivated.connect(lambda _item: open_visit())
+            refresh()
+            dialog.show()
 
         def clear_now():
             def pressed(bid, *_):

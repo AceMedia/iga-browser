@@ -10,7 +10,7 @@ Keep terminal contents separate from web profiles, history and the browser MCP t
 
 ## Native Tor routing
 
-Add **Enable Tor in IGA** in Privacy settings. IGA should start or connect to a local Tor daemon and open Tor pages inside IGA. The standalone Tor Browser is not part of this flow. Begin with one isolated IGA Tor window opened from the tab menu. Add tabs to that window before considering a mix of Tor and ordinary tabs in the same window.
+IGA now has **Privacy → Enable Tor windows** and **Open Tor window** in the local desktop candidate. It starts the installed Tor daemon and opens an isolated IGA window with its own tabs. The standalone Tor Browser is not part of this flow. Mixing Tor and ordinary tabs in one window remains future work.
 
 Use a dedicated Qt WebEngine process for Tor routing, with an in-memory profile and a SOCKS proxy configured before Chromium starts. Keep cookies, history, session data and permissions separate from ordinary tabs. Resolve destinations through Tor, disable direct fallback and fail closed if Tor cannot connect or drops out. Keep the regular IGA window, updater and SSH terminal outside that Tor process. Display proxy bootstrap, ready and failed states clearly.
 

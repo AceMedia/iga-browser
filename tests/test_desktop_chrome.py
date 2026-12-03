@@ -1,5 +1,6 @@
 """Exercise IGA's caption, address row and pop-up menus with real Qt widgets."""
 import os
+import math
 import sys
 import tempfile
 import unittest
@@ -50,6 +51,13 @@ class DesktopChromeTests(unittest.TestCase):
                     self.assertEqual([button.geometry() for button in controls], geometry)
                     self.assertTrue(all(button.isVisible() for button in controls))
                     self.assertEqual(page.geometry().bottom(), window.contentsRect().bottom())
+                    globe = window.caption_globe.grab().toImage()
+                    divider = globe.pixelColor(globe.width() - 1, 2)
+                    self.assertNotEqual(divider, globe.pixelColor(globe.width() - 1 - math.ceil(globe.devicePixelRatio()), 2))
+                    minimise = window.findChild(QPushButton, "igaMinimiseButton")
+                    if minimise is not None:
+                        image = minimise.grab().toImage()
+                        self.assertEqual(image.pixelColor(0, 2), divider)
                     progress = window.findChild(QWidget, "igaTransferProgress")
                     self.assertFalse(progress.isVisible())
                     window.set_transfer_progress("downloads", 25, 100)

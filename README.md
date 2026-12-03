@@ -68,6 +68,22 @@ saved list. The title-bar **Private** button opens a separate temporary window
 with its own site data. Its tabs are excluded from session restore. Click the
 private window's title-bar button to close it and return to the regular window.
 
+### Downloads, history and passwords
+
+Open the address-bar menu to see active and completed downloads, filter or
+remove history entries, and manage saved passwords. History remains opt-in.
+The password manager stores passwords in the operating system’s vault and
+lets you add and copy them manually. It needs Windows Credential Manager, macOS
+Keychain or an available Secret Service on Linux.
+
+### Browse through Tor
+
+Install the Tor daemon and put its executable on PATH. In IGA, choose
+**Privacy → Enable Tor windows**, then **Open Tor window**. IGA waits for Tor to
+connect and uses a separate temporary profile. If Tor exits, the window closes.
+IGA routes traffic through Tor. It does not provide Tor Browser’s
+anti-fingerprinting protections. [Tor Project guidance](https://support.torproject.org/tor-browser/security/using-tor-with-other-browsers/)
+
 ## Run from source
 
 Use Python 3.11 or later in a virtual environment.

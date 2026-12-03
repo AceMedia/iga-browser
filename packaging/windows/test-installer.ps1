@@ -10,9 +10,9 @@ function Stop-TestBrowser {
         Stop-Process
 }
 $setup = (Resolve-Path "dist/IGA-Setup-windows-x64.exe").Path
-$previousSetup = Join-Path $env:RUNNER_TEMP "IGA-Preview-12.exe"
-$previousRelease = "https://github.com/AceMedia/iga-browser/releases/download/v0.1.0-preview.12"
-$previousDigest = "252ad610ab430d3e9cd298964b099c2dc09cf119535732982c43e6853c8c15cd"
+$previousSetup = Join-Path $env:RUNNER_TEMP "IGA-Preview-13.exe"
+$previousRelease = "https://github.com/AceMedia/iga-browser/releases/download/v0.1.0-preview.13"
+$previousDigest = "1b8fcc8fe3235b936599ac0a6e61d424b812f5469ddd1188765f6edc442fc5c3"
 $expectedVersion = python -c "from iga_browser.updates import CURRENT; print(CURRENT.removeprefix('v'))"
 if ($LASTEXITCODE -ne 0) { throw "Could not read the candidate version." }
 $setupArguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$destination`""
@@ -97,6 +97,11 @@ updates.start_install(folder, (updates.CURRENT, digest, setup.stat().st_size), r
     }
     if (Test-Path $marker) { throw "The staged upgrade did not finish." }
     Run-Checked "$destination/IGA.exe" "--smoke-test"
+    if ($browserProfile) {
+        $runtime = Join-Path $destination "runtime"
+        & "$runtime/python.exe" "$runtime/launcher.py" --desktop-services-smoke
+        if ($LASTEXITCODE -ne 0) { throw "The installed Tor or Windows Credential Manager check failed." }
+    }
     $shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "IGA Browser.lnk"
     if (!(Test-Path $shortcut)) { throw "Start menu shortcut missing." }
     $registration = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AceMedia.IGABrowser_is1"

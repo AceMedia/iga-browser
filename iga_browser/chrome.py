@@ -108,7 +108,7 @@ def apply_native_frame(window):
 
 def build_menu_bar(window, browser_view):
     from PyQt6.QtCore import QSignalBlocker, QSize, Qt, QTimer
-    from PyQt6.QtGui import QColor, QPixmap
+    from PyQt6.QtGui import QColor, QPainter, QPixmap
     from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QSizePolicy, QTabBar, QToolButton, QWidget
 
     custom_frame = sys.platform != "darwin"
@@ -249,7 +249,13 @@ def build_menu_bar(window, browser_view):
                 button.setIcon(bitmap_icon(MENU_GLYPHS[name], QColor(accent), scale=2))
 
     menu = MenuStrip(header)
-    title = QLabel(header)
+    class Globe(QLabel):
+        def paintEvent(self, event):
+            super().paintEvent(event)
+            painter = QPainter(self)
+            painter.fillRect(self.width() - 1, 0, 1, self.height(), QColor(window.caption_divider))
+
+    title = Globe(header)
     title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
     title.setAccessibleName("IGA")
     title.setObjectName("igaCaptionTitle")
@@ -288,7 +294,7 @@ def build_menu_bar(window, browser_view):
     new_tab.clicked.connect(lambda: browser_view.key_act("new"))
     row.addWidget(new_tab)
     row.addWidget(tabs, 1)
-    private = QPushButton("Private" if window.private_mode else "Private…", header)
+    private = QPushButton("Tor" if window.tor_mode else "Private" if window.private_mode else "Private…", header)
     private.setObjectName("igaPrivateButton")
     private.setFixedHeight(ROW_HEIGHT)
     private.setCheckable(window.private_mode)
@@ -362,7 +368,7 @@ def build_menu_bar(window, browser_view):
         if not custom_frame:
             break
         button = QPushButton(label, header)
-        button.setObjectName("igaWindowButton")
+        button.setObjectName("igaMinimiseButton" if name == "Minimise" else "igaWindowButton")
         button.setFixedSize(*CHROME_CONTROL_SIZE)
         button.setAccessibleName(name)
         button.setToolTip(name)

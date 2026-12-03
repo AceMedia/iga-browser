@@ -1,9 +1,21 @@
 import unittest
 
-from iga_browser import browser
+from iga_browser import browser, passwords, tor_browser
 
 
 class BrowserTests(unittest.TestCase):
+    def test_tor_proxy_has_no_loopback_bypass(self):
+        flags = tor_browser.proxy_flags(9050)
+        self.assertIn("--proxy-server=socks5://127.0.0.1:9050", flags)
+        self.assertIn("--proxy-bypass-list=<-loopback>", flags)
+        self.assertNotIn("direct://", " ".join(flags))
+
+    def test_passwords_are_indexed_by_https_origin(self):
+        self.assertEqual(passwords.site_origin("https://example.org:443/sign-in?ticket=123"), "https://example.org")
+        self.assertEqual(passwords.site_origin("https://[::1]:8443/login"), "https://[::1]:8443")
+        self.assertIsNone(passwords.site_origin("http://example.org/login"))
+        self.assertIsNone(passwords.site_origin("https://user@example.org/login"))
+
     def test_shift_control_t_reopens_rather_than_opening_a_blank_page(self):
         self.assertEqual(browser.key_action("T", ctrl=True, shift=True), "reopen")
         self.assertEqual(browser.key_action("T", ctrl=True), "new")

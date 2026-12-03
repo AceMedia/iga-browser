@@ -1,11 +1,12 @@
 """Desktop launcher for Windows, macOS and Linux."""
+import os
 import sys
 import subprocess
 from tempfile import TemporaryDirectory
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import agent, browser, chrome, pixelicon, tor_browser, tour, updates, wsl
+from . import agent, browser, chrome, passwords, pixelicon, tor_browser, tour, updates, wsl
 
 
 def main(argv=None, folder=None, on_ready=None):
@@ -14,7 +15,8 @@ def main(argv=None, folder=None, on_ready=None):
     from PyQt6.QtWidgets import QApplication, QMainWindow, QMessageBox, QTabBar, QToolTip
 
     args = list(sys.argv[1:] if argv is None else argv)
-    private_mode = bool(args and args[0] == "--private")
+    tor_mode = bool(args and args[0] == "--tor")
+    private_mode = bool(tor_mode or args and args[0] == "--private")
     if private_mode:
         args.pop(0)
     address = browser.external_address(args[0]) if len(args) == 1 else None
@@ -91,13 +93,14 @@ def main(argv=None, folder=None, on_ready=None):
 
     window = Window()
     window.private_mode = private_mode
-    window.setWindowTitle("IGA Browser · Private" if private_mode else "IGA Browser")
+    window.tor_mode = tor_mode
+    window.setWindowTitle("IGA Browser · Tor" if tor_mode else "IGA Browser · Private" if private_mode else "IGA Browser")
     private_process = None
 
     def private_window_open():
         return private_process is not None and private_process.poll() is None
 
-    def toggle_private():
+    def toggle_private(mode="--private"):
         nonlocal private_process
         if private_mode:
             window.close()
@@ -114,11 +117,12 @@ def main(argv=None, folder=None, on_ready=None):
         else:
             command = [str(executable), "-m", "iga_browser"]
         try:
-            private_process = subprocess.Popen([*command, "--private"])
+            private_process = subprocess.Popen([*command, mode])
         except OSError:
             window.say("Could not open a private window.")
 
     window.toggle_private = toggle_private
+    window.open_tor_window = lambda: toggle_private("--tor")
     window.private_window_open = private_window_open
     window.settings = load_settings()
     palettes = {
@@ -143,6 +147,7 @@ def main(argv=None, folder=None, on_ready=None):
         elif accent in ("amber", "cyan"):
             palette["accent"] = {"amber": ("#ffc37b", "#8d4800"),
                                  "cyan": ("#75dfeb", "#006a79")}[accent][0 if dark else 1]
+        window.caption_divider = palette["border"]
         if hasattr(window, "recolour_caption"):
             window.recolour_caption(palette["accent"])
         app.setStyleSheet("""
@@ -151,6 +156,7 @@ def main(argv=None, folder=None, on_ready=None):
             }
             QMenu { border: 1px solid $border; padding: 4px; }
             QMenu::item { padding: 6px 22px 6px 12px; }
+            QMenu::separator { height: 1px; background: $border; margin: 4px 8px; }
             QMenu::item:selected, QMenuBar::item:selected { background: $panel; color: $accent; }
             QWizard QLabel, QDialog QLabel { color: $text; }
             QWizard QPushButton { padding: 5px 13px; border-bottom-width: 3px; }
@@ -158,10 +164,10 @@ def main(argv=None, folder=None, on_ready=None):
             QTabBar::tab:selected, QPushButton:hover { background: $border; }
             QPushButton { background: $panel; color: $text; border: 1px solid $border; }
             QFrame#igaCaption { background: $bg; border-bottom: 1px solid $border; }
-            QLabel#igaCaptionTitle { color: $accent; border-right: 1px solid $border; }
+            QLabel#igaCaptionTitle { color: $accent; }
             QWidget#igatabs { border-bottom: 1px solid $border; }
             QTabBar#igaCaptionTabs::tab, QTabBar#igaAddressTabs::tab,
-            QToolButton#igaMenuButton, QPushButton#igaWindowButton, QPushButton#igaNavigationButton {
+            QToolButton#igaMenuButton, QPushButton#igaWindowButton, QPushButton#igaMinimiseButton, QPushButton#igaNavigationButton {
                 color: $text; background: $bg; border: none; border-right: 1px solid $border;
             }
             QTabBar#igaCaptionTabs::tab { padding: 0 8px; height: 36px; min-width: 38px; max-width: 105px; }
@@ -172,6 +178,7 @@ def main(argv=None, folder=None, on_ready=None):
             QToolButton#igaMenuButton::menu-indicator { image: none; width: 0; }
             QToolButton#igaMenuButton:hover, QToolButton#igaMenuButton:focus,
             QPushButton#igaWindowButton:hover, QPushButton#igaWindowButton:focus,
+            QPushButton#igaMinimiseButton:hover, QPushButton#igaMinimiseButton:focus,
             QPushButton#igaNavigationButton:hover, QPushButton#igaNavigationButton:focus {
                 background: $border; color: $accent;
             }
@@ -181,6 +188,9 @@ def main(argv=None, folder=None, on_ready=None):
             QPushButton:focus, QLineEdit:focus { border: 1px solid $accent; }
             QLineEdit#tabfield, QLineEdit#tabfield:focus { border: none; }
             QPushButton#igaPrivateButton { background: $bg; border: none; border-left: 1px solid $border; padding: 0 8px; }
+            QPushButton#igaMinimiseButton, QPushButton#igaMinimiseButton:focus {
+                border-left: 1px solid $border; border-right: 1px solid $border;
+            }
             QPushButton#igaPrivateButton:checked, QPushButton#igaPrivateButton:hover,
             QPushButton#igaPrivateButton:focus { color: $accent; }
             QToolButton#igaSiteInfo { background: transparent; border: none; }
@@ -219,8 +229,33 @@ def main(argv=None, folder=None, on_ready=None):
         chrome_ink=lambda: palette["accent"],
         lock_profile=lambda _app: None,  # QLockFile spans the entire desktop session.
     )
+    daemon = None
+    if tor_mode:
+        try:
+            connected = tor_browser.bootstrap(window, folder)
+        except OSError as error:
+            if on_ready is not None:
+                lock.unlock()
+                temporary.cleanup()
+                raise
+            QMessageBox.warning(window, "Tor could not connect", str(error))
+            connected = None
+        if connected is None:
+            lock.unlock()
+            temporary.cleanup()
+            return 1
+        daemon, port = connected
+        os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = tor_browser.tor_environment(port)
+        os.environ.pop("QTWEBENGINE_REMOTE_DEBUGGING", None)
+        app.aboutToQuit.connect(lambda: tor_browser.stop_daemon(daemon))
+        tor_watch = QTimer(window)
+        tor_watch.timeout.connect(lambda: window.close() if daemon.poll() is not None else None)
+        tor_watch.start(1000)
+
     view = browser.build(window, host, initial_url=address,
                          restore_urls=restore_urls()[:browser.MOST_PAGES - int(bool(address))])
+    if not private_mode:
+        window.open_passwords = lambda: passwords.open_manager(window, str(folder))
     window.setCentralWidget(view)
     app.aboutToQuit.connect(lambda: view.shutdown_engine())
     escape = QShortcut(QKeySequence(Qt.Key.Key_Escape), window)
@@ -299,8 +334,9 @@ def main(argv=None, folder=None, on_ready=None):
     window.addAction(inspect_action)
     graphics_action = tools_menu.addAction("Browser graphics")
     graphics_action.triggered.connect(lambda: view.open_graphics())
-    wsl.add_menu(window, menu)
-    tor_browser.add_menu(window, menu)
+    if not tor_mode:
+        wsl.add_menu(window, menu)
+    tor_browser.add_menu(window, menu, regular_preferences)
     help_menu = updates.add_menu(window, menu, preferences, folder, enabled=on_ready is None and not private_mode)
     if on_ready is None and not private_mode:
         notice = updates.release_notice(preferences, folder)
