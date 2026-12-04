@@ -1326,9 +1326,10 @@ def build(win, host, initial_url=None, restore_urls=()):
                     if attr is not None:
                         private_settings.setAttribute(attr, value)
                 private_settings.setAttribute(QWebEngineSettings.WebAttribute.AutoLoadImages, startup_prefs["iga_load_images"])
-                store = session.cookieStore()
-                store.setCookieFilter(lambda request: not request.thirdParty)
-                st["private_cookie_store"] = store
+                if not startup_prefs["iga_allow_tracking"]:
+                    store = session.cookieStore()
+                    store.setCookieFilter(lambda request: not request.thirdParty)
+                    st["private_cookie_store"] = store
                 if "tracker_filter" in st:
                     session.setUrlRequestInterceptor(st["tracker_filter"])
                 session.downloadRequested.connect(lambda request: download(request, temporary.name))
