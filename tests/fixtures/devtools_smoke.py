@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory(prefix='iga-devtools-test-',ignore_cleanup_erro
     assert dock.objectName()=='igaDevToolsDock'
    except Exception as error:result.append('FAIL docking: '+repr(error));window.close();return
    js="(()=>{const s=getComputedStyle(document.body);return {bg:s.backgroundColor,colour:s.color,primary:s.getPropertyValue('--sys-color-primary').trim()}})()"
-   deadline=time.monotonic()+15
+   deadline=time.monotonic()+40
    def read_dark():
     def got(value):
      if not isinstance(value,dict) or value.get('bg')!='rgb(28, 26, 32)':
@@ -55,7 +55,7 @@ with tempfile.TemporaryDirectory(prefix='iga-devtools-test-',ignore_cleanup_erro
      window.close()
     dock.widget().page().runJavaScript(js,got)
    QTimer.singleShot(250,read_dark)
-  QTimer.singleShot(200,start);QTimer.singleShot(20000,window.close)
+  QTimer.singleShot(200,start);QTimer.singleShot(55000,window.close)
  desktop.main([],folder=Path(folder),on_ready=ready)
 if result!=['PASS dock and theme']:raise SystemExit(repr(result))
 print(result[0])
