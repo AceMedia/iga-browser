@@ -46,6 +46,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "The stale session update regression test failed." }
     python packaging/windows/test-update-blocker.py $staging $destination $setup
     if ($LASTEXITCODE -ne 0) { throw "The blocked update regression test failed." }
+    python packaging/windows/test-update-timeout.py $staging $destination "$env:SystemRoot\System32\where.exe"
+    if ($LASTEXITCODE -ne 0) { throw "The browser-exit timeout regression test failed." }
     $probe = @'
 import hashlib
 import shutil

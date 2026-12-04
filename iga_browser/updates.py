@@ -164,7 +164,10 @@ $discard = $false
 $detail = ""
 try {{
     $browser = Get-Process -Id {os.getpid()} -ErrorAction SilentlyContinue
-    if ($browser) {{ $browser | Wait-Process -Timeout 45 }}
+    if ($browser) {{
+        try {{ $browser | Wait-Process -Timeout 45 }}
+        catch {{ throw 'IGA_BROWSER_EXIT_TIMEOUT' }}
+    }}
     $launchers = @(Get-Process -Name IGA -ErrorAction SilentlyContinue |
         Where-Object {{ $_.Path -eq $launcher }})
     if ($launchers.Count) {{ $launchers | Wait-Process -Timeout 20 }}
@@ -266,6 +269,8 @@ def log_update(folder, message):
 def update_failure_message(result):
     """Explain known failures without copying paths or arbitrary exception text into the update log."""
     detail = result.get("detail", "") if isinstance(result, dict) else ""
+    if detail == "IGA_BROWSER_EXIT_TIMEOUT":
+        return "IGA did not close in time to update. Close its existing window or update warning, then try again."
     if detail == "IGA_OTHER_INSTANCES":
         return "Another IGA window or background session is still running. Close it, then choose Restart to update."
     if detail == "IGA_INVALID_HASH":

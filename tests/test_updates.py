@@ -93,6 +93,7 @@ class UpdatesTests(unittest.TestCase):
         self.assertFalse(desktop.session_blocks_update(process, 0, now=121))
 
     def test_failure_messages_do_not_expose_arbitrary_exception_text(self):
+        self.assertIn("did not close", updates.update_failure_message({"detail": "IGA_BROWSER_EXIT_TIMEOUT"}))
         self.assertIn("another iga", updates.update_failure_message({"detail": "IGA_OTHER_INSTANCES"}).lower())
         self.assertIn("checksum", updates.update_failure_message({"detail": "IGA_INVALID_HASH"}).lower())
         self.assertIn("code 5", updates.update_failure_message({"detail": "IGA_SETUP_EXIT_5"}))
