@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from threading import Event, Thread
 
 from PyQt6.QtCore import QBuffer, QIODevice, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QImage, QImageReader, QPainter
+from PyQt6.QtGui import QImage, QImageReader, QKeySequence, QPainter, QShortcut
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QToolButton, QVBoxLayout, QWidget
 
 from . import browser, tor_browser
@@ -141,6 +141,7 @@ class Canvas(QWidget):
 class TorTab(QWidget):
     is_tor_tab = True
     title_changed = pyqtSignal(str)
+    close_requested = pyqtSignal()
 
     def __init__(self, parent, initial_address=None):
         super().__init__(parent)
@@ -148,9 +149,17 @@ class TorTab(QWidget):
         self.status = QLabel("Connecting to Tor…", self)
         self.address = QLineEdit(self)
         self.address.setAccessibleName("Tor address")
-        self.address.setPlaceholderText("Enter an address for Tor")
+        self.address.setPlaceholderText("Search or enter a Tor address")
         self.address.returnPressed.connect(self.submit_address)
         self.canvas = Canvas(self.send, self)
+        for sequence, action in (
+            ("Ctrl+L", self.focus_address),
+            ("Ctrl+W", self.close_requested.emit),
+            ("Ctrl+R", lambda: self.send("reload")),
+        ):
+            shortcut = QShortcut(QKeySequence(sequence), self)
+            shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(action)
         toolbar = QHBoxLayout()
         toolbar.setContentsMargins(0, 0, 0, 0)
         for label, name, command in (("‹", "Tor back", "back"), ("›", "Tor forward", "forward"),
@@ -244,14 +253,29 @@ class TorTab(QWidget):
             except Full:
                 self.closed.set()
 
+    def focus_address(self):
+        self.address.setFocus()
+        self.address.selectAll()
+
     def submit_address(self):
-        self.navigate(self.address.text())
-        self.canvas.setFocus()
+        if self.navigate(self.address.text()):
+            self.canvas.setFocus()
 
     def navigate(self, value):
-        result = browser.to_url(value)
-        if result is not None and result[0] in ("url", "search"):
-            self.send("navigate", address=result[1])
+        preferences = browser.settings_from(getattr(self.window(), "settings", None))
+        search = browser.search_template(preferences["iga_search"], preferences["iga_search_custom"])
+        result = browser.to_url(value, search)
+        if result is None:
+            return False
+        if result[0] == "refuse":
+            self.status.setText(result[1])
+            return False
+        address = browser.external_address(result[1])
+        if address is None:
+            self.status.setText("Enter an HTTP or HTTPS address without credentials.")
+            return False
+        self.send("navigate", address=address)
+        return True
 
     def poll_worker(self):
         if not self.ready:

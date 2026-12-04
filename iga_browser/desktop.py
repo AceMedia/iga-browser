@@ -566,6 +566,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             pane.tab_title = title or "Tor"
             window.refresh_caption_tabs()
         pane.title_changed.connect(update_title)
+        pane.close_requested.connect(lambda: close_auxiliary(auxiliary_tabs.index(pane)))
         add_auxiliary(pane)
 
     def new_terminal(remote=False):
