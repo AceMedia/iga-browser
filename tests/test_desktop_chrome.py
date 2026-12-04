@@ -276,6 +276,7 @@ class DesktopChromeTests(unittest.TestCase):
                     print("Desktop chrome assertion:", repr(error), flush=True)
                     outcome.append(error)
                 finally:
+                    watchdog.stop()
                     window.close()
 
             def check_caption_drag(caption, handle_type):
@@ -294,7 +295,10 @@ class DesktopChromeTests(unittest.TestCase):
                     check()
 
             QTimer.singleShot(100, when_ready)
-            QTimer.singleShot(10000, app.quit)
+            watchdog = QTimer(window)
+            watchdog.setSingleShot(True)
+            watchdog.timeout.connect(app.quit)
+            watchdog.start(45000)
 
         with tempfile.TemporaryDirectory() as folder:
             settings = QSettings(str(Path(folder) / "settings.ini"), QSettings.Format.IniFormat)

@@ -670,6 +670,8 @@ def main(argv=None, folder=None, on_ready=None):
     if on_ready:
         on_ready(app, window)
     result = app.exec()
+    if on_ready is not None:
+        lock.unlock()  # Disposable test profiles must not wait for Python's cyclic garbage collector.
     if temporary is not None:
         lock.unlock()
         temporary.cleanup()
