@@ -4,6 +4,9 @@ from iga_browser.desktop import main
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--terminal-smoke"]:
+        from iga_browser.terminal_smoke import run
+        raise SystemExit(run())
     if len(sys.argv) == 3 and sys.argv[1] == "--ssh-smoke":
         from iga_browser.service_smoke import check_ssh
         raise SystemExit(check_ssh(sys.argv[2]))

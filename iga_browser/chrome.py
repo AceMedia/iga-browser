@@ -13,6 +13,11 @@ MENU_GLYPHS = {
     "Help": (".####.","##..##","...##.","..##..","......","..##.."),
 }
 
+TERMINAL_GLYPH = (
+    "########", "#......#", "#.#....#", "#..#...#",
+    "#.#.##.#", "#......#", "########",
+)
+
 GLOBE = (
     ".....++++++.....",
     "...++..++..++...",
@@ -410,7 +415,7 @@ def build_menu_bar(window, browser_view):
                     close = QToolButton(tabs)
                     close.setObjectName("igaTabClose")
                     close.setText("×")
-                    close.setFixedSize(17, 18)
+                    close.setFixedSize(18, 18)
                     close.setFocusPolicy(Qt.FocusPolicy.TabFocus)
                     close.clicked.connect(lambda _checked=False, button=close: close_tab(button))
                     tabs.setTabButton(index, close_side, close)
@@ -421,6 +426,8 @@ def build_menu_bar(window, browser_view):
                 close.setAccessibleName(f"Close {title}")
                 close.setToolTip(f"Close {title}")
                 icon, private_tab = details[index] if index < len(details) else (None, False)
+                if index >= len(web_titles):
+                    icon = bitmap_icon(TERMINAL_GLYPH, QColor(progress_colour))
                 icon = icon or QIcon()
                 if private_tab:
                     badge = QPixmap(15, 15)
@@ -462,7 +469,7 @@ def build_menu_bar(window, browser_view):
         if index < 0:
             return
         if index >= len(web_titles):
-            actions = (("Disconnect and close tab", lambda: close_index(index), True),)
+            actions = (("Close terminal tab", lambda: close_index(index), True),)
         else:
             actions = browser_view.caption_tab_actions(index)
         popup = QMenu(widget)
@@ -502,6 +509,7 @@ def build_menu_bar(window, browser_view):
         progress_colour = QColor(accent)
         line.update()
         menu.recolour(accent)
+        refresh_tabs()
         if title.accessibleName() == "IGA":
             image = bitmap_image(GLOBE, QColor(accent))
             for y, marks in enumerate(GLOBE):

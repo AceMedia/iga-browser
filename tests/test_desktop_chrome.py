@@ -51,6 +51,10 @@ class DesktopChromeTests(unittest.TestCase):
                     self.assertEqual(address.tabRect(address.currentIndex()).width(), address_width)
                     self.assertEqual([button.geometry() for button in controls], geometry)
                     self.assertTrue(all(button.isVisible() for button in controls))
+                    self.assertTrue(all(button.width() == button.height() for button in controls))
+                    for name in ("igaMinimiseButton", "igaWindowButton"):
+                        for button in window.findChildren(QPushButton, name):
+                            self.assertEqual(button.width(), button.height())
                     self.assertEqual(page.geometry().bottom(), window.contentsRect().bottom())
                     globe = window.caption_globe.grab().toImage()
                     divider = globe.pixelColor(globe.width() - 1, 2)

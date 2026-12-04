@@ -602,7 +602,7 @@ def load_error_text(code_name):
 # icon buttons, with ROW_GAP between those seven items and none between the tabs, which overlap as folder tabs do.
 ROW_HEIGHT = 36                 # the one number to change: everything below is worked out from it
 CHROME_ICON_SIZE = 16
-CHROME_CONTROL_SIZE = (30, ROW_HEIGHT)
+CHROME_CONTROL_SIZE = (ROW_HEIGHT, ROW_HEIGHT)
 INACTIVE_TOP = 4                # a tab that is not open is this much shorter, bottom aligned (style: margin-top 4px)
 STRIPE = 3                      # the accent stripe along the top of the open tab (skin.TAB_ON)
 BUTTON_WIDTH = ROW_HEIGHT       # the icon buttons are squares of the row's height
@@ -1900,7 +1900,9 @@ def build(win, host, initial_url=None, restore_urls=()):
 
         def toggle_menu():
             items = [
-                ("New tab", lambda: (open_page(), arrive())), ("Reopen closed tab", reopen_page),
+                ("New tab", lambda: (open_page(), arrive())),
+                ("Reopen closed tab\t" + QKeySequence("Ctrl+Shift+T").toString(QKeySequence.SequenceFormat.NativeText),
+                 reopen_page),
                 ("Close tab", close_page), ("", None), ("Downloads", downloads_list),
                 ("History", history_list), ("Bookmarks", manage_bookmarks),
             ]
@@ -1908,7 +1910,8 @@ def build(win, host, initial_url=None, restore_urls=()):
             if caption_tabs and not getattr(win, "private_mode", False):
                 items.insert(1, ("New private tab", open_private_tab))
             if terminal is not None:
-                items.insert(2, ("New SSH tab…", terminal))
+                items.insert(2, ("New terminal tab", terminal))
+                items.insert(3, ("New SSH tab…", win.open_ssh_terminal))
             passwords = getattr(win, "open_passwords", None)
             if passwords is not None:
                 items.append(("Saved passwords", passwords))

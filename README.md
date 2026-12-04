@@ -63,8 +63,11 @@ entries locally, including setup, browser startup and changelog loading.
 ### Reopen tabs and browse privately
 
 Enable **Settings → Reopen tabs on startup** to save regular web addresses on
-this device when IGA closes. This is off by default. Turning it off deletes the
-saved list. The title-bar **Private** button opens a separate temporary window
+this device. It is off by default. On an ordinary launch, IGA tells you how
+many regular tabs it saved and asks whether to reopen them. **Restart to
+update** resumes the opted-in session automatically. Turning the setting off
+deletes the saved list. Ctrl+Shift+T (Cmd+Shift+T on Mac) reopens a closed tab
+in the current session. The title-bar **Private** button opens a separate temporary window
 with its own site data. Its tabs are excluded from session restore. Click the
 private window's title-bar button to close it and return to the regular window.
 
@@ -89,6 +92,13 @@ Choose **New SSH tab** from the browser menu to connect with the system’s
 OpenSSH client. IGA uses a native pseudoterminal, and OpenSSH handles host-key
 verification and authentication. SSH tabs stay separate from browser history,
 session restoration and browser MCP tools.
+
+**New terminal tab** opens your local shell on Linux or macOS, or the default
+installed WSL distribution on Windows. Windows without a WSL distribution uses
+the SSH connection form. **Settings → Terminal appearance** controls the colour
+scheme, monospace font, size and background opacity. The terminal starts at
+50% background opacity and supports ANSI colours, truecolour and full-screen
+terminal applications.
 
 ### Browse through Tor
 

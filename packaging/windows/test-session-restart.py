@@ -26,7 +26,7 @@ if len(sys.argv) == 1:
         Thread(target=server.serve_forever, daemon=True).start()
         url = f"http://127.0.0.1:{server.server_port}/regular-tab"
         try:
-            for phase in ("enable", "restore"):
+            for phase in ("enable", "restore", "decline"):
                 subprocess.run([sys.executable, __file__, phase, folder, url], check=True, timeout=20)
         finally:
             server.shutdown()
@@ -42,8 +42,12 @@ def ready(app, window):
 
     def check():
         try:
-            assert view.session_urls() == (address,), "Regular tab URL did not restore"
-            assert window.caption_tabs.tabText(0) == "Regular tab restart fixture"
+            if phase == "decline":
+                assert not view.session_urls()
+                assert window.caption_tabs.tabText(0) == "Start"
+            else:
+                assert view.session_urls() == (address,), "Regular tab URL did not restore"
+                assert window.caption_tabs.tabText(0) == "Regular tab restart fixture"
             if phase == "enable":
                 action = next(item for item in window.findChildren(QAction)
                               if item.text().startswith("Reopen tabs on startup"))
@@ -55,7 +59,7 @@ def ready(app, window):
                 prefs.sync()
                 assert prefs.value("restore_tabs", False, type=bool), "Setting did not persist"
                 assert prefs.value("saved_tabs", [], type=list) == [address], "Tab was not saved before closing"
-            else:
+            elif phase == "restore":
                 assert window.caption_tabs.count() == 1
                 assert "Restored 1 regular tab." in (folder / "update-log.txt").read_text()
             results.append(True)
@@ -64,8 +68,9 @@ def ready(app, window):
         window.close()
 
     def wait():
-        if (view.session_urls() == (address,)
-                and window.caption_tabs.tabText(0) == "Regular tab restart fixture"):
+        if ((phase == "decline" and window.caption_tabs.tabText(0) == "Start")
+                or (view.session_urls() == (address,)
+                    and window.caption_tabs.tabText(0) == "Regular tab restart fixture")):
             check()
         else:
             QTimer.singleShot(75, wait)
@@ -73,11 +78,19 @@ def ready(app, window):
     QTimer.singleShot(80, wait)
     QTimer.singleShot(7000, window.close)
 
-assert desktop.main([address] if phase == "enable" else [], folder=folder, on_ready=ready) == 0
+if phase == "enable":
+    assert desktop.main([address], folder=folder, on_ready=ready) == 0
+else:
+    answer = QMessageBox.StandardButton.Yes if phase == "restore" else QMessageBox.StandardButton.No
+    with patch.object(QMessageBox, "question", return_value=answer) as prompt:
+        assert desktop.main([], folder=folder, on_ready=ready) == 0
+        prompt.assert_called_once()
+        assert "Reopen 1 regular tab " in prompt.call_args.args[2]
 if results and isinstance(results[0], Exception):
     raise results[0]
 assert results == [True], f"{phase} never reached the expected regular tab"
 prefs.sync()
 assert prefs.value("restore_tabs", False, type=bool)
-assert prefs.value("saved_tabs", [], type=list) == [address]
-print(f"PASS Windows {phase}: confirmed setting and exactly one regular fixture tab.", flush=True)
+expected_tabs = [] if phase == "decline" else [address]
+assert prefs.value("saved_tabs", [], type=list) == expected_tabs
+print(f"PASS Windows {phase}: verified the regular session and the expected saved-tab count.", flush=True)

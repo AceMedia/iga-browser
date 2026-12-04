@@ -87,7 +87,7 @@ def main(argv=None, folder=None, on_ready=None):
     class Window(QMainWindow):
         def closeEvent(self, event):
             if any(pane.connected for _title, pane in terminal_tabs) and QMessageBox.question(
-                self, "Disconnect SSH sessions?", "Closing IGA will disconnect active SSH sessions."
+                self, "Close terminal sessions?", "Closing IGA will close active terminal sessions."
             ) != QMessageBox.StandardButton.Yes:
                 event.ignore()
                 return
@@ -101,8 +101,17 @@ def main(argv=None, folder=None, on_ready=None):
             super().closeEvent(event)
 
     terminal_tabs = []
+    terminal_appearance = {
+        "font": regular_preferences.value("terminal_font", "", type=str),
+        "size": max(8, min(28, regular_preferences.value("terminal_size", 11, type=int))),
+        "opacity": max(0, min(100, regular_preferences.value("terminal_opacity", 50, type=int))),
+        "scheme": regular_preferences.value("terminal_scheme", "system"),
+    }
     terminal_stack = None
     window = Window()
+    window.terminal_glass = sys.platform != "darwin"
+    if window.terminal_glass:
+        window.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
     window.private_mode = private_mode
     window.tor_mode = tor_mode
     window.setWindowTitle("IGA Browser · Tor" if tor_mode else "IGA Browser · Private" if private_mode else "IGA Browser")
@@ -152,6 +161,7 @@ def main(argv=None, folder=None, on_ready=None):
             hints.setColorScheme(schemes[choice])
         dark = choice == "dark" or (choice == "system" and hints.colorScheme() != Qt.ColorScheme.Light)
         palette.update(palettes["dark" if dark else "light"])
+        window.terminal_dark = dark
         accent = regular_preferences.value("accent", "rose")
         if accent == "system":
             palette["accent"] = app.palette().color(QPalette.ColorRole.Highlight).name()
@@ -165,6 +175,7 @@ def main(argv=None, folder=None, on_ready=None):
             QMainWindow, QMenuBar, QMenu, QStatusBar, QDialog, QWizard {
                 background: $bg; color: $text;
             }
+            QMainWindow[terminalVisible="true"] { background: transparent; }
             QMenu { border: 1px solid $border; padding: 4px; }
             QMenu::item { padding: 6px 22px 6px 12px; }
             QMenu::separator { height: 1px; background: $border; margin: 4px 8px; }
@@ -219,6 +230,8 @@ def main(argv=None, folder=None, on_ready=None):
         """.replace("$bg", palette["bg"]).replace("$text", palette["text"])
             .replace("$panel", palette["card"]).replace("$border", palette["border"])
             .replace("$accent", palette["accent"]))
+        for _label, pane in terminal_tabs:
+            pane.apply_appearance(terminal_appearance)
 
     window.refresh_caption = lambda: window.recolour_caption(palette["accent"])
     choice = regular_preferences.value("theme", "system")
@@ -267,8 +280,17 @@ def main(argv=None, folder=None, on_ready=None):
         tor_watch.timeout.connect(lambda: window.close() if daemon.poll() is not None else None)
         tor_watch.start(1000)
 
-    view = browser.build(window, host, initial_url=address,
-                         restore_urls=restore_urls()[:browser.DESKTOP_PAGES - int(bool(address))])
+    reopening_update = not private_mode and os.environ.get("IGA_UPDATE_RESTART_TAG") == updates.CURRENT
+    saved_urls = restore_urls()[:browser.DESKTOP_PAGES - int(bool(address))]
+    if saved_urls and not reopening_update:
+        count = len(saved_urls)
+        noun = "tab" if count == 1 else "tabs"
+        reopen_answer = QMessageBox.question(
+            window, "Reopen previous tabs?", f"Reopen {count} regular {noun} from your previous IGA session?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+        if reopen_answer != QMessageBox.StandardButton.Yes:
+            saved_urls = ()
+    view = browser.build(window, host, initial_url=address, restore_urls=saved_urls)
     session_timer = QTimer(window)
     session_timer.setSingleShot(True)
     session_timer.setInterval(300)
@@ -325,6 +347,10 @@ def main(argv=None, folder=None, on_ready=None):
             return
         pane = terminal_tabs[index][1] if 0 <= index < len(terminal_tabs) else view
         terminal_stack.setCurrentWidget(pane)
+        window.setProperty("terminalVisible", pane is not view and window.terminal_glass)
+        window.style().unpolish(window)
+        window.style().polish(window)
+        window.update()
         escape.setEnabled(pane is view)
         if pane is not view:
             pane.setFocus()
@@ -334,7 +360,7 @@ def main(argv=None, folder=None, on_ready=None):
             return
         _title, pane = terminal_tabs[index]
         if pane.connected and QMessageBox.question(
-            window, "Disconnect SSH?", "Close this terminal and disconnect the SSH session?"
+            window, "Close terminal?", "Close this terminal and end its session?"
         ) != QMessageBox.StandardButton.Yes:
             return
         if active_terminal() == index:
@@ -345,30 +371,44 @@ def main(argv=None, folder=None, on_ready=None):
         pane.deleteLater()
         window.refresh_caption_tabs()
 
-    def new_terminal():
+    def new_terminal(remote=False):
         nonlocal terminal_stack
         if len(terminal_tabs) >= 4:
-            window.say("Close an SSH tab before opening another.")
-            return
-        connection = terminal.connect_dialog(window)
-        if connection is None:
+            window.say("Close a terminal tab before opening another.")
             return
         try:
-            args = terminal.ssh_arguments(*connection)
-            pane = terminal.build(window, args)
+            local = None if remote else terminal.local_shell()
+            if local is None:
+                connection = terminal.connect_dialog(window)
+                if connection is None:
+                    return
+                args = terminal.ssh_arguments(*connection)
+                title = "SSH · " + args[-1]
+            else:
+                args, title = local
+            pane = terminal.build(window, args, terminal_appearance)
         except (ImportError, ValueError, OSError) as error:
-            QMessageBox.warning(window, "Could not open SSH tab", str(error))
+            QMessageBox.warning(window, "Could not open terminal", str(error))
             return
         if terminal_stack is None:
             window.takeCentralWidget()
             terminal_stack = QStackedWidget(window)
             terminal_stack.addWidget(view)
             window.setCentralWidget(terminal_stack)
-        terminal_tab = ("SSH · " + args[-1], pane)
-        terminal_tabs.append(terminal_tab)
+        terminal_tabs.append((title, pane))
         terminal_stack.addWidget(pane)
         select_terminal(len(terminal_tabs) - 1)
         window.refresh_caption_tabs()
+
+    def change_terminal_appearance():
+        chosen = terminal.appearance_dialog(window, terminal_appearance)
+        if chosen is not None:
+            terminal_appearance.update(chosen)
+            for key, value in chosen.items():
+                regular_preferences.setValue("terminal_" + key, value)
+            regular_preferences.sync()
+            for _title, pane in terminal_tabs:
+                pane.apply_appearance(terminal_appearance)
 
     window.terminal_tabs = terminal_tabs
     window.active_terminal = active_terminal
@@ -376,7 +416,10 @@ def main(argv=None, folder=None, on_ready=None):
     window.close_terminal = close_terminal
     if not private_mode:
         window.open_terminal = new_terminal
+        window.open_ssh_terminal = lambda: new_terminal(remote=True)
     settings = menu.addMenu("Settings")
+    if not private_mode:
+        settings.addAction("Terminal appearance…", change_terminal_appearance)
     tab_settings = settings.addMenu("Tabs and menus")
     placement = QActionGroup(tab_settings)
     placement.setExclusive(True)
@@ -469,7 +512,8 @@ def main(argv=None, folder=None, on_ready=None):
                       preferences.value("accent", "rose"))
     tools_menu = menu.addMenu("Developer")
     if not private_mode:
-        tools_menu.addAction("New SSH tab…", new_terminal)
+        tools_menu.addAction("New terminal tab", lambda: new_terminal())
+        tools_menu.addAction("New SSH tab…", window.open_ssh_terminal)
         agent.attach(window, tools_menu, view)
     inspect_action = tools_menu.addAction("Developer Tools")
     inspect_action.setShortcut(QKeySequence("Ctrl+Shift+I"))

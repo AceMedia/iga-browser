@@ -77,6 +77,7 @@ jobs:
               ;;
             macOS)
               dist/IGA.app/Contents/MacOS/IGA --smoke-test
+              dist/IGA.app/Contents/MacOS/IGA --terminal-smoke
               python packaging/ssh-ci.py dist/IGA.app/Contents/MacOS/IGA
               ditto -c -k --keepParent dist/IGA.app dist/IGA-${{ matrix.target }}.zip
               ;;
