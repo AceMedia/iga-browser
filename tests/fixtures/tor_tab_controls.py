@@ -1,5 +1,6 @@
 """Exercise an isolated Tor tab through a SOCKS fixture with no external network."""
 import os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import socketserver
 import subprocess
@@ -19,6 +20,7 @@ from iga_browser import desktop, tor_tab, tor_browser
 HOST = "iga-tab-fixture.onion"
 HOME = f"http://{HOST}/"
 requests = []
+direct_requests = []
 
 if len(sys.argv) > 1 and sys.argv[1] == "--worker":
     folder, port = Path(sys.argv[2]), int(sys.argv[3])
@@ -73,9 +75,25 @@ def show_hidden(window):
     original_show(window)
 QMainWindow.show = show_hidden
 outcomes = []
-with tempfile.TemporaryDirectory(prefix="iga-tor-controls-", ignore_cleanup_errors=True) as directory,      socketserver.ThreadingTCPServer(("127.0.0.1", 0), Proxy) as proxy:
+class Direct(BaseHTTPRequestHandler):
+    def log_message(self, *_args):
+        pass
+
+    def do_GET(self):
+        direct_requests.append(self.path)
+        self.send_response(204)
+        self.end_headers()
+
+
+with (
+    tempfile.TemporaryDirectory(prefix="iga-tor-controls-", ignore_cleanup_errors=True) as directory,
+    socketserver.ThreadingTCPServer(("127.0.0.1", 0), Proxy) as proxy,
+    ThreadingHTTPServer(("127.0.0.1", 0), Direct) as direct,
+):
     proxy.daemon_threads = True
     threading.Thread(target=proxy.serve_forever, daemon=True).start()
+    threading.Thread(target=direct.serve_forever, daemon=True).start()
+    target = f"http://127.0.0.1:{direct.server_port}"
     folder = Path(directory)
     settings = QSettings(str(folder / "settings.ini"), QSettings.Format.IniFormat)
     settings.setValue("tor_windows", True)
@@ -85,7 +103,7 @@ with tempfile.TemporaryDirectory(prefix="iga-tor-controls-", ignore_cleanup_erro
 
     def ready(app, window):
         regular = window.centralWidget()
-        stage = 0
+        stage = -1
         previous_requests = 0
         pane = None
         buttons = {}
@@ -96,7 +114,11 @@ with tempfile.TemporaryDirectory(prefix="iga-tor-controls-", ignore_cleanup_erro
             try:
                 if time.monotonic() > deadline:
                     raise AssertionError((stage, pane.status.text() if pane else "", list(requests)))
-                if pane is None and regular.agent_view() is not None:
+                assert "/tor-must-not-reach" not in direct_requests
+                if stage == -1 and regular.agent_view() is not None:
+                    regular.agent_navigate(target + "/ordinary-control")
+                    stage = 0
+                if stage == 0 and pane is None and "/ordinary-control" in direct_requests:
                     window.open_onion(HOME)
                     pane = window.centralWidget().currentWidget()
                     assert isinstance(pane, tor_tab.TorTab)
@@ -128,12 +150,18 @@ with tempfile.TemporaryDirectory(prefix="iga-tor-controls-", ignore_cleanup_erro
                         buttons["Reload Tor page"].click()
                         stage = 5
                     elif stage == 5 and requests.count("/second") > previous_requests:
+                        proxy.shutdown()
+                        proxy.server_close()
+                        pane.navigate(target + "/tor-must-not-reach")
+                        stage = 6
+                    elif stage == 6 and pane.status.text() == "Tor could not load this page":
+                        assert "/tor-must-not-reach" not in direct_requests
                         assert window.private_window_open()
                         window.close_auxiliary(0)
                         assert window.caption_tabs.count() == 1
                         assert pane.process.wait(timeout=10) == 0
                         assert not window.private_window_open()
-                        outcomes.append("PASS: Tor tab routing, frames, scroll, address, back, forward, reload, and close")
+                        outcomes.append("PASS: Tor tab routing, controls, no direct fallback when the proxy stops, and clean close")
                         window.close()
                         return
                 QTimer.singleShot(90, poll)
@@ -143,11 +171,15 @@ with tempfile.TemporaryDirectory(prefix="iga-tor-controls-", ignore_cleanup_erro
         QTimer.singleShot(100, poll)
         QTimer.singleShot(40000, window.close)
 
-    with patch.object(tor_tab, "worker_command", return_value=address),          patch.object(tor_browser.tor_install, "installed", return_value=("fixture", Path(sys.executable))):
+    with (
+        patch.object(tor_tab, "worker_command", return_value=address),
+        patch.object(tor_browser.tor_install, "installed", return_value=("fixture", Path(sys.executable))),
+    ):
         desktop.main([], folder=folder, on_ready=ready)
     settings.sync()
     assert not any(HOST in url for url in settings.value("saved_tabs", [], type=list))
     proxy.shutdown()
+    direct.shutdown()
 
 print(outcomes)
 if not outcomes or not outcomes[0].startswith("PASS:"):

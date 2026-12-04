@@ -87,6 +87,8 @@ jobs:
           case "$RUNNER_OS" in
             Linux)
               QT_QPA_PLATFORM=offscreen dist/IGA/IGA --smoke-test
+              tor_dir=$(python -c 'import os; from pathlib import Path; from iga_browser.tor_install import installed; print(installed(Path(os.environ["RUNNER_TEMP"]) / "iga-managed-tor")[1].parent)')
+              QT_QPA_PLATFORM=offscreen LD_LIBRARY_PATH="$tor_dir" PATH="$tor_dir:$PATH" dist/IGA/IGA --tor-tab-smoke
               tar -czf dist/IGA-linux-x64.tar.gz -C dist IGA
               ;;
             macOS)
