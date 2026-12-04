@@ -19,9 +19,11 @@ class AddressSuggestionsTests(unittest.TestCase):
         if sys.platform.startswith('linux'):
             env['QTWEBENGINE_DISABLE_SANDBOX'] = '1'
         fixture = Path(__file__).parent / 'fixtures' / 'address_suggestions.py'
-        run = subprocess.run([sys.executable, str(fixture)], env=env, capture_output=True, text=True, timeout=25)
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertIn('PASS suggestions', run.stdout)
+        for arguments in ([], ['--keyboard']):
+            with self.subTest(keyboard=bool(arguments)):
+                run = subprocess.run([sys.executable, str(fixture), *arguments], env=env, capture_output=True, text=True, timeout=45)
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                self.assertIn('PASS suggestions', run.stdout)
 
     def test_local_history_matches_titles_and_search_terms_and_deduplicates(self):
         visits = [

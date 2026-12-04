@@ -5,7 +5,7 @@ import json
 import os
 import re
 import shutil
-from urllib.parse import parse_qs, quote_plus, urlsplit
+from urllib.parse import parse_qs, quote_plus, unquote, urlsplit
 
 from .tab_groups import TabStrip
 
@@ -139,7 +139,7 @@ def to_url(text, search=None):
         if port is not None and not 0 < int(port) < 65536:
             return "refuse", "That port number is out of range."
         if host.lower() == "localhost" or _ip(host) is not None or _is_hostname(host):
-            scheme = "http" if private_host(host) else "https"
+            scheme = "http" if private_host(host) or host.lower().endswith(".onion") else "https"
             return "url", f"{scheme}://{text}"
     s = _SCHEME.match(text)
     if s and not any(c.isspace() for c in text):
@@ -150,6 +150,15 @@ def to_url(text, search=None):
     if search:
         return "search", search.replace("%s", quote_plus(text))
     return "refuse", NOT_ADDRESS
+
+
+def is_onion_address(text):
+    """Detect onion hosts without sending their names to a normal resolver."""
+    try:
+        host = unquote(urlsplit(text).hostname or "").lower().rstrip(".")
+    except (TypeError, ValueError):
+        return False
+    return host == "onion" or host.endswith(".onion")
 
 
 def external_address(text):
@@ -1213,16 +1222,20 @@ def build(win, host, initial_url=None, restore_urls=()):
             profile = QWebEngineProfile(page)
             profile.setHttpCacheType(QWebEngineProfile.HttpCacheType.MemoryHttpCache)
             profile.setHttpCacheMaximumSize(DISK_CACHE_BYTES)
-        if not startup_prefs["iga_allow_tracking"]:
-            class TrackerFilter(core.QWebEngineUrlRequestInterceptor):
-                def interceptRequest(self, request):
-                    main_frame = core.QWebEngineUrlRequestInfo.ResourceType.ResourceTypeMainFrame
-                    if (request.resourceType() != main_frame
-                            and block_tracker(request.requestUrl().host(), request.firstPartyUrl().host())):
-                        request.block(True)
+        class RequestFilter(core.QWebEngineUrlRequestInterceptor):
+            def interceptRequest(self, request):
+                url = request.requestUrl()
+                if not getattr(win, "tor_mode", False) and is_onion_address(url.toString()):
+                    request.block(True)
+                    return
+                main_frame = core.QWebEngineUrlRequestInfo.ResourceType.ResourceTypeMainFrame
+                if (not startup_prefs["iga_allow_tracking"] and request.resourceType() != main_frame
+                        and block_tracker(url.host(), request.firstPartyUrl().host())):
+                    request.block(True)
 
-            st["tracker_filter"] = TrackerFilter(profile)
-            profile.setUrlRequestInterceptor(st["tracker_filter"])
+        st["tracker_filter"] = RequestFilter(profile)
+        profile.setUrlRequestInterceptor(st["tracker_filter"])
+        if not startup_prefs["iga_allow_tracking"]:
             cookie_store = profile.cookieStore()
             cookie_store.setCookieFilter(lambda request: not request.thirdParty)
             st["cookie_store"] = cookie_store
@@ -2091,6 +2104,12 @@ def build(win, host, initial_url=None, restore_urls=()):
         tabs.currentChanged.connect(lambda i: st["choose"](pages.order[i])
                                     if 0 <= i < len(pages.order) and pages.order[i] != pages.current else None)
 
+        def open_onion(address):
+            if hasattr(win, "open_onion"):
+                win.open_onion(address)
+            else:
+                message("This address requires Tor. Enable Tor in the desktop browser to open it.")
+
         def go(text):
             p = prefs()
             meaning = to_url(text, search_template(p["iga_search"], p["iga_search_custom"]))
@@ -2098,6 +2117,9 @@ def build(win, host, initial_url=None, restore_urls=()):
                 return
             kind, where = meaning
             view = current()
+            if kind == "url" and is_onion_address(where) and not getattr(win, "tor_mode", False):
+                open_onion(where)
+                return
             if kind == "refuse":
                 show_own(pages.current, "notice", "Not opened", where, shown=text.strip())
             elif where == START:
@@ -2279,6 +2301,14 @@ def build(win, host, initial_url=None, restore_urls=()):
         title_refresh.timeout.connect(relayout)
 
         class BrowserPage(QWebEnginePage):
+            def acceptNavigationRequest(self, url, navigation_type, is_main_frame):
+                if is_onion_address(url.toString()) and not getattr(win, "tor_mode", False):
+                    if is_main_frame:
+                        address = url.toString()
+                        QTimer.singleShot(0, lambda: open_onion(address))
+                    return False
+                return super().acceptNavigationRequest(url, navigation_type, is_main_frame)
+
             def javaScriptConsoleMessage(self, level, message, line, source):
                 if caption_tabs and message in ("IGA_PAGE_TRANSFER_START", "IGA_PAGE_TRANSFER_END"):
                     pid = self.iga_page_id

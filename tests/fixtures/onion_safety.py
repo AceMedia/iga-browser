@@ -1,0 +1,63 @@
+import os,sys,tempfile
+from pathlib import Path
+from unittest.mock import patch
+os.environ['QT_QPA_PLATFORM']='offscreen';os.environ['QTWEBENGINE_CHROMIUM_FLAGS']='--disable-gpu'
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
+from PyQt6.QtCore import QTimer, QUrl, QSettings
+from PyQt6.QtTest import QTest
+from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineUrlRequestInfo, QWebEngineUrlRequestInterceptor
+from iga_browser import desktop,browser
+class Request:
+ def __init__(self,url,kind): self.url=QUrl(url);self.kind=kind;self.blocked=False
+ def requestUrl(self):return self.url
+ def firstPartyUrl(self):return QUrl('https://example.com/')
+ def resourceType(self):return self.kind
+ def block(self,value):self.blocked=value
+result=[]
+with tempfile.TemporaryDirectory(prefix='iga-onion-',ignore_cleanup_errors=True) as folder:
+ if '--tracking-allowed' in sys.argv:
+  prefs=QSettings(str(Path(folder)/'settings.ini'),QSettings.Format.IniFormat);prefs.setValue('iga_allow_tracking',True);prefs.sync()
+ def ready(app,window):
+  def check():
+   try:
+    view=window.centralWidget()
+    if view.agent_view() is None:QTimer.singleShot(100,check);return
+    assert browser.is_onion_address('https://foo.Bar.ONION./page')
+    assert browser.is_onion_address('https://example.onion%2e/')
+    assert not browser.is_onion_address('https://onion.example/')
+    assert browser.to_url('example.onion') == ('url','http://example.onion')
+    onion='https://example.onion/'
+    with patch('PyQt6.QtWidgets.QMessageBox.information') as notice:
+     window.open_onion(onion);notice.assert_called_once()
+    prefs=QSettings(str(Path(folder)/'settings.ini'),QSettings.Format.IniFormat)
+    prefs.setValue('tor_windows',True);prefs.sync()
+    with patch('subprocess.Popen') as start:
+     start.return_value.poll.return_value=0
+     window.open_onion(onion)
+     command=start.call_args.args[0]
+     assert command[-2:]==['--tor',onion],command
+    handed=[];window.open_onion=handed.append
+    view.key_act('address')
+    from PyQt6.QtWidgets import QLineEdit
+    field=view.findChild(QLineEdit,'tabfield');field.setText(onion);field.returnPressed.emit();app.processEvents()
+    assert handed==[onion] and not browser.is_onion_address(view.agent_view().url().toString())
+    page=view.agent_view().page()
+    assert not page.acceptNavigationRequest(QUrl(onion),QWebEnginePage.NavigationType.NavigationTypeLinkClicked,True)
+    QTest.qWait(30);assert handed==[onion,onion]
+    filt=page.profile().findChildren(QWebEngineUrlRequestInterceptor)[0]
+    req=Request(onion,QWebEngineUrlRequestInfo.ResourceType.ResourceTypeImage);filt.interceptRequest(req);assert req.blocked
+    req=Request('https://example.com/',QWebEngineUrlRequestInfo.ResourceType.ResourceTypeImage);filt.interceptRequest(req);assert not req.blocked
+    window.tor_mode=True
+    req=Request(onion,QWebEngineUrlRequestInfo.ResourceType.ResourceTypeImage);filt.interceptRequest(req);assert not req.blocked
+    window.tor_mode=False
+    view.open_private_tab();private=view.agent_view().page();assert private.profile().isOffTheRecord()
+    assert not private.acceptNavigationRequest(QUrl(onion),QWebEnginePage.NavigationType.NavigationTypeLinkClicked,True)
+    QTest.qWait(30);assert handed==[onion,onion,onion]
+    result.append('PASS onion navigation and resource isolation')
+   except Exception as e:
+    import traceback;traceback.print_exc();result.append('FAIL '+repr(e))
+   window.close()
+  QTimer.singleShot(400,check);QTimer.singleShot(15000,window.close)
+ desktop.main([],folder=Path(folder),on_ready=ready)
+print(result)
+if not result or not result[0].startswith('PASS'):raise SystemExit(1)

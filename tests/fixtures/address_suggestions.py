@@ -37,7 +37,10 @@ with tempfile.TemporaryDirectory(prefix='iga-suggest-', ignore_cleanup_errors=Tr
                 assert comp.model().stringList() == ['https://example.com/first']
                 index = comp.completionModel().index(0, 0)
                 comp.popup().setCurrentIndex(index)
-                QTest.mouseClick(comp.popup().viewport(), Qt.MouseButton.LeftButton, pos=comp.popup().visualRect(index).center())
+                if '--keyboard' in sys.argv:
+                    QTest.keyClick(comp.popup(), Qt.Key.Key_Return)
+                else:
+                    QTest.mouseClick(comp.popup().viewport(), Qt.MouseButton.LeftButton, pos=comp.popup().visualRect(index).center())
                 QTest.qWait(100)
                 assert view.agent_view().url().toString().startswith('https://example.com/first'), view.agent_view().url().toString()
                 view.open_private_tab()

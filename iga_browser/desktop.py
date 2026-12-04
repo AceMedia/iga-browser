@@ -177,9 +177,9 @@ def main(argv=None, folder=None, on_ready=None):
     def private_window_open():
         return session_blocks_update(private_process, private_process_started)
 
-    def toggle_private(mode="--private"):
+    def toggle_private(mode="--private", address=None):
         nonlocal private_process, private_process_started
-        if private_mode:
+        if private_mode and address is None:
             window.close()
             return
         if private_window_open():
@@ -194,13 +194,22 @@ def main(argv=None, folder=None, on_ready=None):
         else:
             command = [str(executable), "-m", "iga_browser"]
         try:
-            private_process = subprocess.Popen([*command, mode])
+            private_process = subprocess.Popen([*command, mode, *([address] if address else [])])
             private_process_started = time.monotonic()
         except OSError:
             window.say("Could not open a private window.")
 
     window.toggle_private = toggle_private
     window.open_tor_window = lambda: toggle_private("--tor")
+    def open_onion(address):
+        if not browser.is_onion_address(address) or browser.external_address(address) is None:
+            return
+        if not regular_preferences.value("tor_windows", False, type=bool):
+            QMessageBox.information(window, "Tor required", "This address requires Tor. Enable Tor under Settings → Privacy and install the Tor daemon to open it.")
+            return
+        window.say("Opening this .onion address in an isolated Tor window.")
+        toggle_private("--tor", address)
+    window.open_onion = open_onion
     window.private_window_open = private_window_open
     window.settings = load_settings()
     palettes = {
