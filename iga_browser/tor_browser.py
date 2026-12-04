@@ -137,15 +137,17 @@ def connection_status(folder):
     return "Tor is starting."
 
 
-def bootstrap(window, folder, executable=None, status_folder=None):
+def bootstrap(window, folder, executable=None, status_folder=None, worker_cancelled=None):
     """Keep the Qt UI responsive and allow cancelling before WebEngine starts."""
-    from PyQt6.QtCore import QTimer
+    from PyQt6.QtCore import Qt, QTimer
     from PyQt6.QtWidgets import QDialog, QLabel, QProgressBar, QVBoxLayout
 
     result = queue.Queue()
     latest = [0]
     cancelled = threading.Event()
     dialog = QDialog(window)
+    if worker_cancelled is not None:
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
     dialog.setWindowTitle("Connect to Tor")
     layout = QVBoxLayout(dialog)
     label = QLabel("Connecting this IGA window to Tor…")
@@ -170,7 +172,9 @@ def bootstrap(window, folder, executable=None, status_folder=None):
     def poll():
         progress.setValue(latest[0])
         label.setText(f"Connecting this IGA window to Tor… {latest[0]}%")
-        if not result.empty():
+        if worker_cancelled is not None and worker_cancelled.is_set():
+            dialog.reject()
+        elif not result.empty():
             dialog.accept()
 
     timer = QTimer(dialog)

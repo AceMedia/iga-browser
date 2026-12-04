@@ -46,12 +46,15 @@ def session_blocks_update(process, started, now=None):
     return not (sys.platform == "win32" and elapsed >= 120 and not process_has_visible_window(process.pid))
 
 
-def main(argv=None, folder=None, on_ready=None):
+def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
     from PyQt6.QtCore import QLockFile, QSettings, QSize, QStandardPaths, Qt, QTimer
     from PyQt6.QtGui import QAction, QActionGroup, QColor, QFont, QFontDatabase, QIcon, QKeySequence, QPalette, QShortcut
     from PyQt6.QtWidgets import QApplication, QMainWindow, QMessageBox, QStackedWidget, QTabBar, QToolTip
 
     args = list(sys.argv[1:] if argv is None else argv)
+    if args == ["--tor-tab-worker"]:
+        from .tor_tab_worker import run
+        return run(folder)
     tor_mode = bool(args and args[0] == "--tor")
     private_mode = bool(tor_mode or args and args[0] == "--private")
     if private_mode:
@@ -385,7 +388,8 @@ def main(argv=None, folder=None, on_ready=None):
             managed = tor_browser.tor_install.installed(regular_folder / "tor-bundles")
             status_folder = os.environ.pop("IGA_TOR_STATUS_DIR", None)
             connected = tor_browser.bootstrap(
-                window, folder, executable=managed[1] if managed else None, status_folder=status_folder
+                window, folder, executable=managed[1] if managed else None, status_folder=status_folder,
+                worker_cancelled=tor_worker_cancelled,
             )
         except OSError as error:
             if on_ready is not None:
@@ -400,6 +404,8 @@ def main(argv=None, folder=None, on_ready=None):
             return 1
         daemon, port = connected
         os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = tor_browser.tor_environment(port)
+        if tor_worker_cancelled is not None:
+            os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] += " --disable-gpu"
         os.environ.pop("QTWEBENGINE_REMOTE_DEBUGGING", None)
         app.aboutToQuit.connect(lambda: tor_browser.stop_daemon(daemon))
         tor_watch = QTimer(window)
@@ -747,8 +753,11 @@ def main(argv=None, folder=None, on_ready=None):
     apply_theme(choice)
     app.setAttribute(Qt.ApplicationAttribute.AA_DontShowIconsInMenus, False)
     window.resize(880, 620)
+    if tor_worker_cancelled is not None:
+        window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
     window.show()
-    QTimer.singleShot(0, lambda: chrome.apply_native_frame(window))
+    if tor_worker_cancelled is None:
+        QTimer.singleShot(0, lambda: chrome.apply_native_frame(window))
     if first_launch and on_ready is None and not private_mode and address is None:
         QTimer.singleShot(1800, lambda: tour.open_tour(window) if QApplication.activeModalWidget() is None else None)
     if on_ready:
