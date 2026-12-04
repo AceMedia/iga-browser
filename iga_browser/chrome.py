@@ -676,12 +676,25 @@ def build_menu_bar(window, browser_view):
     window.recolour_caption = recolour_caption
     window.caption_globe = title
     window.caption_tabs = tabs
+    class MaximiseButton(QPushButton):
+        def paintEvent(self, event):
+            super().paintEvent(event)
+            painter = QPainter(self)
+            painter.setPen(self.palette().buttonText().color())
+            x, y = (self.width() - 10) // 2, (self.height() - 10) // 2
+            if window.isMaximized():
+                painter.drawRect(x + 2, y, 7, 7)
+                painter.fillRect(x, y + 2, 8, 8, self.palette().button().color())
+                painter.drawRect(x, y + 2, 7, 7)
+            else:
+                painter.drawRect(x, y, 9, 9)
+
     for label, name, action in (("−", "Minimise", window.showMinimized),
                                 ("□", "Maximise or restore", toggle_maximised),
                                 ("×", "Close", window.close)):
         if not custom_frame:
             break
-        button = QPushButton(label, header)
+        button = MaximiseButton(header) if name == "Maximise or restore" else QPushButton(label, header)
         button.setObjectName("igaMinimiseButton" if name == "Minimise" else "igaWindowButton")
         button.setFixedSize(*CHROME_CONTROL_SIZE)
         button.setAccessibleName(name)

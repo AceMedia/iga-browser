@@ -1470,7 +1470,7 @@ def build(win, host, initial_url=None, restore_urls=()):
                 caret = self.cursorRect()
                 start = caret.x() + caret.width() // 2 - metrics.horizontalAdvance(text[:self.cursorPosition()])
                 width = metrics.horizontalAdvance(text[:8])
-                overlay = self.palette().base().color()
+                overlay = QColor(colours()["card"]) if caption_tabs else self.palette().base().color()
                 overlay.setAlpha(120)
                 painter = QPainter(self)
                 painter.setClipRect(self.contentsRect())
@@ -1484,7 +1484,7 @@ def build(win, host, initial_url=None, restore_urls=()):
         field = AddressField(bar)
         field.setObjectName("tabfield")         # style.py: the field colour inside the open tab, no frame of its own
         field.setFont(host.pixel_font(14 if compact else FONT_PX))
-        if compact:
+        if compact and not caption_tabs:
             field.setTextMargins(8, 0, 8, 0)
         field.setPlaceholderText("Type an address, then Enter")
         field.setAccessibleName("Address of the current page")
@@ -1730,8 +1730,11 @@ def build(win, host, initial_url=None, restore_urls=()):
                 text_lab.setGeometry(x, y, w, h)
                 if st["editing"]:
                     text_lab.hide()
-                    fx, fy, fw, fh = editor_box(r.width(), first, last)
-                    field.setGeometry(r.x() + bar.inset() + fx, fy, fw, fh)
+                    if caption_tabs:
+                        field.setGeometry(address.x() + x, y, w, h)
+                    else:
+                        fx, fy, fw, fh = editor_box(r.width(), first, last)
+                        field.setGeometry(r.x() + bar.inset() + fx, fy, fw, fh)
                     field.show()
                     field.raise_()
                 else:
@@ -1787,7 +1790,10 @@ def build(win, host, initial_url=None, restore_urls=()):
             place_address()
             field.show()
             field.setFocus()
-            field.selectAll()
+            if caption_tabs:
+                field.setCursorPosition(len(field.text()))
+            else:
+                field.selectAll()
 
         def collapse(to_view=False):
             if not st["editing"]:
