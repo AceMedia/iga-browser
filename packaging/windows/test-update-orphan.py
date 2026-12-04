@@ -52,7 +52,7 @@ def main():
             time.sleep(0.2)
         result = json.loads(report.read_text(encoding='utf-8-sig'))
         if kernel.WaitForSingleObject(handle, 0) != 0:
-            raise AssertionError('The verified stale Tor fixture was not closed')
+            raise AssertionError('The verified stale Tor fixture was not closed: ' + repr(result))
         if not str(result.get('detail', '')).startswith('IGA_SETUP_EXIT_'):
             raise AssertionError('The helper did not reach the harmless mock setup: ' + repr(result))
         if not setup.exists() or not (folder / 'pending-update.json').exists():

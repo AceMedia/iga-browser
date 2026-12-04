@@ -2,6 +2,7 @@
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -118,7 +119,10 @@ with tempfile.TemporaryDirectory(prefix='iga-groups-fixture-', ignore_cleanup_er
                 assert page.agent_view().page().profile().isOffTheRecord()
                 page.agent_view().setHtml('<title>Private fixture</title>',
                                           QUrl('http://127.0.0.1:9/iga-private-fixture'))
-                QTest.qWait(300)
+                deadline = time.monotonic() + 5
+                while ('iga-private-fixture' not in page.agent_view().url().toString()
+                       and time.monotonic() < deadline):
+                    QTest.qWait(50)
                 assert window.settings['iga_history']
                 assert 'iga-private-fixture' in page.agent_view().url().toString()
                 assert all('iga-private-fixture' not in url for url in page.session_urls())
