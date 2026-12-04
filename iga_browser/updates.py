@@ -216,6 +216,8 @@ public static class IgaWindowsPaths {{
                 $current.ExecutablePath -eq $instance.ExecutablePath -and !$currentParent -and
                 $currentChildren.Count -eq 0) {{
                 Stop-Process -Id $instance.ProcessId -Force -ErrorAction Stop
+                # Termination is asynchronous; do not mistake an exiting helper for an active window.
+                try {{ Wait-Process -Id $instance.ProcessId -Timeout 5 -ErrorAction Stop }} catch {{ }}
             }}
         }}
     }}
