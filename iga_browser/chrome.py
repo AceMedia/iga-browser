@@ -26,6 +26,9 @@ PLUS_GLYPH = (
     "########", "...##...", "...##...", "...##...",
 )
 
+MEDIA_PLAY = ("..##....", "..###...", "..####..", "..#####.", "..#####.", "..####..", "..###...", "..##....")
+MEDIA_PAUSE = ("........", ".##..##.", ".##..##.", ".##..##.", ".##..##.", ".##..##.", ".##..##.", "........")
+
 DOWNLOAD_GLYPH = (
     "...##...", "...##...", "...##...", "#..##..#",
     ".#.##.#.", "..####..", "...##...", ".######.",
@@ -351,6 +354,14 @@ def build_menu_bar(window, browser_view):
         source = event.source()
         return (isinstance(source, GroupHandle) and source.window() is window and
                 event.mimeData().hasFormat("application/x-iga-tab-group"))
+    def paint_media_bands(painter, rect, bands):
+        if len(bands) != 8:
+            return
+        cell = rect.width() / 8
+        for index, level in enumerate(bands):
+            width = max(0, round((cell - 1) * level / 255))
+            if width:
+                painter.fillRect(round(rect.x() + index * cell), rect.bottom() - 2, width, 2, progress_colour)
 
     class CaptionTabs(QTabBar):
         def minimumSizeHint(self):
@@ -363,6 +374,9 @@ def build_menu_bar(window, browser_view):
             previous = groups[index - 1] if 0 < index < len(groups) else None
             if group is not None and (previous is None or previous.key != group.key):
                 size.setWidth(max(size.width(), 105 + min(120, self.fontMetrics().horizontalAdvance(group.name))))
+            media = browser_view.caption_media()
+            if index < len(media) and media[index]:
+                size.setWidth(max(195, min(240, size.width() + 70)))
             return size
 
         def paintEvent(self, event):
@@ -375,6 +389,9 @@ def build_menu_bar(window, browser_view):
                     painter.fillRect(rect.x(), rect.y(), rect.width(), 1, QColor("#a775df"))
                 if not window.tor_mode and index < len(groups) and groups[index] is not None:
                     painter.fillRect(rect.x(), rect.y(), rect.width(), 1, QColor(groups[index].colour))
+                media = browser_view.caption_media()
+                if index < len(media) and media[index]:
+                    paint_media_bands(painter, rect, media[index].get("bands", ()))
 
         def mousePressEvent(self, event):
             index = self.tabAt(event.position().toPoint())
@@ -537,7 +554,7 @@ def build_menu_bar(window, browser_view):
     web_titles, web_index = (), 0
 
     class SideTabRow(QWidget):
-        def __init__(self, item, title_text, icon, ink, tip, group=None, first_group=False):
+        def __init__(self, item, title_text, icon, ink, tip, media_info=None, group=None, first_group=False):
             super().__init__(side_tabs)
             self.group = group
             self.item = item
@@ -568,6 +585,17 @@ def build_menu_bar(window, browser_view):
                 layout.addWidget(GroupHandle(group, self))
             layout.addWidget(symbol)
             layout.addWidget(label, 1)
+            if media_info and media_info.get("can_control"):
+                play = QToolButton(self)
+                play.setObjectName("igaMediaButton")
+                play.setFixedSize(20, 20)
+                playing = media_info.get("playback") == "playing"
+                play.setIcon(bitmap_icon(MEDIA_PAUSE if playing else MEDIA_PLAY, QColor(progress_colour), scale=2))
+                play.setIconSize(QSize(16, 16))
+                play.setAccessibleName(("Pause " if playing else "Play ") + title_text)
+                play.setToolTip(play.accessibleName())
+                play.clicked.connect(lambda: browser_view.toggle_caption_media(side_tabs.row(self.item)))
+                layout.addWidget(play)
             layout.addWidget(close)
 
         def paintEvent(self, event):
@@ -576,6 +604,11 @@ def build_menu_bar(window, browser_view):
                 painter = QPainter(self)
                 painter.fillRect(0, 0, 1, self.height(), QColor(self.group.colour))
                 painter.end()
+            index = side_tabs.row(self.item)
+            media = browser_view.caption_media()
+            if 0 <= index < len(media) and media[index]:
+                painter = QPainter(self)
+                paint_media_bands(painter, self.rect(), media[index].get("bands", ()))
 
         def mousePressEvent(self, event):
             if event.button() == Qt.MouseButton.LeftButton:
@@ -620,6 +653,14 @@ def build_menu_bar(window, browser_view):
         else:
             window.close_terminal(index - len(web_titles))
 
+    media_side = QTabBar.ButtonPosition.LeftSide
+
+    def toggle_media(button):
+        for index in range(tabs.count()):
+            if tabs.tabButton(index, media_side) is button:
+                browser_view.toggle_caption_media(index)
+                return
+
     def refresh_tabs():
         terminals = window.terminal_tabs
         active = window.active_terminal()
@@ -627,11 +668,15 @@ def build_menu_bar(window, browser_view):
         titles = web_titles + tuple(title for title, _pane in terminals)
         details = browser_view.caption_details()
         groups = getattr(browser_view, "caption_groups", lambda: ())()
+        media = browser_view.caption_media()
+        media_art = browser_view.caption_media_art()
         with QSignalBlocker(tabs), QSignalBlocker(side_tabs):
             side_tabs.clear()
             while tabs.count() > len(titles):
                 tabs.removeTab(tabs.count() - 1)
-            for index, title in enumerate(titles):
+            for index, original_title in enumerate(titles):
+                media_info = media[index] if index < len(media) else None
+                title = (media_info.get("title") or original_title) if media_info else original_title
                 group = groups[index] if index < len(groups) else None
                 previous_group = groups[index - 1] if 0 < index < len(groups) else None
                 first_group = group is not None and (previous_group is None or previous_group.key != group.key)
@@ -656,12 +701,30 @@ def build_menu_bar(window, browser_view):
                     handle = None
                 if first_group and handle is None:
                     tabs.setTabButton(index, left_side, GroupHandle(group, tabs))
+                play = tabs.tabButton(index, media_side)
+                if media_info and media_info.get("can_control"):
+                    if play is None:
+                        play = QToolButton(tabs)
+                        play.setObjectName("igaMediaButton")
+                        play.setFixedSize(20, 20)
+                        play.setIconSize(QSize(16, 16))
+                        play.clicked.connect(lambda _checked=False, button=play: toggle_media(button))
+                        tabs.setTabButton(index, media_side, play)
+                    playing = media_info.get("playback") == "playing"
+                    play.setIcon(bitmap_icon(MEDIA_PAUSE if playing else MEDIA_PLAY, QColor(progress_colour), scale=2))
+                    play.setAccessibleName(("Pause " if playing else "Play ") + title)
+                    play.setToolTip(play.accessibleName())
+                elif play is not None:
+                    tabs.setTabButton(index, media_side, None)
+                    play.deleteLater()
                 close = tabs.tabButton(index, close_side)
                 close.setAccessibleName(f"Close {title}")
                 close.setToolTip(f"Close {title}")
                 icon, private_tab = details[index] if index < len(details) else (None, False)
                 if index >= len(web_titles):
                     icon = bitmap_icon(TERMINAL_GLYPH, QColor(progress_colour))
+                if media_info and index < len(media_art) and media_art[index] is not None:
+                    icon = media_art[index]
                 icon = icon or QIcon()
                 if private_tab:
                     badge = QPixmap(15, 15)
@@ -679,6 +742,11 @@ def build_menu_bar(window, browser_view):
                            f"Private tab · {title}" if private_tab else title)
                 if group is not None:
                     tab_tip += f" · Group: {group.name}"
+                if media_info:
+                    artist = media_info.get("artist")
+                    if artist:
+                        tab_tip += f" · {artist}"
+                    tab_tip += " · Playing" if media_info.get("playback") == "playing" else " · Paused"
                 tabs.setTabToolTip(index, tab_tip)
                 tabs.setAccessibleTabName(index, tab_tip)
                 item = QListWidgetItem()
@@ -687,7 +755,7 @@ def build_menu_bar(window, browser_view):
                 item.setForeground(ink)
                 item.setSizeHint(QSize(0, ROW_HEIGHT))
                 side_tabs.addItem(item)
-                side_tabs.setItemWidget(item, SideTabRow(item, title, icon, ink, tab_tip, group, first_group))
+                side_tabs.setItemWidget(item, SideTabRow(item, title, icon, ink, tab_tip, media_info, group, first_group))
             tabs.setCurrentIndex(selected)
             side_tabs.setCurrentRow(selected)
 
@@ -795,6 +863,14 @@ def build_menu_bar(window, browser_view):
     window.uses_caption_tabs = True
     browser_view.caption_tabs_changed.connect(sync_tabs)
     browser_view.caption_details_changed.connect(refresh_tabs)
+    browser_view.media_details_changed.connect(refresh_tabs)
+    def refresh_media_levels():
+        tabs.update()
+        for index in range(side_tabs.count()):
+            widget = side_tabs.itemWidget(side_tabs.item(index))
+            if widget is not None:
+                widget.update()
+    browser_view.media_levels_changed.connect(refresh_media_levels)
     tabs.currentChanged.connect(select_tab)
     def recolour_caption(accent):
         nonlocal progress_colour
