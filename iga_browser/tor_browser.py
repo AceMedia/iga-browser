@@ -203,10 +203,13 @@ def bootstrap(window, folder, executable=None, status_folder=None, worker_cancel
 def add_settings(window, settings, preferences, folder):
     """Offer a managed Tor daemon without blocking the desktop during download."""
     from PyQt6.QtCore import QTimer
+    from PyQt6.QtGui import QColor
     from PyQt6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QLabel,
                                  QMessageBox, QPushButton, QVBoxLayout)
+    from .chrome import TOR_GLYPH
+    from .pixelicon import bitmap_icon
 
-    def show():
+    def show(address=None):
         running = [False]
 
         class SettingsDialog(QDialog):
@@ -223,6 +226,10 @@ def add_settings(window, settings, preferences, folder):
         dialog = SettingsDialog(window)
         dialog.setWindowTitle("Tor settings")
         layout = QVBoxLayout(dialog)
+        if address:
+            guidance = QLabel("Enable Tor and install its daemon to open the requested onion address.")
+            guidance.setWordWrap(True)
+            layout.addWidget(guidance)
         enabled = QCheckBox("Enable Tor browsing")
         enabled.setChecked(preferences.value("tor_windows", False, type=bool))
         layout.addWidget(enabled)
@@ -239,6 +246,17 @@ def add_settings(window, settings, preferences, folder):
         install = QPushButton("Install or update Tor…")
         layout.addWidget(install)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        tab = buttons.addButton("Open Tor tab", QDialogButtonBox.ButtonRole.ActionRole)
+        tab.setIcon(bitmap_icon(TOR_GLYPH, QColor("#a775df")))
+        window_button = buttons.addButton("Open Tor window", QDialogButtonBox.ButtonRole.ActionRole)
+        selected = [None]
+
+        def choose(action):
+            selected[0] = action
+            dialog.accept()
+
+        tab.clicked.connect(lambda: choose(window.open_tor_tab))
+        window_button.clicked.connect(lambda: choose(window.open_tor_window))
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
         root = Path(folder) / "tor-bundles"
@@ -246,15 +264,19 @@ def add_settings(window, settings, preferences, folder):
         progress = [0]
 
         def refresh():
+            managed = tor_install.installed(root)
+            path = which("tor")
+            can_open = bool((managed or path) and enabled.isChecked() and not running[0])
+            tab.setEnabled(can_open and hasattr(window, "open_tor_tab"))
+            window_button.setEnabled(can_open)
             try:
                 tor_install.platform_names()
-                managed = tor_install.installed(root)
-                path = which("tor")
-                status.setText(f"Tor Project bundle {managed[0]} is installed." if managed else
-                               "A Tor daemon is available on PATH." if path else "Tor is not installed.")
             except ValueError as error:
                 status.setText(str(error))
                 install.setEnabled(False)
+                return
+            status.setText(f"Tor Project bundle {managed[0]} is installed." if managed else
+                           "A Tor daemon is available on PATH." if path else "Tor is not installed.")
 
         def toggle(checked):
             if checked and QMessageBox.question(
@@ -265,6 +287,7 @@ def add_settings(window, settings, preferences, folder):
                 return
             preferences.setValue("tor_windows", checked)
             preferences.sync()
+            refresh()
 
         def work():
             try:
@@ -316,10 +339,11 @@ def add_settings(window, settings, preferences, folder):
         status_timer.start(400)
         status_timer.timeout.emit()
         refresh()
-        dialog.exec()
+        if dialog.exec() and selected[0] is not None:
+            selected[0](address)
 
     window.show_tor_settings = show
-    action = settings.addAction("Tor…", show)
+    action = settings.addAction("Tor…", lambda: show())
     action.setEnabled(not window.private_mode)
 
 
@@ -327,15 +351,16 @@ def add_menu(window, menu, preferences):
     privacy = getattr(window, "privacy_menu", None) or menu.addMenu("Privacy")
     private = privacy.addAction("Open private window", lambda: window.toggle_private())
     private.setEnabled(not window.private_mode)
-    settings = privacy.addAction("Tor settings…", window.show_tor_settings)
+    settings = privacy.addAction("Tor settings…", lambda: window.show_tor_settings())
     settings.setEnabled(not window.private_mode)
-    open_tab = privacy.addAction("New Tor tab", window.open_tor_tab) if hasattr(window, "open_tor_tab") else None
+    open_tab = (privacy.addAction("New Tor tab", lambda: window.open_tor_tab())
+                if hasattr(window, "open_tor_tab") else None)
     open_window = privacy.addAction("Open Tor window", window.open_tor_window)
 
     def refresh():
         enabled = not window.private_mode and preferences.value("tor_windows", False, type=bool)
         if open_tab is not None:
-            open_tab.setEnabled(enabled)
+            open_tab.setEnabled(not window.private_mode)
         open_window.setEnabled(enabled)
 
     privacy.aboutToShow.connect(refresh)

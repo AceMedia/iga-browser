@@ -31,8 +31,9 @@ with tempfile.TemporaryDirectory(prefix='iga-onion-',ignore_cleanup_errors=True)
     assert browser.to_url('example.onion%2e', browser.GOOGLE) == ('url','http://example.onion%2e')
     assert browser.to_url('onion', browser.GOOGLE)[0] == 'search'
     onion='https://example.onion/'
-    with patch('PyQt6.QtWidgets.QMessageBox.information') as notice:
-     window.open_onion(onion);notice.assert_called_once()
+    with patch.object(window,'show_tor_settings') as settings:
+     window.open_onion(onion)
+     settings.assert_called_once_with(onion)
     prefs=QSettings(str(Path(folder)/'settings.ini'),QSettings.Format.IniFormat)
     prefs.setValue('tor_windows',True);prefs.sync()
     with patch.object(window,'open_tor_tab') as open_tab:
@@ -68,6 +69,20 @@ with tempfile.TemporaryDirectory(prefix='iga-onion-',ignore_cleanup_errors=True)
     QTimer.singleShot(1500,lambda: app.activeModalWidget() and app.activeModalWidget().reject())
     window.show_tor_settings()
     assert modal==[('Tor settings',True,True)],modal
+    def launch_from_settings():
+     dialog=app.activeModalWidget()
+     if isinstance(dialog,QDialog):
+      launch=next(button for button in dialog.findChildren(QPushButton) if button.text()=='Open Tor tab')
+      if launch.isEnabled() and not launch.icon().isNull():
+       launch.click()
+      else:
+       dialog.reject()
+    with patch.object(tor_browser.tor_install,'installed',return_value=('fixture',Path(sys.executable))), \
+         patch.object(window,'open_tor_tab') as open_tab:
+     QTimer.singleShot(100,launch_from_settings)
+     QTimer.singleShot(1500,lambda: app.activeModalWidget() and app.activeModalWidget().reject())
+     window.show_tor_settings(onion)
+     open_tab.assert_called_once_with(onion)
     handed=[];window.open_onion=handed.append
     view.key_act('address')
     from PyQt6.QtWidgets import QLineEdit

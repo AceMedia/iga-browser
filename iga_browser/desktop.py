@@ -236,7 +236,10 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
         if not browser.is_onion_address(address) or browser.external_address(address) is None:
             return
         if not regular_preferences.value("tor_windows", False, type=bool):
-            QMessageBox.information(window, "Tor required", "This address requires Tor. Open Settings → Tor to enable Tor and install the daemon.")
+            if not private_mode:
+                window.show_tor_settings(address)
+            else:
+                QMessageBox.information(window, "Tor required", "Enable Tor in the regular window under Settings → Tor.")
             return
         if private_mode:
             window.say("Opening this .onion address in an isolated Tor window.")
@@ -366,6 +369,9 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             .replace("$menuHighlight", "#5a525f" if dark else "#ffffff"))
         for _label, pane in terminal_tabs:
             pane.apply_appearance(terminal_appearance)
+        for pane in auxiliary_tabs:
+            if getattr(pane, "is_tor_tab", False):
+                pane.recolour_controls(palette["accent"])
         if window.isVisible() and hasattr(window, "refresh_caption_tabs"):
             window.refresh_caption_tabs()
 
@@ -546,11 +552,10 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
         from .tor_tab import TorTab
 
         if not regular_preferences.value("tor_windows", False, type=bool):
-            window.show_tor_settings()
+            window.show_tor_settings(address)
             return
         if tor_browser.tor_install.installed(regular_folder / "tor-bundles") is None and not which("tor"):
-            QMessageBox.information(window, "Tor is not installed", "Install the Tor daemon in Settings → Tor.")
-            window.show_tor_settings()
+            window.show_tor_settings(address)
             return
         if sum(getattr(pane, "is_tor_tab", False) for pane in auxiliary_tabs) >= 4:
             window.say("Close a Tor tab before opening another.")

@@ -19,6 +19,9 @@ MENU_GLYPHS = {
     "Help": (".####.","##..##","...##.","..##..","......","..##.."),
 }
 
+TOR_GLYPH = ("...#....", "...##...", "..####..", ".##..##.",
+             "##.##.##", "##.##.##", ".##..##.", "..####..")
+
 TERMINAL_GLYPH = (
     "........", ".#......", "..#.....", "...#....",
     "..#.....", ".#..###.", "....###.", "........",
@@ -880,7 +883,9 @@ def build_menu_bar(window, browser_view):
                 icon, private_tab = details[index] if index < len(details) else (None, False)
                 tor_tab = index >= len(web_titles) and auxiliary[index - len(web_titles)][1]
                 tabs.setTabData(index, "tor" if tor_tab else None)
-                if index >= len(web_titles) and not tor_tab:
+                if tor_tab:
+                    icon = bitmap_icon(TOR_GLYPH, QColor("#a775df"))
+                elif index >= len(web_titles):
                     icon = bitmap_icon(TERMINAL_GLYPH, QColor(progress_colour))
                 icon = icon or QIcon()
                 if private_tab:

@@ -10,11 +10,12 @@ import sys
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 
-from PyQt6.QtCore import QBuffer, QIODevice, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QImage, QImageReader, QKeySequence, QPainter, QShortcut
+from PyQt6.QtCore import QBuffer, QIODevice, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QImage, QImageReader, QKeySequence, QPainter, QShortcut
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QToolButton, QVBoxLayout, QWidget
 
 from . import browser, tor_browser
+from .pixelicon import bitmap_icon
 from .tor_tab_worker import MAX_COMMAND, MAX_FRAME, MAX_SIDE
 
 MAX_MESSAGE = 4 * ((MAX_FRAME + 2) // 3) + 4096
@@ -162,14 +163,18 @@ class TorTab(QWidget):
             shortcut.activated.connect(action)
         toolbar = QHBoxLayout()
         toolbar.setContentsMargins(0, 0, 0, 0)
-        for label, name, command in (("‹", "Tor back", "back"), ("›", "Tor forward", "forward"),
-                                      ("↻", "Reload Tor page", "reload")):
+        self.navigation_buttons = {}
+        for name, command in (("Tor back", "back"), ("Tor forward", "forward"), ("Reload Tor page", "reload")):
             button = QToolButton(self)
-            button.setText(label)
+            button.setObjectName("igaMenuButton")
+            button.setIconSize(QSize(browser.CHROME_ICON_SIZE, browser.CHROME_ICON_SIZE))
+            button.setFixedSize(*browser.CHROME_CONTROL_SIZE)
             button.setAccessibleName(name)
             button.setToolTip(name)
             button.clicked.connect(lambda _checked=False, value=command: self.send(value))
+            self.navigation_buttons[command] = button
             toolbar.addWidget(button)
+        self.recolour_controls(getattr(parent, "caption_accent", "#a775df"))
         toolbar.addWidget(self.address, 1)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -252,6 +257,10 @@ class TorTab(QWidget):
                 self.outgoing.put_nowait(payload)
             except Full:
                 self.closed.set()
+
+    def recolour_controls(self, accent):
+        for command, button in self.navigation_buttons.items():
+            button.setIcon(bitmap_icon(browser.ICONS[command], QColor(accent), scale=1))
 
     def focus_address(self):
         self.address.setFocus()
