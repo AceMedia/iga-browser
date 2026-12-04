@@ -545,7 +545,7 @@ def main(argv=None, folder=None, on_ready=None):
             QTimer.singleShot(0, lambda: window.say(f"Updated to IGA {updates.CURRENT}."))
         elif notice == "failed":
             QTimer.singleShot(0, lambda: QMessageBox.warning(
-                window, "IGA update", "IGA could not finish the update. Check for updates to try again."))
+                window, "IGA update", preferences.value("last_update_failure", "IGA could not finish the update. Check for updates to try again.")))
 
     def show_about():
         about = QMessageBox(window)

@@ -17,7 +17,7 @@ RELEASES = "https://github.com/AceMedia/iga-browser/releases"
 FEED = "https://api.github.com/repos/AceMedia/iga-browser/releases?per_page=10"
 WINDOWS_FEED = "https://iga.acemedia.ninja/updates.json"
 TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)(?:-preview\.(\d+))?")
-CURRENT = "v0.1.0-preview.18"
+CURRENT = "v0.1.0-preview.19"
 CHANGELOG = "https://iga.acemedia.ninja/changelog/"
 WINDOWS_SETUP = "IGA-Setup-windows-x64.exe"
 MAX_SETUP_BYTES = 500 * 1024 * 1024
@@ -160,6 +160,7 @@ $installer = {quote(installer)}
 $launcher = {quote(launcher)}
 $report = {quote(report)}
 $ok = $false
+$discard = $false
 $detail = ""
 try {{
     $browser = Get-Process -Id {os.getpid()} -ErrorAction SilentlyContinue
@@ -167,6 +168,28 @@ try {{
     $launchers = @(Get-Process -Name IGA -ErrorAction SilentlyContinue |
         Where-Object {{ $_.Path -eq $launcher }})
     if ($launchers.Count) {{ $launchers | Wait-Process -Timeout 20 }}
+    $runtime = Join-Path (Split-Path -Parent $launcher) 'runtime'
+    $runtimePaths = @((Join-Path $runtime 'pythonw.exe'), (Join-Path $runtime 'python.exe'))
+    $instances = @(Get-CimInstance Win32_Process -Filter "Name = 'pythonw.exe' OR Name = 'python.exe'" |
+        Where-Object {{ $_.ExecutablePath -in $runtimePaths -and $_.ProcessId -ne {os.getpid()} }})
+    foreach ($instance in $instances) {{
+        $candidateProcess = Get-Process -Id $instance.ProcessId -ErrorAction SilentlyContinue
+        $parentProcess = Get-Process -Id $instance.ParentProcessId -ErrorAction SilentlyContinue
+        $children = @(Get-CimInstance Win32_Process -Filter ("ParentProcessId = " + $instance.ProcessId))
+        $age = ([DateTime]::UtcNow - $instance.CreationDate.ToUniversalTime()).TotalSeconds
+        if ($candidateProcess -and !$parentProcess -and !$candidateProcess.MainWindowHandle -and
+            $children.Count -eq 0 -and $age -ge 120 -and
+            $instance.CommandLine -match '(?:^|\\s)--(?:private|tor)(?:\\s|$)') {{
+            $current = Get-CimInstance Win32_Process -Filter ("ProcessId = " + $instance.ProcessId)
+            if ($current -and $current.CreationDate -eq $instance.CreationDate -and
+                $current.ExecutablePath -eq $instance.ExecutablePath) {{
+                Stop-Process -Id $instance.ProcessId -Force -ErrorAction Stop
+            }}
+        }}
+    }}
+    $remaining = @(Get-CimInstance Win32_Process -Filter "Name = 'pythonw.exe' OR Name = 'python.exe'" |
+        Where-Object {{ $_.ExecutablePath -in $runtimePaths -and $_.ProcessId -ne {os.getpid()} }})
+    if ($remaining.Count) {{ throw 'IGA_OTHER_INSTANCES' }}
     $hash = [System.Security.Cryptography.SHA256]::Create()
     $file = [System.IO.File]::OpenRead($installer)
     try {{
@@ -177,19 +200,23 @@ try {{
         $hash.Dispose()
     }}
     if ($length -ne {size} -or $checksum -ine {quote(digest)}) {{
-        throw 'The staged update no longer matches the release.'
+        $discard = $true
+        throw 'IGA_INVALID_HASH'
     }}
-    $argument = '/{'SILENT' if relaunch else 'VERYSILENT'} /SUPPRESSMSGBOXES /NORESTART /NOCLOSEAPPLICATIONS /DIR="' +
+    $argument = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCLOSEAPPLICATIONS /DIR="' +
         (Split-Path -Parent $launcher) + '"'
     $setup = Start-Process -FilePath $installer -WorkingDirectory (Split-Path -Parent $installer) -Wait -PassThru -ArgumentList $argument
     $ok = $setup.ExitCode -eq 0
-    if (!$ok) {{ $detail = "Setup exit code " + $setup.ExitCode }}
+    if (!$ok) {{ $detail = "IGA_SETUP_EXIT_" + $setup.ExitCode }}
 }} catch {{
     $ok = $false
     $detail = $_.Exception.Message
 }} finally {{
     @{{tag={quote(tag)}; ok=$ok; detail=$detail}} | ConvertTo-Json -Compress | Set-Content -LiteralPath $report -Encoding UTF8
-    Remove-Item -LiteralPath {quote(folder / "pending-update.json")}, $installer, {quote(marker)} -ErrorAction SilentlyContinue
+    if ($ok -or $discard) {{
+        Remove-Item -LiteralPath {quote(folder / "pending-update.json")}, $installer -ErrorAction SilentlyContinue
+    }}
+    Remove-Item -LiteralPath {quote(marker)} -ErrorAction SilentlyContinue
 }}
 if ({'$true' if relaunch else '$false'}) {{
     $env:IGA_UPDATE_RESTART_TAG = {quote(tag)}
@@ -236,6 +263,19 @@ def log_update(folder, message):
         pass
 
 
+def update_failure_message(result):
+    """Explain known failures without copying paths or arbitrary exception text into the update log."""
+    detail = result.get("detail", "") if isinstance(result, dict) else ""
+    if detail == "IGA_OTHER_INSTANCES":
+        return "Another IGA window or background session is still running. Close it, then choose Restart to update."
+    if detail == "IGA_INVALID_HASH":
+        return "The downloaded installer did not match its checksum. Check for updates to download it again."
+    match = re.fullmatch(r"IGA_SETUP_EXIT_(\d+)", detail) if isinstance(detail, str) else None
+    if match:
+        return f"Setup stopped with code {match.group(1)}. The update remains ready to retry."
+    return "IGA could not finish the update. If it is still ready, choose Restart to update; otherwise check for updates."
+
+
 def release_notice(preferences, folder):
     """Consume one install result and show release notes once per known upgrade."""
     restart_tag = os.environ.pop("IGA_UPDATE_RESTART_TAG", None)
@@ -250,7 +290,10 @@ def release_notice(preferences, folder):
         result = {}
     if isinstance(result, dict) and result:
         if result.get("ok") is not True or result.get("tag") != CURRENT:
-            log_update(folder, "Update did not complete.")
+            message = update_failure_message(result)
+            preferences.setValue("last_update_failure", message)
+            preferences.sync()
+            log_update(folder, "Update did not complete: " + message)
             return "failed"
         log_update(folder, f"Setup installed IGA {CURRENT}.")
         if restart_tag == CURRENT:
@@ -307,7 +350,7 @@ def add_menu(window, menu, preferences, folder, enabled=True):
         if staged is None:
             return True
         if getattr(window, "private_window_open", lambda: False)():
-            window.say("Close the private IGA window before applying the update.")
+            window.say("Close the other private or Tor IGA window before applying the update.")
             return False
         try:
             start_install(folder, staged, reopen)

@@ -80,6 +80,12 @@ class UpdatesTests(unittest.TestCase):
             (folder / updates.WINDOWS_SETUP).write_bytes(b"MZ")
             self.assertIsNone(updates.pending_update(folder))
 
+    def test_failure_messages_do_not_expose_arbitrary_exception_text(self):
+        self.assertIn("another iga", updates.update_failure_message({"detail": "IGA_OTHER_INSTANCES"}).lower())
+        self.assertIn("checksum", updates.update_failure_message({"detail": "IGA_INVALID_HASH"}).lower())
+        self.assertIn("code 5", updates.update_failure_message({"detail": "IGA_SETUP_EXIT_5"}))
+        self.assertNotIn("sensitive-path", updates.update_failure_message({"detail": "sensitive-path"}))
+
     def test_install_result_opens_release_notes_once(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)

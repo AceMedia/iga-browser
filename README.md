@@ -35,8 +35,8 @@ I built IGA so I could open a manual or follow a link on my uConsole while I had
 
 | Platform | Where to start |
 | --- | --- |
-| Windows x64 | Download the [Windows Preview 18 setup](https://github.com/AceMedia/iga-browser/releases/tag/v0.1.0-preview.18). It includes its runtime and installs per user. The preview is unsigned and Windows may show a warning. |
-| Linux x64 and macOS | Choose your architecture in the [Preview 18 release](https://github.com/AceMedia/iga-browser/releases/tag/v0.1.0-preview.18). macOS builds are ad-hoc signed and await notarisation. |
+| Windows x64 | Download the [Windows Preview 19 setup](https://github.com/AceMedia/iga-browser/releases/tag/v0.1.0-preview.19). It includes its runtime and installs per user. The preview is unsigned and Windows may show a warning. |
+| Linux x64 and macOS | Choose your architecture in the [Preview 19 release](https://github.com/AceMedia/iga-browser/releases/tag/v0.1.0-preview.19). macOS builds are ad-hoc signed and await notarisation. |
 | WSL 2 | Install Linux IGA inside Ubuntu with WSLg. The native Windows app can then open it from its **WSL** menu. [WSL guide](https://github.com/AceMedia/iga-browser/wiki/Windows-and-WSL) |
 | uConsole and Ace OS | Enable the optional Browser feature in AIO or use the optional Ace OS package where available. [Integration guide](https://github.com/AceMedia/iga-browser/wiki/AIO-and-Ace-OS) |
 
@@ -54,8 +54,11 @@ Choose **Help → Check for updates** at any time. Once you accept a download,
 IGA shows its progress on the one-pixel line above the address bar and verifies
 the installer in the background. The line follows **Settings → Appearance →
 Accent colour**, and also shows ordinary file downloads. Choose **Restart to
-update** to show setup progress and reopen IGA, or keep browsing and let setup run
-after you close the app.
+update** to apply the verified full installer quietly over the existing app and
+reopen IGA, or keep browsing and let it apply after you close the app. Browser
+settings and site data are stored separately from the installed application.
+If another IGA window or background session is still active, IGA keeps the
+verified download ready for a retry instead of starting setup over files in use.
 After a successful upgrade, IGA opens its changelog in a new tab. Automatic
 checks can be turned off in Help. **Help → Update log** keeps the last 40 update
 entries locally, including setup, browser startup and changelog loading.
