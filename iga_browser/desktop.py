@@ -268,6 +268,9 @@ def main(argv=None, folder=None, on_ready=None):
             QPushButton:focus, QLineEdit:focus { border: 1px solid $accent; }
             QLineEdit#tabfield, QLineEdit#tabfield:focus { border: none; padding: 0; background: transparent; }
             QWidget#igaBookmarkBar { background: $panel; border-bottom: 1px solid $border; }
+            QMainWindow::separator { background: $border; width: 1px; height: 1px; }
+            QDockWidget#igaDevToolsDock { background: $bg; color: $text; border: none; }
+            QDockWidget#igaDevToolsDock::title { background: $panel; color: $text; border-bottom: 1px solid $border; padding: 4px; }
             QLabel#igaTransferLabel { color: $accent; font-size: 11px; border-left: 1px solid $border; }
             QPushButton#igaPrivateButton { background: $bg; border: none; border-right: 1px solid $border; padding: 0; }
             QPushButton#igaMinimiseButton, QPushButton#igaMinimiseButton:focus {
@@ -575,6 +578,10 @@ def main(argv=None, folder=None, on_ready=None):
     inspect_action.setShortcut(QKeySequence("Ctrl+Shift+I"))
     inspect_action.triggered.connect(lambda: view.open_devtools())
     window.addAction(inspect_action)
+    placement_menu = tools_menu.addMenu("Developer Tools placement")
+    for label, placement in (("Dock left", "left"), ("Dock right", "right"),
+                             ("Dock bottom", "bottom"), ("Pop out", "window")):
+        placement_menu.addAction(label, lambda _checked=False, value=placement: view.place_devtools(value))
     graphics_action = tools_menu.addAction("Browser graphics")
     graphics_action.triggered.connect(lambda: view.open_graphics())
     if not tor_mode:
@@ -635,6 +642,8 @@ def main(argv=None, folder=None, on_ready=None):
     if on_ready:
         on_ready(app, window)
     result = app.exec()
+    if on_ready is not None:
+        lock.unlock()  # Disposable test profiles must not wait for Python's cyclic garbage collector.
     if temporary is not None:
         lock.unlock()
         temporary.cleanup()
