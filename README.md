@@ -35,8 +35,8 @@ I built IGA so I could open a manual or follow a link on my uConsole while I had
 
 | Platform | Where to start |
 | --- | --- |
-| Windows x64 | Download the [current Windows setup](https://github.com/AceMedia/iga-browser/releases/tag/v0.1.0-preview.17). It includes its runtime and installs per user. The preview is unsigned and Windows may show a warning. |
-| Linux x64 and macOS | Choose your architecture in the [current release](https://github.com/AceMedia/iga-browser/releases/tag/v0.1.0-preview.17). macOS builds are ad-hoc signed and await notarisation. |
+| Windows x64 | Download the [Windows Preview 18 setup](https://github.com/AceMedia/iga-browser/releases/tag/v0.1.0-preview.18). It includes its runtime and installs per user. The preview is unsigned and Windows may show a warning. |
+| Linux x64 and macOS | Choose your architecture in the [Preview 18 release](https://github.com/AceMedia/iga-browser/releases/tag/v0.1.0-preview.18). macOS builds are ad-hoc signed and await notarisation. |
 | WSL 2 | Install Linux IGA inside Ubuntu with WSLg. The native Windows app can then open it from its **WSL** menu. [WSL guide](https://github.com/AceMedia/iga-browser/wiki/Windows-and-WSL) |
 | uConsole and Ace OS | Enable the optional Browser feature in AIO or use the optional Ace OS package where available. [Integration guide](https://github.com/AceMedia/iga-browser/wiki/AIO-and-Ace-OS) |
 
@@ -67,9 +67,9 @@ this device. It is off by default. On an ordinary launch, IGA tells you how
 many regular tabs it saved and asks whether to reopen them. **Restart to
 update** resumes the opted-in session automatically. Turning the setting off
 deletes the saved list. Ctrl+Shift+T (Cmd+Shift+T on Mac) reopens a closed tab
-in the current session. The privacy icon beside the title-bar **+** button opens
-a private tab with temporary site data. Private tabs are excluded from session restore.
-Choose **Privacy → Open private window** to browse privately in a separate window.
+in the current session. The shield beside the accent-coloured new-tab icon opens a private tab
+in the same window, with temporary site data excluded from session restore.
+The Privacy menu also offers a separate private window.
 
 ### Downloads, history and passwords
 
@@ -85,7 +85,8 @@ Right-click the title bar or use **Settings → Tabs and menus** to put tabs at
 the top or in either sidebar, show the bookmarks bar or use a compact menu.
 Desktop IGA supports up to 12 web tabs. **Pause inactive tabs when idle** is
 optional and suspends only eligible inactive pages without tracked activity.
-Private tabs use temporary site data and a purple marker. Closing the last
+Drag web tabs to reorder them in the title bar or sidebar. Private tabs use
+temporary site data and a purple marker. Closing the last
 private tab ends that temporary session.
 
 Choose **New SSH tab** from the browser menu to connect with the system’s
