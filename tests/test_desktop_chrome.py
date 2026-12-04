@@ -136,6 +136,18 @@ class DesktopChromeTests(unittest.TestCase):
                         for button in window.findChildren(QPushButton, name):
                             self.assertEqual(button.width(), button.height())
                     self.assertEqual(page.geometry().bottom(), window.contentsRect().bottom())
+                    settings_button = window.caption_globe
+                    with patch.object(QWindow, "startSystemMove", return_value=True) as move:
+                        QTest.mouseMove(settings_button, settings_button.rect().center())
+                        QTest.qWait(100)
+                        QTest.mouseClick(settings_button, Qt.MouseButton.LeftButton,
+                                         pos=settings_button.rect().center())
+                        self.assertIs(app.activePopupWidget(), window.settings_menu)
+                        move.assert_not_called()
+                    window.settings_menu.close()
+                    QTest.keyClick(settings_button, Qt.Key.Key_Space)
+                    self.assertIs(app.activePopupWidget(), window.settings_menu)
+                    window.settings_menu.close()
                     globe = window.caption_globe.grab().toImage()
                     divider = globe.pixelColor(globe.width() - 1, 2)
                     self.assertNotEqual(divider, globe.pixelColor(globe.width() - 1 - math.ceil(globe.devicePixelRatio()), 2))

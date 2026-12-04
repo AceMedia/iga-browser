@@ -291,7 +291,6 @@ def main(argv=None, folder=None, on_ready=None):
             QTabBar::tab:selected, QPushButton:hover { background: $border; }
             QPushButton { background: $panel; color: $text; border: 1px solid $border; }
             QFrame#igaCaption { background: $bg; border-bottom: 1px solid $border; }
-            QLabel#igaCaptionTitle { color: $accent; }
             QWidget#igatabs { border-bottom: 1px solid $border; }
             QProgressBar#igaPageProgress { border: none; background: $border; }
             QProgressBar#igaPageProgress::chunk { background: $accent; }

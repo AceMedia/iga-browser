@@ -232,7 +232,7 @@ def attach(window, menu, browser):
             for x, cell in enumerate(row):
                 if cell == "#":
                     icon.setPixelColor(x, y, QColor(colours[(x + y) % len(colours)]))
-        globe.setPixmap(QPixmap.fromImage(icon).scaled(16, 16, transformMode=Qt.TransformationMode.FastTransformation))
+        globe.set_logo(QPixmap.fromImage(icon).scaled(16, 16, transformMode=Qt.TransformationMode.FastTransformation))
         globe.setAccessibleName(f"Agent active · {agent_label}")
         globe.setToolTip(f"{agent_label} · using IGA")
         border.setGeometry(window.rect())

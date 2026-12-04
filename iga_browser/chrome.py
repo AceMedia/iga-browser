@@ -337,9 +337,10 @@ def build_menu_bar(window, browser_view):
                 button.setIcon(bitmap_icon(glyph, QColor(accent), scale=1 if len(glyph) == 16 else 2))
 
     menu = MenuStrip(header)
-    class Globe(QLabel):
+    class Globe(QPushButton):
         def __init__(self, parent):
             super().__init__(parent)
+            self.logo = QPixmap()
             self.progress = 0.0
             self.hovering = False
             self.animation = QTimer(self)
@@ -348,6 +349,11 @@ def build_menu_bar(window, browser_view):
             self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             self.setCursor(Qt.CursorShape.PointingHandCursor)
             self.setToolTip("Settings")
+            self.clicked.connect(self.open_settings)
+
+        def set_logo(self, pixmap):
+            self.logo = pixmap
+            self.update()
 
         def animate(self):
             target = 1.0 if self.hovering else 0.0
@@ -368,8 +374,8 @@ def build_menu_bar(window, browser_view):
 
         def paintEvent(self, event):
             painter = QPainter(self)
-            pixmap = self.pixmap()
-            if pixmap is not None and not pixmap.isNull():
+            pixmap = self.logo
+            if not pixmap.isNull():
                 painter.setOpacity(1.0 - self.progress)
                 painter.drawPixmap((self.width() - pixmap.width()) // 2, (self.height() - pixmap.height()) // 2, pixmap)
             painter.setOpacity(self.progress)
@@ -383,16 +389,9 @@ def build_menu_bar(window, browser_view):
             if target is not None:
                 target.popup(self.mapToGlobal(self.rect().bottomLeft()))
 
-        def mouseReleaseEvent(self, event):
-            if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
-                self.open_settings()
-                event.accept()
-            else:
-                super().mouseReleaseEvent(event)
-
         def keyPressEvent(self, event):
-            if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
-                self.open_settings()
+            if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                self.click()
                 event.accept()
             else:
                 super().keyPressEvent(event)
@@ -400,7 +399,6 @@ def build_menu_bar(window, browser_view):
     title = Globe(header)
     title.setAccessibleName("Settings")
     title.setObjectName("igaCaptionTitle")
-    title.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
     title.setFixedSize(*CHROME_CONTROL_SIZE)
     row.addWidget(title)
@@ -1063,7 +1061,7 @@ def build_menu_bar(window, browser_view):
                 for x, mark in enumerate(marks):
                     if mark == "+":
                         image.setPixelColor(x, y, QColor("#58a9c5"))
-            title.setPixmap(QPixmap.fromImage(image))
+            title.set_logo(QPixmap.fromImage(image))
 
     class PrivateBorder(QWidget):
         def paintEvent(self, event):
