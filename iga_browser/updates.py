@@ -177,7 +177,7 @@ try {{
         $parentProcess = Get-Process -Id $instance.ParentProcessId -ErrorAction SilentlyContinue
         $children = @(Get-CimInstance Win32_Process -Filter ("ParentProcessId = " + $instance.ProcessId))
         $age = ([DateTime]::UtcNow - $instance.CreationDate.ToUniversalTime()).TotalSeconds
-        if ($candidateProcess -and !$parentProcess -and !$candidateProcess.MainWindowHandle -and
+        if ($candidateProcess -and !$parentProcess -and $candidateProcess.MainWindowHandle -eq [IntPtr]::Zero -and
             $children.Count -eq 0 -and $age -ge 120 -and
             $instance.CommandLine -match '(?:^|\\s)--(?:private|tor)(?:\\s|$)') {{
             $current = Get-CimInstance Win32_Process -Filter ("ProcessId = " + $instance.ProcessId)
