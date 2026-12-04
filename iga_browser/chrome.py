@@ -441,8 +441,9 @@ def build_menu_bar(window, browser_view):
                 return super().dropEvent(event)
             target = self.tabAt(event.position().toPoint())
             target = len(web_titles) if target < 0 else min(target, len(web_titles))
-            if browser_view.move_caption_group(event.source().group_key, target):
-                event.acceptProposedAction()
+            key = event.source().group_key
+            event.acceptProposedAction()
+            QTimer.singleShot(0, lambda: browser_view.move_caption_group(key, target))
 
     tabs = CaptionTabs(header)
     tabs.setObjectName("igaCaptionTabs")
@@ -517,8 +518,9 @@ def build_menu_bar(window, browser_view):
                 return super().dropEvent(event)
             target = self.indexAt(event.position().toPoint()).row()
             target = len(web_titles) if target < 0 else min(target, len(web_titles))
-            if browser_view.move_caption_group(event.source().group_key, target):
-                event.acceptProposedAction()
+            key = event.source().group_key
+            event.acceptProposedAction()
+            QTimer.singleShot(0, lambda: browser_view.move_caption_group(key, target))
 
     side_tabs = GroupSidebar(side_content)
     side_tabs.setAcceptDrops(True)

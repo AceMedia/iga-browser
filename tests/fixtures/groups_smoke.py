@@ -76,6 +76,7 @@ with tempfile.TemporaryDirectory(prefix='iga-groups-fixture-', ignore_cleanup_er
                 event.position.return_value = QPointF(-5, -5)
                 tabs.dropEvent(event)
                 event.acceptProposedAction.assert_called_once()
+                QTest.qWait(30)
                 assert [item.key if item else None for item in page.caption_groups()] == [None, group, group]
                 window.set_tab_location('left')
                 QTest.qWait(50)
@@ -101,6 +102,7 @@ with tempfile.TemporaryDirectory(prefix='iga-groups-fixture-', ignore_cleanup_er
                 side_event.position.return_value = QPointF(sidebar.visualItemRect(sidebar.item(0)).center())
                 sidebar.dropEvent(side_event)
                 side_event.acceptProposedAction.assert_called_once()
+                QTest.qWait(30)
                 assert [item.key if item else None for item in page.caption_groups()] == [group, group, None]
                 window.set_tab_location('top')
                 QTest.qWait(80)
