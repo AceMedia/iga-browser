@@ -8,6 +8,7 @@ The IGA source is MIT-licensed. Keep the original copyright notice in [LICENSE](
 | Qt libraries and Qt WebEngine | Review the terms for each Qt module and the third-party notices for the Chromium version shipped in the package. [Qt licensing](https://doc.qt.io/qt-6/licensing.html) · [Qt WebEngine licensing](https://doc.qt.io/qt-6/qtwebengine-licensing.html) |
 | Bundled CPython on Windows | See the exact runtime’s bundled licence and [Python licence history](https://docs.python.org/3/license.html). |
 | Python keyring | MIT. [Python keyring source and licence](https://github.com/jaraco/keyring). |
+| PySequoia | Apache-2.0. [PySequoia source and licence](https://github.com/wiktor-k/pysequoia); retain its bundled dependency notices. |
 | Bricolage Grotesque and Press Start 2P | SIL Open Font License. [Bricolage Grotesque](iga_browser/fonts/BricolageGrotesque-OFL.txt) · [Press Start 2P](iga_browser/fonts/PressStart2P-OFL.txt) |
 | Ace and IGA branding | AceMedia artwork. The Ace Pixel glyphs were drawn from the AceMedia logo for the Ace Kit suite. |
 

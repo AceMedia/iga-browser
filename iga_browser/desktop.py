@@ -56,6 +56,21 @@ def main(argv=None, folder=None, on_ready=None):
     regular_preferences = (QSettings(str(regular_folder / "settings.ini"), QSettings.Format.IniFormat)
                            if private_mode else preferences)
 
+    def route_onion(address):
+        from . import tor_install
+        enabled = regular_preferences.value("tor_windows", False, type=bool)
+        available = tor_install.installed(regular_folder / "tor-bundles") or tor_browser.which("tor")
+        opener = getattr(window, "open_tor_tab", None)
+        if enabled and available and opener is not None:
+            window.say("Opening this onion address in Tor.")
+            opener(address)
+        elif enabled and available:
+            QMessageBox.information(window, "Tor", "Tor tabs are unavailable in this build.")
+        elif QMessageBox.question(window, "Tor required", "This onion address needs Tor. Open Tor settings?") == QMessageBox.StandardButton.Yes:
+            show = getattr(window, "show_tor_settings", None)
+            if show is not None:
+                show()
+
     def restore_urls():
         if private_mode or not preferences.value("restore_tabs", False, type=bool):
             return ()
@@ -109,6 +124,7 @@ def main(argv=None, folder=None, on_ready=None):
     }
     terminal_stack = None
     window = Window()
+    window.route_onion = route_onion
     window.terminal_glass = sys.platform != "darwin"
     if window.terminal_glass:
         window.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
@@ -116,12 +132,13 @@ def main(argv=None, folder=None, on_ready=None):
     window.tor_mode = tor_mode
     window.setWindowTitle("IGA Browser · Tor" if tor_mode else "IGA Browser · Private" if private_mode else "IGA Browser")
     private_process = None
+    private_process_mode = None
 
     def private_window_open():
         return private_process is not None and private_process.poll() is None
 
     def toggle_private(mode="--private"):
-        nonlocal private_process
+        nonlocal private_process, private_process_mode
         if private_mode:
             window.close()
             return
@@ -137,13 +154,17 @@ def main(argv=None, folder=None, on_ready=None):
         else:
             command = [str(executable), "-m", "iga_browser"]
         try:
+            if mode == "--tor":
+                tor_browser.publish_status(regular_folder, "connecting", 0)
             private_process = subprocess.Popen([*command, mode])
+            private_process_mode = mode
         except OSError:
             window.say("Could not open a private window.")
 
     window.toggle_private = toggle_private
     window.open_tor_window = lambda: toggle_private("--tor")
     window.private_window_open = private_window_open
+    window.tor_process_running = lambda: private_window_open() and private_process_mode == "--tor"
     window.settings = load_settings()
     palettes = {
         "dark": {"bg": "#1c1a20", "card": "#24212a", "text": "#f0ebf1", "muted": "#b0a9b6",
@@ -260,7 +281,10 @@ def main(argv=None, folder=None, on_ready=None):
     daemon = None
     if tor_mode:
         try:
-            connected = tor_browser.bootstrap(window, folder)
+            from . import tor_install
+            managed = tor_install.installed(regular_folder / "tor-bundles")
+            connected = tor_browser.bootstrap(window, folder, str(managed[1]) if managed else None,
+                                              status_folder=regular_folder)
         except OSError as error:
             if on_ready is not None:
                 lock.unlock()
@@ -275,7 +299,11 @@ def main(argv=None, folder=None, on_ready=None):
         daemon, port = connected
         os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = tor_browser.tor_environment(port)
         os.environ.pop("QTWEBENGINE_REMOTE_DEBUGGING", None)
-        app.aboutToQuit.connect(lambda: tor_browser.stop_daemon(daemon))
+        def stop_tor():
+            tor_browser.publish_status(regular_folder, "disconnected")
+            tor_browser.stop_daemon(daemon)
+
+        app.aboutToQuit.connect(stop_tor)
         tor_watch = QTimer(window)
         tor_watch.timeout.connect(lambda: window.close() if daemon.poll() is not None else None)
         tor_watch.start(1000)
@@ -418,6 +446,7 @@ def main(argv=None, folder=None, on_ready=None):
         window.open_terminal = new_terminal
         window.open_ssh_terminal = lambda: new_terminal(remote=True)
     settings = menu.addMenu("Settings")
+    tor_browser.add_settings(window, settings, regular_preferences, regular_folder)
     if not private_mode:
         settings.addAction("Terminal appearance…", change_terminal_appearance)
     tab_settings = settings.addMenu("Tabs and menus")

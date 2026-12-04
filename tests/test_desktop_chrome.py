@@ -19,9 +19,9 @@ class DesktopChromeTests(unittest.TestCase):
                 self.skipTest(str(error))
             raise
         from PyQt6.QtCore import QPoint, QSettings, QTimer, Qt
-        from PyQt6.QtGui import QWindow
+        from PyQt6.QtGui import QFontMetrics, QPalette, QWindow
         from PyQt6.QtTest import QTest
-        from PyQt6.QtWidgets import QLineEdit, QMenu, QPushButton, QTabBar, QToolButton, QWidget
+        from PyQt6.QtWidgets import QLabel, QLineEdit, QMenu, QPushButton, QTabBar, QToolButton, QWidget
         from PyQt6.QtWebEngineWidgets import QWebEngineView
 
         from iga_browser import desktop
@@ -35,6 +35,9 @@ class DesktopChromeTests(unittest.TestCase):
                     caption = window.findChild(QTabBar, "igaCaptionTabs")
                     address = page.findChild(QTabBar, "igaAddressTabs")
                     editor = page.findChild(QLineEdit, "tabfield")
+                    mark = window.findChild(QToolButton, "igaSiteInfo")
+                    self.assertEqual(mark.iconSize().width(), 16)
+                    self.assertEqual(mark.iconSize().height(), 16)
                     controls = [button for button in page.findChildren(QPushButton, "igaNavigationButton")
                                 if button.isVisible()]
                     profile = page.findChild(QWebEngineView).page().profile()
@@ -47,11 +50,53 @@ class DesktopChromeTests(unittest.TestCase):
                     page.key_act("address")
                     QTest.qWait(100)
                     self.assertTrue(editor.isVisible() and editor.hasFocus())
+                    address_text = page.findChild(QLabel, "igaAddressText")
+                    self.assertEqual(editor.font().pixelSize(), address_text.font().pixelSize())
+                    editor.selectAll()
+                    QTest.keyClicks(editor, "https://https")
+                    self.assertEqual(editor.text(), "https://https")
+                    QTest.qWait(40)
+                    image = editor.grab().toImage()
+                    scale = image.devicePixelRatio()
+                    metrics = QFontMetrics(editor.font())
+                    cursor = editor.cursorRect()
+                    start = cursor.x() + cursor.width() // 2 - metrics.horizontalAdvance(editor.text())
+                    host = start + metrics.horizontalAdvance("https://")
+                    width = metrics.horizontalAdvance("h")
+                    background = editor.palette().color(QPalette.ColorRole.Base)
+
+                    def ink(x):
+                        total = 0
+                        for px in range(max(0, round(x * scale)), min(image.width(), round((x + width) * scale))):
+                            for py in range(image.height()):
+                                colour = image.pixelColor(px, py)
+                                total += sum(abs(a - b) for a, b in zip(colour.getRgb()[:3], background.getRgb()[:3]))
+                        return total
+
+                    faded, normal = ink(start), ink(host)
+                    self.assertGreater(normal, 0)
+                    self.assertLess(faded, normal * 0.8)
+                    self.assertGreater(faded, normal * 0.2)
                     self.assertEqual(window.width(), window_width)
                     self.assertEqual(address.tabRect(address.currentIndex()).width(), address_width)
                     self.assertEqual([button.geometry() for button in controls], geometry)
                     self.assertTrue(all(button.isVisible() for button in controls))
                     self.assertTrue(all(button.width() == button.height() for button in controls))
+                    private = window.findChild(QPushButton, "igaPrivateButton")
+                    self.assertEqual(private.text(), "Private tab")
+                    private.click()
+                    self.assertEqual(caption.count(), 2)
+                    self.assertTrue(page.agent_is_private())
+                    self.assertTrue(page.agent_view().page().profile().isOffTheRecord())
+                    page.close_caption_tab(1)
+                    self.assertEqual(caption.count(), 1)
+                    self.assertFalse(page.agent_is_private())
+                    routed = []
+                    window.route_onion = routed.append
+                    page.agent_navigate("first.onion/path")
+                    QTest.qWait(50)
+                    self.assertEqual(routed, ["http://first.onion/path"])
+                    self.assertFalse(any(".onion" in url for url in page.session_urls()))
                     for name in ("igaMinimiseButton", "igaWindowButton"):
                         for button in window.findChildren(QPushButton, name):
                             self.assertEqual(button.width(), button.height())

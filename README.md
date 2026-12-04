@@ -67,9 +67,9 @@ this device. It is off by default. On an ordinary launch, IGA tells you how
 many regular tabs it saved and asks whether to reopen them. **Restart to
 update** resumes the opted-in session automatically. Turning the setting off
 deletes the saved list. Ctrl+Shift+T (Cmd+Shift+T on Mac) reopens a closed tab
-in the current session. The title-bar **Private** button opens a separate temporary window
-with its own site data. Its tabs are excluded from session restore. Click the
-private window's title-bar button to close it and return to the regular window.
+in the current session. The title-bar **Private tab** button opens a private tab
+with temporary site data. Private tabs are excluded from session restore.
+Choose **Privacy → Open private window** to browse privately in a separate window.
 
 ### Downloads, history and passwords
 
@@ -102,9 +102,11 @@ terminal applications.
 
 ### Browse through Tor
 
-Install the Tor daemon and put its executable on PATH. In IGA, choose
-**Privacy → Enable Tor windows**, then **Open Tor window**. IGA waits for Tor to
-connect and uses a separate temporary profile. If Tor exits, the window closes.
+In **Settings → Tor**, enable Tor browsing and install the verified Tor Project
+expert bundle, or use an existing Tor daemon on PATH. Choose **Privacy → Open
+Tor window**. Settings shows installation and connection status while IGA
+waits for Tor to connect. The window uses a separate temporary profile. If Tor
+exits, the window closes.
 IGA routes traffic through Tor. It does not provide Tor Browser’s
 anti-fingerprinting protections. [Tor Project guidance](https://support.torproject.org/tor-browser/security/using-tor-with-other-browsers/)
 

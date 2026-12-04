@@ -307,6 +307,14 @@ def build_menu_bar(window, browser_view):
         def minimumSizeHint(self):
             return QSize(0, super().minimumSizeHint().height())
 
+        def paintEvent(self, event):
+            super().paintEvent(event)
+            if window.tor_mode:
+                painter = QPainter(self)
+                for index in range(self.count()):
+                    rect = self.tabRect(index)
+                    painter.fillRect(rect.x(), rect.y(), rect.width(), 1, QColor("#a775df"))
+
         def mousePressEvent(self, event):
             if self.tabAt(event.position().toPoint()) >= 0 or not caption_press(event):
                 super().mousePressEvent(event)
@@ -368,13 +376,14 @@ def build_menu_bar(window, browser_view):
         sidebar.setVisible(moving_to_side)
 
     window.place_tabs = place_tabs
-    private = QPushButton("Tor" if window.tor_mode else "Private" if window.private_mode else "Private…", header)
+    private = QPushButton("Tor" if window.tor_mode else "Private" if window.private_mode else "Private tab", header)
     private.setObjectName("igaPrivateButton")
     private.setFixedHeight(ROW_HEIGHT)
     private.setCheckable(window.private_mode)
     private.setChecked(window.private_mode)
-    private.setToolTip("Return to the regular window" if window.private_mode else "Open a private window")
-    private.clicked.connect(lambda: window.toggle_private())
+    private.setToolTip("Return to the regular window" if window.private_mode else "Open a private tab")
+    private.clicked.connect(lambda: window.toggle_private() if window.private_mode else
+                            getattr(browser_view, "open_private_tab", lambda: window.say("IGA is still starting."))())
     row.addWidget(private)
     transfer_label = QLabel(header)
     transfer_label.setObjectName("igaTransferLabel")
@@ -441,8 +450,10 @@ def build_menu_bar(window, browser_view):
                 tabs.setTabIcon(index, icon)
                 ink = QColor("#b38bff") if private_tab else tabs.palette().windowText().color()
                 tabs.setTabTextColor(index, ink)
-                tab_tip = f"Private tab · {title}" if private_tab else title
+                tab_tip = (f"Tor tab · {title}" if window.tor_mode else
+                           f"Private tab · {title}" if private_tab else title)
                 tabs.setTabToolTip(index, tab_tip)
+                tabs.setAccessibleTabName(index, tab_tip)
                 item = QListWidgetItem(icon, title)
                 item.setToolTip(tab_tip)
                 item.setForeground(ink)

@@ -115,6 +115,14 @@ def private_host(host):
     return bool(ip and (ip.is_private or ip.is_loopback or ip.is_link_local))
 
 
+def onion_host(host):
+    """Recognise onion hosts and their subdomains without matching lookalikes."""
+    if not isinstance(host, str):
+        return False
+    host = host.lower().rstrip('.')
+    return host.endswith('.onion') and len(host) > len('.onion')
+
+
 def to_url(text, search=None):
     """What the address bar's text means: ('url', address), ('search', address), ('refuse', reason), or None for
     an empty box. `search` is the search address with %s, or None when no search engine is chosen."""
@@ -134,7 +142,7 @@ def to_url(text, search=None):
         if port is not None and not 0 < int(port) < 65536:
             return "refuse", "That port number is out of range."
         if host.lower() == "localhost" or _ip(host) is not None or _is_hostname(host):
-            scheme = "http" if private_host(host) else "https"
+            scheme = "http" if private_host(host) or onion_host(host) else "https"
             return "url", f"{scheme}://{text}"
     s = _SCHEME.match(text)
     if s and not any(c.isspace() for c in text):
@@ -731,13 +739,12 @@ def editor_box(width, first=True, last=True):
 
 
 def address_runs(url):
-    """The address shown in the current page's tab as (lead, host, rest): https:// is left out (the padlock says
-    it), http:// is kept; anything not a web address is all in `rest`."""
+    """The address shown in the current page's tab as (scheme, host, rest)."""
     url = url or ""
     if not _web(url):
         return "", "", url
     parts = urlsplit(url)
-    lead = "" if parts.scheme == "https" else parts.scheme + "://"
+    lead = parts.scheme + "://"
     head = parts.scheme + "://" + parts.netloc
     return lead, parts.netloc, url[len(head):]
 
@@ -761,7 +768,9 @@ def elide_address(lead, host, rest, fits):
 def address_label(lead, host, rest, colours):
     """The address as one line: the site in the app's text colour, the rest in its muted colour, all escaped."""
     c = page_colours(colours)
-    return (f"<span style=\"color:{c['text']}\">{html.escape(lead + host)}</span>"
+    lead_colour = c['muted'] if lead.lower() == "https://" else c['text']
+    return (f"<span style=\"color:{lead_colour}\">{html.escape(lead)}</span>"
+            f"<span style=\"color:{c['text']}\">{html.escape(host)}</span>"
             f"<span style=\"color:{c['muted']}\">{html.escape(rest)}</span>")
 
 
@@ -1038,7 +1047,7 @@ def build(win, host, initial_url=None, restore_urls=()):
     import shutil
     import time
     from PyQt6.QtCore import QCoreApplication, QEvent, QSize, Qt, QTimer, QUrl, pyqtSignal
-    from PyQt6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QShortcut
+    from PyQt6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QPainter, QShortcut
     from PyQt6.QtWidgets import (QApplication, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMessageBox,
                                  QMenu, QProgressBar, QPushButton, QSizePolicy, QStackedWidget,
                                  QToolButton, QVBoxLayout, QWidget)
@@ -1164,16 +1173,19 @@ def build(win, host, initial_url=None, restore_urls=()):
             profile = QWebEngineProfile(page)
             profile.setHttpCacheType(QWebEngineProfile.HttpCacheType.MemoryHttpCache)
             profile.setHttpCacheMaximumSize(DISK_CACHE_BYTES)
-        if not startup_prefs["iga_allow_tracking"]:
-            class TrackerFilter(core.QWebEngineUrlRequestInterceptor):
-                def interceptRequest(self, request):
-                    main_frame = core.QWebEngineUrlRequestInfo.ResourceType.ResourceTypeMainFrame
-                    if (request.resourceType() != main_frame
-                            and block_tracker(request.requestUrl().host(), request.firstPartyUrl().host())):
-                        request.block(True)
+        tor_mode = bool(getattr(win, "tor_mode", False))
 
-            st["tracker_filter"] = TrackerFilter(profile)
-            profile.setUrlRequestInterceptor(st["tracker_filter"])
+        class TrackerFilter(core.QWebEngineUrlRequestInterceptor):
+            def interceptRequest(self, request):
+                main_frame = core.QWebEngineUrlRequestInfo.ResourceType.ResourceTypeMainFrame
+                if (not tor_mode and onion_host(request.requestUrl().host()) or
+                        not startup_prefs["iga_allow_tracking"] and request.resourceType() != main_frame
+                        and block_tracker(request.requestUrl().host(), request.firstPartyUrl().host())):
+                    request.block(True)
+
+        st["tracker_filter"] = TrackerFilter(profile)
+        profile.setUrlRequestInterceptor(st["tracker_filter"])
+        if not startup_prefs["iga_allow_tracking"]:
             cookie_store = profile.cookieStore()
             cookie_store.setCookieFilter(lambda request: not request.thirdParty)
             st["cookie_store"] = cookie_store
@@ -1422,11 +1434,32 @@ def build(win, host, initial_url=None, restore_urls=()):
         mark_lab.clicked.connect(lambda: site_info())
         mark_lab.hide()
         fav_lab, text_lab = QLabel(address), QLabel(address)
+        text_lab.setObjectName("igaAddressText")
         text_lab.setTextFormat(Qt.TextFormat.RichText)
         text_lab.setFont(host.pixel_font(14 if compact else FONT_PX))
         fav_lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         class AddressField(QLineEdit):
+            def paintEvent(self, event):
+                super().paintEvent(event)
+                text = self.text()
+                if text[:8].lower() != "https://":
+                    return
+                if self.cursorPosition() < 8:
+                    return  # Keep the native caret and input-method text clear while editing the scheme.
+                selection = self.selectionStart()
+                if selection >= 0 and selection < 8:
+                    return
+                metrics = QFontMetrics(self.font())
+                caret = self.cursorRect()
+                start = caret.x() + caret.width() // 2 - metrics.horizontalAdvance(text[:self.cursorPosition()])
+                width = metrics.horizontalAdvance(text[:8])
+                overlay = self.palette().base().color()
+                overlay.setAlpha(120)
+                painter = QPainter(self)
+                painter.setClipRect(self.contentsRect())
+                painter.fillRect(start, 0, width, self.height(), overlay)
+
             def focusOutEvent(self, event):
                 super().focusOutEvent(event)
                 if st["editing"]:
@@ -1434,7 +1467,7 @@ def build(win, host, initial_url=None, restore_urls=()):
 
         field = AddressField(bar)
         field.setObjectName("tabfield")         # style.py: the field colour inside the open tab, no frame of its own
-        field.setFont(host.pixel_font(15 if compact else FONT_PX))
+        field.setFont(host.pixel_font(14 if compact else FONT_PX))
         if compact:
             field.setTextMargins(8, 0, 8, 0)
         field.setPlaceholderText("Type an address, then Enter")
@@ -1665,8 +1698,8 @@ def build(win, host, initial_url=None, restore_urls=()):
                     kind = "page"
                 mx, my, mw, mh = slots["mark"]
                 mark_lab.setGeometry(address.x() + mx - 2, my - 2, mw + 4, mh + 4)
-                mark_lab.setIcon(pixel_icon(kind, ICON_SCALE) if kind else QIcon())
-                mark_lab.setIconSize(QSize(mw, mh))
+                mark_lab.setIcon(pixel_icon(kind, 1) if kind else QIcon())
+                mark_lab.setIconSize(QSize(min(GLYPH, mw), min(GLYPH, mh)))
                 words = f"Site information · {mark_words(url, own)}"
                 mark_lab.setToolTip(words)
                 mark_lab.setAccessibleName(words)
@@ -1779,6 +1812,12 @@ def build(win, host, initial_url=None, restore_urls=()):
                 show_own(pages.current, "notice", "Not opened", where, shown=text.strip())
             elif where == START:
                 show_own(pages.current, "start")
+            elif not getattr(win, "tor_mode", False) and onion_host(QUrl(where).host()):
+                route = getattr(win, "route_onion", None)
+                if route is not None:
+                    QTimer.singleShot(0, lambda address=where: route(address))
+                else:
+                    message("This address requires Tor browsing.")
             else:
                 info()["own"] = None
                 info()["session_url"] = external_address(where)
@@ -1946,6 +1985,15 @@ def build(win, host, initial_url=None, restore_urls=()):
         title_refresh.timeout.connect(relayout)
 
         class BrowserPage(QWebEnginePage):
+            def acceptNavigationRequest(self, url, navigation_type, is_main_frame):
+                if not getattr(win, "tor_mode", False) and onion_host(url.host()):
+                    if is_main_frame:
+                        route = getattr(win, "route_onion", None)
+                        if route is not None:
+                            QTimer.singleShot(0, lambda address=url.toString(): route(address))
+                    return False
+                return super().acceptNavigationRequest(url, navigation_type, is_main_frame)
+
             def javaScriptConsoleMessage(self, level, message, line, source):
                 if caption_tabs and message in ("IGA_PAGE_TRANSFER_START", "IGA_PAGE_TRANSFER_END"):
                     pid = self.iga_page_id
