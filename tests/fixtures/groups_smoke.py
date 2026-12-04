@@ -6,7 +6,6 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
-os.environ['QTWEBENGINE_CHROMIUM_FLAGS'] = '--disable-gpu --no-sandbox'
 sys.path.insert(0, str(Path(sys.argv[1]).resolve()))
 from PyQt6.QtCore import QEvent, QPointF, QSettings, QTimer, Qt, QUrl
 from PyQt6.QtGui import QDrag, QMouseEvent
