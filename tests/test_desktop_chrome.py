@@ -74,19 +74,21 @@ class DesktopChromeTests(unittest.TestCase):
                     QTest.keyClicks(editor, "https://https")
                     self.assertEqual(editor.text(), "https://https")
                     QTest.qWait(40)
-                    image = editor.grab().toImage()
+                    image = address.grab().toImage()
                     scale = image.devicePixelRatio()
+                    origin = editor.mapTo(address, QPoint(0, 0))
                     metrics = QFontMetrics(editor.font())
                     cursor = editor.cursorRect()
-                    start = cursor.x() + cursor.width() // 2 - metrics.horizontalAdvance(editor.text())
+                    start = origin.x() + cursor.x() + cursor.width() // 2 - metrics.horizontalAdvance(editor.text())
                     host = start + metrics.horizontalAdvance("https://")
                     width = metrics.horizontalAdvance("h")
-                    background = editor.palette().color(QPalette.ColorRole.Base)
+                    background = image.pixelColor(round((origin.x() + editor.width() - 3) * scale),
+                                                  round((origin.y() + editor.height() - 3) * scale))
 
                     def ink(x):
                         total = 0
                         for px in range(max(0, round(x * scale)), min(image.width(), round((x + width) * scale))):
-                            for py in range(image.height()):
+                            for py in range(round(origin.y() * scale), round((origin.y() + editor.height()) * scale)):
                                 colour = image.pixelColor(px, py)
                                 total += sum(abs(a - b) for a, b in zip(colour.getRgb()[:3], background.getRgb()[:3]))
                         return total
