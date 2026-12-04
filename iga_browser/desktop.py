@@ -82,6 +82,7 @@ def main(argv=None, folder=None, on_ready=None):
     lock = QLockFile(str(folder / "browser.lock"))
     lock.setStaleLockTime(0)
     if not lock.tryLock(0):
+        single_instance.allow_foreground(lock)
         activated = single_instance.activate_existing(folder)
         if not activated:
             QMessageBox.information(None, "IGA is already open",
