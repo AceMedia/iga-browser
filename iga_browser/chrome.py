@@ -21,6 +21,11 @@ TERMINAL_GLYPH = (
     "#.#.##.#", "#......#", "########",
 )
 
+PLUS_GLYPH = (
+    "...##...", "...##...", "...##...", "########",
+    "########", "...##...", "...##...", "...##...",
+)
+
 DOWNLOAD_GLYPH = (
     "...##...", "...##...", "...##...", "#..##..#",
     ".#.##.#.", "..####..", "...##...", ".######.",
@@ -343,7 +348,8 @@ def build_menu_bar(window, browser_view):
     tabs.setMovable(True)
     tabs.setElideMode(Qt.TextElideMode.ElideRight)
     tabs.setUsesScrollButtons(True)
-    new_tab = QPushButton("+", header)
+    new_tab = QPushButton(header)
+    new_tab.setIconSize(QSize(CHROME_ICON_SIZE, CHROME_ICON_SIZE))
     new_tab.setObjectName("igaWindowButton")
     new_tab.setFixedSize(*CHROME_CONTROL_SIZE)
     new_tab.setAccessibleName("New tab")
@@ -639,6 +645,7 @@ def build_menu_bar(window, browser_view):
         line.update()
         transfer_label.update()
         menu.recolour(accent)
+        new_tab.setIcon(bitmap_icon(PLUS_GLYPH, QColor(accent), scale=2))
         private.setIcon(bitmap_icon(MENU_GLYPHS["Privacy"], QColor(accent), scale=2))
         refresh_tabs()
         if title.accessibleName() == "IGA":

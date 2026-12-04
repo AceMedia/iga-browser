@@ -67,7 +67,7 @@ this device. It is off by default. On an ordinary launch, IGA tells you how
 many regular tabs it saved and asks whether to reopen them. **Restart to
 update** resumes the opted-in session automatically. Turning the setting off
 deletes the saved list. Ctrl+Shift+T (Cmd+Shift+T on Mac) reopens a closed tab
-in the current session. The shield beside the new-tab button opens a private tab
+in the current session. The shield beside the accent-coloured new-tab icon opens a private tab
 in the same window, with temporary site data excluded from session restore.
 The Privacy menu also offers a separate private window.
 

@@ -102,6 +102,8 @@ class DesktopChromeTests(unittest.TestCase):
                     self.assertFalse(private.icon().isNull())
                     new_tab = next(button for button in window.findChildren(QPushButton)
                                    if button.accessibleName() == "New tab")
+                    self.assertFalse(new_tab.icon().isNull())
+                    self.assertEqual(new_tab.text(), "")
                     self.assertEqual(new_tab.parentWidget(), private.parentWidget())
                     self.assertEqual(new_tab.geometry().right() + 1, private.geometry().left())
                     private.click()
