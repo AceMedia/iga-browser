@@ -1,6 +1,6 @@
 import os,sys,tempfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 os.environ['QT_QPA_PLATFORM']='offscreen';os.environ['QTWEBENGINE_CHROMIUM_FLAGS']='--disable-gpu'
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 from PyQt6.QtCore import QTimer, QUrl, QSettings
@@ -35,10 +35,16 @@ with tempfile.TemporaryDirectory(prefix='iga-onion-',ignore_cleanup_errors=True)
     prefs=QSettings(str(Path(folder)/'settings.ini'),QSettings.Format.IniFormat)
     prefs.setValue('tor_windows',True);prefs.sync()
     with patch('subprocess.Popen') as start:
-     start.return_value.poll.return_value=0
-     window.open_onion(onion)
+     first=MagicMock();first.poll.return_value=None
+     second=MagicMock();second.poll.return_value=None
+     start.side_effect=[first,second]
+     window.open_onion(onion);window.open_onion(onion)
+     assert start.call_count==2
      command=start.call_args.args[0]
      assert command[-2:]==['--tor',onion],command
+     assert window.private_window_open()
+     first.poll.return_value=0;assert window.private_window_open()
+     second.poll.return_value=0;assert not window.private_window_open()
     handed=[];window.open_onion=handed.append
     view.key_act('address')
     from PyQt6.QtWidgets import QLineEdit

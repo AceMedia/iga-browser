@@ -171,19 +171,15 @@ def main(argv=None, folder=None, on_ready=None):
     window.private_mode = private_mode
     window.tor_mode = tor_mode
     window.setWindowTitle("IGA Browser · Tor" if tor_mode else "IGA Browser · Private" if private_mode else "IGA Browser")
-    private_process = None
-    private_process_started = 0.0
+    private_sessions = []
 
     def private_window_open():
-        return session_blocks_update(private_process, private_process_started)
+        private_sessions[:] = [(process, started) for process, started in private_sessions if process.poll() is None]
+        return any(session_blocks_update(process, started) for process, started in private_sessions)
 
     def toggle_private(mode="--private", address=None):
-        nonlocal private_process, private_process_started
         if private_mode and address is None:
             window.close()
-            return
-        if private_window_open():
-            window.say("A private IGA window is already open.")
             return
         executable = Path(sys.executable)
         native = executable.parent.parent / "IGA.exe"
@@ -194,8 +190,8 @@ def main(argv=None, folder=None, on_ready=None):
         else:
             command = [str(executable), "-m", "iga_browser"]
         try:
-            private_process = subprocess.Popen([*command, mode, *([address] if address else [])])
-            private_process_started = time.monotonic()
+            process = subprocess.Popen([*command, mode, *([address] if address else [])])
+            private_sessions.append((process, time.monotonic()))
         except OSError:
             window.say("Could not open a private window.")
 
