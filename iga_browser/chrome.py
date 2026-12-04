@@ -470,9 +470,36 @@ def build_menu_bar(window, browser_view):
 
     def close_tab(button):
         for index in range(tabs.count()):
-            if tabs.tabButton(index, close_side) is button:
+            control = tabs.tabButton(index, close_side)
+            if control is button or (control is not None and button.parentWidget() is control):
                 close_index(index)
                 break
+
+    def make_close(parent):
+        close = QToolButton(parent)
+        close.setObjectName("igaTabClose")
+        close.setText("×")
+        close.setFixedSize(18, 18)
+        close.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        close.clicked.connect(lambda _checked=False, button=close: close_tab(button))
+        return close
+
+    class MediaActions(QWidget):
+        def __init__(self, parent):
+            super().__init__(parent)
+            self.setObjectName("igaMediaActions")
+            layout = QHBoxLayout(self)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(2)
+            self.play = QToolButton(self)
+            self.play.setObjectName("igaMediaButton")
+            self.play.setFixedSize(20, 20)
+            self.play.setIconSize(QSize(16, 16))
+            self.play.clicked.connect(lambda: toggle_media(self))
+            self.close = make_close(self)
+            layout.addWidget(self.play)
+            layout.addWidget(self.close)
+            self.setFixedSize(40, 20)
 
     web_titles, web_index = (), 0
 
@@ -569,11 +596,9 @@ def build_menu_bar(window, browser_view):
         else:
             window.close_terminal(index - len(web_titles))
 
-    media_side = QTabBar.ButtonPosition.LeftSide
-
-    def toggle_media(button):
+    def toggle_media(control):
         for index in range(tabs.count()):
-            if tabs.tabButton(index, media_side) is button:
+            if tabs.tabButton(index, close_side) is control:
                 browser_view.toggle_caption_media(index)
                 return
 
@@ -594,33 +619,23 @@ def build_menu_bar(window, browser_view):
                 title = (media_info.get("title") or original_title) if media_info else original_title
                 if index >= tabs.count():
                     tabs.addTab(title)
-                    close = QToolButton(tabs)
-                    close.setObjectName("igaTabClose")
-                    close.setText("×")
-                    close.setFixedSize(18, 18)
-                    close.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-                    close.clicked.connect(lambda _checked=False, button=close: close_tab(button))
-                    tabs.setTabButton(index, close_side, close)
-                else:
-                    if tabs.tabText(index) != title:
-                        tabs.setTabText(index, title)
-                play = tabs.tabButton(index, media_side)
-                if media_info and media_info.get("can_control"):
-                    if play is None:
-                        play = QToolButton(tabs)
-                        play.setObjectName("igaMediaButton")
-                        play.setFixedSize(20, 20)
-                        play.setIconSize(QSize(16, 16))
-                        play.clicked.connect(lambda _checked=False, button=play: toggle_media(button))
-                        tabs.setTabButton(index, media_side, play)
+                    tabs.setTabButton(index, close_side, make_close(tabs))
+                elif tabs.tabText(index) != title:
+                    tabs.setTabText(index, title)
+                control = tabs.tabButton(index, close_side)
+                needs_media = bool(media_info and media_info.get("can_control"))
+                if needs_media and not isinstance(control, MediaActions):
+                    control = MediaActions(tabs)
+                    tabs.setTabButton(index, close_side, control)
+                elif not needs_media and isinstance(control, MediaActions):
+                    control = make_close(tabs)
+                    tabs.setTabButton(index, close_side, control)
+                if needs_media:
                     playing = media_info.get("playback") == "playing"
-                    play.setIcon(bitmap_icon(MEDIA_PAUSE if playing else MEDIA_PLAY, QColor(progress_colour), scale=2))
-                    play.setAccessibleName(("Pause " if playing else "Play ") + title)
-                    play.setToolTip(play.accessibleName())
-                elif play is not None:
-                    tabs.setTabButton(index, media_side, None)
-                    play.deleteLater()
-                close = tabs.tabButton(index, close_side)
+                    control.play.setIcon(bitmap_icon(MEDIA_PAUSE if playing else MEDIA_PLAY, QColor(progress_colour), scale=2))
+                    control.play.setAccessibleName(("Pause " if playing else "Play ") + title)
+                    control.play.setToolTip(control.play.accessibleName())
+                close = control.close if isinstance(control, MediaActions) else control
                 close.setAccessibleName(f"Close {title}")
                 close.setToolTip(f"Close {title}")
                 icon, private_tab = details[index] if index < len(details) else (None, False)

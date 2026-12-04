@@ -1363,7 +1363,7 @@ def build(win, host, initial_url=None, restore_urls=()):
                     page.media_details_changed.emit()
                 except (ValueError, TypeError):
                     state["art_failed_for"] = source
-            view.page().runJavaScript(media.ARTWORK_SCRIPT, received)
+            view.page().runJavaScript(media.ARTWORK_SCRIPT, 1, received)
 
         def poll_media():
             for pid, view in tuple(st["views"].items()):
@@ -1393,11 +1393,11 @@ def build(win, host, initial_url=None, restore_urls=()):
                             snapshot["bands"] = (previous.get("bands", ()) if previous else ()) if snapshot["playback"] == "playing" else ()
                             state["media"] = snapshot
                         if previous and previous.get("playback") == "playing" and (snapshot is None or snapshot["playback"] != "playing"):
-                            expected.page().runJavaScript(media.METER_SCRIPT)
+                            expected.page().runJavaScript(media.METER_SCRIPT, 1)
                         page.media_details_changed.emit()
                     if snapshot:
                         poll_artwork(key, expected)
-                view.page().runJavaScript(media.SNAPSHOT_SCRIPT, received)
+                view.page().runJavaScript(media.SNAPSHOT_SCRIPT, 1, received)
 
         def poll_media_levels():
             for pid, view in tuple(st["views"].items()):
@@ -1420,7 +1420,7 @@ def build(win, host, initial_url=None, restore_urls=()):
                     if bands != info_media.get("bands", ()):
                         info_media["bands"] = bands
                         page.media_levels_changed.emit()
-                view.page().runJavaScript(media.METER_SCRIPT, received)
+                view.page().runJavaScript(media.METER_SCRIPT, 1, received)
 
         def toggle_caption_media(index):
             if not 0 <= index < len(pages.order):
@@ -1429,7 +1429,7 @@ def build(win, host, initial_url=None, restore_urls=()):
             state = st["info"].get(pid, {}).get("media")
             view = st["views"].get(pid)
             if view is not None and state and state.get("can_control"):
-                view.page().runJavaScript(media.TOGGLE_SCRIPT)
+                view.page().runJavaScript(media.TOGGLE_SCRIPT, 1)
                 QTimer.singleShot(200, poll_media)
 
         page.toggle_caption_media = toggle_caption_media
