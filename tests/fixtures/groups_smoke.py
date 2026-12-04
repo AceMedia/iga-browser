@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 sys.path.insert(0, str(Path(sys.argv[1]).resolve()))
-from PyQt6.QtCore import QEvent, QPointF, QTimer, Qt
+from PyQt6.QtCore import QEvent, QPointF, QSettings, QTimer, Qt, QUrl
 from PyQt6.QtGui import QDrag, QMouseEvent
 from PyQt6.QtWidgets import QLabel, QLineEdit, QListWidget, QMenu, QPushButton, QTabBar
 from PyQt6.QtTest import QTest
@@ -15,6 +15,9 @@ from iga_browser import desktop
 
 outcome = []
 with tempfile.TemporaryDirectory(prefix='iga-groups-fixture-', ignore_cleanup_errors=True) as folder:
+    settings = QSettings(str(Path(folder) / 'settings.ini'), QSettings.Format.IniFormat)
+    settings.setValue('iga_history', True)
+    settings.sync()
     def ready(app, window):
         def check():
             try:
@@ -97,6 +100,14 @@ with tempfile.TemporaryDirectory(prefix='iga-groups-fixture-', ignore_cleanup_er
                 page.open_private_tab()
                 assert page.agent_is_private()
                 assert page.agent_view().page().profile().isOffTheRecord()
+                page.agent_view().setHtml('<title>Private fixture</title>',
+                                          QUrl('http://127.0.0.1:9/iga-private-fixture'))
+                QTest.qWait(300)
+                assert window.settings['iga_history']
+                assert 'iga-private-fixture' in page.agent_view().url().toString()
+                assert all('iga-private-fixture' not in url for url in page.session_urls())
+                history = Path(folder) / 'history.json'
+                assert not history.exists() or 'iga-private-fixture' not in history.read_text()
                 assert any(item and item.key == group for item in page.caption_groups())
                 page.dissolve_caption_group(group)
                 assert all(item is None for item in page.caption_groups())
