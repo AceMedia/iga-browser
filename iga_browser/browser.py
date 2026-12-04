@@ -765,13 +765,14 @@ def elide_address(lead, host, rest, fits):
     return "", "…", ""
 
 
-def address_label(lead, host, rest, colours):
+def address_label(lead, host, rest, colours, mute_rest=True):
     """The address as one line: the site in the app's text colour, the rest in its muted colour, all escaped."""
     c = page_colours(colours)
     lead_colour = c['muted'] if lead.lower() == "https://" else c['text']
+    rest_colour = c['muted'] if mute_rest else c['text']
     return (f"<span style=\"color:{lead_colour}\">{html.escape(lead)}</span>"
             f"<span style=\"color:{c['text']}\">{html.escape(host)}</span>"
-            f"<span style=\"color:{c['muted']}\">{html.escape(rest)}</span>")
+            f"<span style=\"color:{rest_colour}\">{html.escape(rest)}</span>")
 
 
 def mark_icon(url, own=False):
@@ -1051,7 +1052,7 @@ def build(win, host, initial_url=None, restore_urls=()):
     import time
     from PyQt6.QtCore import QCoreApplication, QEvent, QSignalBlocker, QSize, Qt, QTimer, QUrl, pyqtSignal
     from PyQt6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QPainter, QShortcut
-    from PyQt6.QtWidgets import (QApplication, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMessageBox,
+    from PyQt6.QtWidgets import (QApplication, QDialog, QDockWidget, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMessageBox,
                                  QMenu, QProgressBar, QPushButton, QSizePolicy, QStackedWidget,
                                  QToolButton, QVBoxLayout, QWidget)
     folder = host.folder
@@ -1111,6 +1112,7 @@ def build(win, host, initial_url=None, restore_urls=()):
 
     page = Page()
     page.open_devtools = lambda: None
+    page.place_devtools = lambda _placement: None
     page.open_graphics = lambda: None
     page.select_caption_tab = lambda _index: None
     page.close_caption_tab = lambda _index: None
@@ -1470,8 +1472,17 @@ def build(win, host, initial_url=None, restore_urls=()):
                 caret = self.cursorRect()
                 start = caret.x() + caret.width() // 2 - metrics.horizontalAdvance(text[:self.cursorPosition()])
                 width = metrics.horizontalAdvance(text[:8])
-                overlay = QColor(colours()["card"]) if caption_tabs else self.palette().base().color()
-                overlay.setAlpha(120)
+                palette = colours()
+                overlay = QColor(palette["card"]) if caption_tabs else self.palette().base().color()
+                if caption_tabs:
+                    foreground, muted = QColor(palette["text"]), QColor(palette["muted"])
+                    pairs = zip(foreground.getRgb()[:3], muted.getRgb()[:3], overlay.getRgb()[:3])
+                    ratios = [(text - quiet) / (text - background) for text, quiet, background in pairs
+                              if text != background]
+                    alpha = round(255 * sum(ratios) / len(ratios)) if ratios else 120
+                    overlay.setAlpha(max(0, min(alpha, 255)))
+                else:
+                    overlay.setAlpha(120)
                 painter = QPainter(self)
                 painter.setClipRect(self.contentsRect())
                 painter.fillRect(start, 0, width, self.height(), overlay)
@@ -1731,7 +1742,7 @@ def build(win, host, initial_url=None, restore_urls=()):
                 if st["editing"]:
                     text_lab.hide()
                     if caption_tabs:
-                        field.setGeometry(address.x() + x, y, w, h)
+                        field.setGeometry(address.x() + x - 2, y, w + 2, h)
                     else:
                         fx, fy, fw, fh = editor_box(r.width(), first, last)
                         field.setGeometry(r.x() + bar.inset() + fx, fy, fw, fh)
@@ -1746,7 +1757,7 @@ def build(win, host, initial_url=None, restore_urls=()):
                     else:
                         runs = address_runs(url)
                     runs = elide_address(*runs, lambda s: metrics.horizontalAdvance(s) <= w)
-                    text_lab.setText(address_label(*runs, colours()))
+                    text_lab.setText(address_label(*runs, colours(), mute_rest=not caption_tabs))
                     text_lab.show()
                 address.show()
                 address.raise_()
@@ -2144,17 +2155,93 @@ def build(win, host, initial_url=None, restore_urls=()):
                 show_own(pid, "notice", "Not loaded", load_error_text(kind), shown=url)
 
         def theme_devtools(tools_page):
-            background = QColor(colours()["bg"])
+            palette = colours()
+            background = QColor(palette["bg"])
             tools_page.setBackgroundColor(background)
+            dark = background.lightness() < 128
             dark_mode = getattr(QWebEngineSettings.WebAttribute, "ForceDarkMode", None)
             if dark_mode is not None:
-                tools_page.settings().setAttribute(dark_mode, background.lightness() < 128)
+                tools_page.settings().setAttribute(dark_mode, dark)
+            tokens = {"--sys-color-cdt-base-container": palette["bg"],
+                      "--sys-color-surface": palette["card"],
+                      "--sys-color-surface-container": palette["card"],
+                      "--sys-color-on-surface": palette["text"],
+                      "--sys-color-on-surface-subtle": palette["muted"],
+                      "--sys-color-outline": palette["border"],
+                      "--sys-color-primary": palette["accent"],
+                      "--sys-color-primary-bright": palette["accent"]}
+            script = """(() => {
+                const values = %s;
+                const root = document.documentElement;
+                if (!root || !document.body) return;
+                root.classList.toggle('theme-with-dark-background', %s);
+                for (const [name, value] of Object.entries(values)) {
+                    root.style.setProperty(name, value, 'important');
+                    document.body.style.setProperty(name, value, 'important');
+                }
+            })()""" % (json.dumps(tokens), json.dumps(dark))
+            tools_page.runJavaScript(script)
+
+        def place_devtools(placement):
+            if placement not in ("left", "right", "bottom", "window"):
+                return
+            st["devtools_placement"] = placement
+            dock = st.get("devtools_docks", {}).get(pages.current)
+            if dock is None:
+                open_devtools()
+                return
+            area = {"left": Qt.DockWidgetArea.LeftDockWidgetArea,
+                    "right": Qt.DockWidgetArea.RightDockWidgetArea,
+                    "bottom": Qt.DockWidgetArea.BottomDockWidgetArea,
+                    "window": Qt.DockWidgetArea.BottomDockWidgetArea}[placement]
+            dock.setFloating(False)
+            win.addDockWidget(area, dock)
+            if placement == "window":
+                dock.setFloating(True)
+                dock.resize(1000, 680)
+            dock.show()
+            dock.raise_()
 
         def open_devtools():
             view = current()
             if view is None:
                 return
             inspected = view.page()
+            if caption_tabs:
+                docks = st.setdefault("devtools_docks", {})
+                dock = docks.get(pages.current)
+                if dock is not None:
+                    dock.show()
+                    dock.raise_()
+                    return
+                pid = pages.current
+                class ToolsDock(QDockWidget):
+                    def closeEvent(self, event):
+                        if docks.get(pid) is self:
+                            docks.pop(pid, None)
+                        super().closeEvent(event)
+
+                dock = ToolsDock("IGA Developer Tools", win)
+                dock.setObjectName("igaDevToolsDock")
+                dock.setAllowedAreas(Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea |
+                                     Qt.DockWidgetArea.BottomDockWidgetArea)
+                dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetClosable |
+                                 QDockWidget.DockWidgetFeature.DockWidgetMovable |
+                                 QDockWidget.DockWidgetFeature.DockWidgetFloatable)
+                dock.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+                tools = QWebEngineView(dock)
+                tools.setPage(QWebEnginePage(inspected.profile(), tools))
+                dock.setWidget(tools)
+                docks[pid] = dock
+                def forget_dock(_obj=None, key=pid, expected=dock):
+                    if docks.get(key) is expected:
+                        docks.pop(key, None)
+                dock.destroyed.connect(forget_dock)
+                theme_devtools(tools.page())
+                tools.loadFinished.connect(lambda _ok: theme_devtools(tools.page()))
+                inspected.setDevToolsPage(tools.page())
+                place_devtools(st.get("devtools_placement", "bottom"))
+                return
             existing = inspected.devToolsPage()
             if existing is not None and existing.parent() is not None:
                 existing.parent().show()
@@ -2167,10 +2254,12 @@ def build(win, host, initial_url=None, restore_urls=()):
             tools.resize(1000, 680)
             tools.setPage(QWebEnginePage(inspected.profile(), tools))
             theme_devtools(tools.page())
+            tools.loadFinished.connect(lambda _ok: theme_devtools(tools.page()))
             inspected.setDevToolsPage(tools.page())
             tools.show()
 
         page.open_devtools = open_devtools
+        page.place_devtools = place_devtools
 
         def open_page(blank=False, url=None, on_load=None, release_note=False, private=False):
             pid, why = pages.open(extra=release_note)
@@ -2272,9 +2361,13 @@ def build(win, host, initial_url=None, restore_urls=()):
             tabs.blockSignals(True)
             tabs.removeTab(at)
             tabs.blockSignals(False)
-            inspector = view.page().devToolsPage()
-            if inspector is not None and inspector.parent() is not None:
-                inspector.parent().close()
+            dock = st.get("devtools_docks", {}).pop(pid, None)
+            if dock is not None:
+                dock.close()
+            else:
+                inspector = view.page().devToolsPage()
+                if inspector is not None and inspector.parent() is not None:
+                    inspector.parent().close()
             view.page().deleteLater()            # the page goes first: Qt WebEngine warns if a profile outlives it
             view.deleteLater()
             if holder is not None:
@@ -2846,6 +2939,9 @@ def build(win, host, initial_url=None, restore_urls=()):
                 clear_data()
 
         def shutdown_engine():
+            for dock in tuple(st.get("devtools_docks", {}).values()):
+                dock.close()
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
             # Qt requires the pages, including DevTools, to release the profile before its owner is destroyed.
             for engine_page in page.findChildren(QWebEnginePage):
                 engine_page.deleteLater()

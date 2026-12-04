@@ -558,6 +558,10 @@ def main(argv=None, folder=None, on_ready=None):
     inspect_action.setShortcut(QKeySequence("Ctrl+Shift+I"))
     inspect_action.triggered.connect(lambda: view.open_devtools())
     window.addAction(inspect_action)
+    placement_menu = tools_menu.addMenu("Developer Tools placement")
+    for label, placement in (("Dock left", "left"), ("Dock right", "right"),
+                             ("Dock bottom", "bottom"), ("Pop out", "window")):
+        placement_menu.addAction(label, lambda _checked=False, value=placement: view.place_devtools(value))
     graphics_action = tools_menu.addAction("Browser graphics")
     graphics_action.triggered.connect(lambda: view.open_graphics())
     if not tor_mode:
