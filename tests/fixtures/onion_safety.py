@@ -6,7 +6,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 from PyQt6.QtCore import QTimer, QUrl, QSettings
 from PyQt6.QtTest import QTest
 from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineUrlRequestInfo, QWebEngineUrlRequestInterceptor
-from iga_browser import desktop,browser
+from iga_browser import desktop,browser,tor_browser
 class Request:
  def __init__(self,url,kind): self.url=QUrl(url);self.kind=kind;self.blocked=False
  def requestUrl(self):return self.url
@@ -41,11 +41,30 @@ with tempfile.TemporaryDirectory(prefix='iga-onion-',ignore_cleanup_errors=True)
      start.side_effect=[first,second]
      window.open_onion(onion);window.open_onion(onion)
      assert start.call_count==2
+     dirs=[call.kwargs['env']['IGA_TOR_STATUS_DIR'] for call in start.call_args_list]
+     assert dirs[0]!=dirs[1]
+     tor_browser.publish_status(dirs[0],'connecting',25)
+     tor_browser.publish_status(dirs[1],'connected')
+     assert window.tor_session_states()==['Tor is connecting: 25%.','Tor is connected.']
      command=start.call_args.args[0]
      assert command[-2:]==['--tor',onion],command
      assert window.private_window_open()
      first.poll.return_value=0;assert window.private_window_open()
      second.poll.return_value=0;assert not window.private_window_open()
+     assert not window.tor_session_states()
+     assert not any(Path(path).exists() for path in dirs)
+    from PyQt6.QtWidgets import QCheckBox, QDialog, QPushButton
+    modal=[]
+    def inspect_settings():
+     dialog=app.activeModalWidget()
+     if isinstance(dialog,QDialog):
+      modal.append((dialog.windowTitle(), dialog.findChild(QCheckBox).isChecked(),
+                    any('Install or update Tor' in button.text() for button in dialog.findChildren(QPushButton))))
+      dialog.reject()
+    QTimer.singleShot(100,inspect_settings)
+    QTimer.singleShot(1500,lambda: app.activeModalWidget() and app.activeModalWidget().reject())
+    window.show_tor_settings()
+    assert modal==[('Tor settings',True,True)],modal
     handed=[];window.open_onion=handed.append
     view.key_act('address')
     from PyQt6.QtWidgets import QLineEdit

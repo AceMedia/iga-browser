@@ -172,6 +172,21 @@ def main(argv=None, folder=None, on_ready=None):
     window.tor_mode = tor_mode
     window.setWindowTitle("IGA Browser · Tor" if tor_mode else "IGA Browser · Private" if private_mode else "IGA Browser")
     private_sessions = []
+    tor_sessions = {}
+
+    def tor_session_states():
+        states = []
+        for process, status in tuple(tor_sessions.items()):
+            if process.poll() is not None:
+                status.cleanup()
+                del tor_sessions[process]
+            else:
+                states.append(tor_browser.connection_status(status.name))
+        return states
+    window.tor_session_states = tor_session_states
+    tor_status_timer = QTimer(window)
+    tor_status_timer.timeout.connect(tor_session_states)
+    tor_status_timer.start(1000)
 
     def private_window_open():
         private_sessions[:] = [(process, started) for process, started in private_sessions if process.poll() is None]
@@ -189,10 +204,19 @@ def main(argv=None, folder=None, on_ready=None):
             command = [str(executable)]
         else:
             command = [str(executable), "-m", "iga_browser"]
+        status = None
         try:
-            process = subprocess.Popen([*command, mode, *([address] if address else [])])
+            options = {}
+            if mode == "--tor":
+                status = TemporaryDirectory(prefix="iga-tor-status-")
+                options["env"] = {**os.environ, "IGA_TOR_STATUS_DIR": status.name}
+            process = subprocess.Popen([*command, mode, *([address] if address else [])], **options)
             private_sessions.append((process, time.monotonic()))
+            if status is not None:
+                tor_sessions[process] = status
         except OSError:
+            if status is not None:
+                status.cleanup()
             window.say("Could not open a private window.")
 
     window.toggle_private = toggle_private
@@ -201,7 +225,7 @@ def main(argv=None, folder=None, on_ready=None):
         if not browser.is_onion_address(address) or browser.external_address(address) is None:
             return
         if not regular_preferences.value("tor_windows", False, type=bool):
-            QMessageBox.information(window, "Tor required", "This address requires Tor. Enable Tor under Settings → Privacy and install the Tor daemon to open it.")
+            QMessageBox.information(window, "Tor required", "This address requires Tor. Open Settings → Tor to enable Tor and install the daemon.")
             return
         window.say("Opening this .onion address in an isolated Tor window.")
         toggle_private("--tor", address)
@@ -359,7 +383,11 @@ def main(argv=None, folder=None, on_ready=None):
     daemon = None
     if tor_mode:
         try:
-            connected = tor_browser.bootstrap(window, folder)
+            managed = tor_browser.tor_install.installed(regular_folder / "tor-bundles")
+            status_folder = os.environ.pop("IGA_TOR_STATUS_DIR", None)
+            connected = tor_browser.bootstrap(
+                window, folder, executable=managed[1] if managed else None, status_folder=status_folder
+            )
         except OSError as error:
             if on_ready is not None:
                 lock.unlock()
@@ -376,7 +404,12 @@ def main(argv=None, folder=None, on_ready=None):
         os.environ.pop("QTWEBENGINE_REMOTE_DEBUGGING", None)
         app.aboutToQuit.connect(lambda: tor_browser.stop_daemon(daemon))
         tor_watch = QTimer(window)
-        tor_watch.timeout.connect(lambda: window.close() if daemon.poll() is not None else None)
+        def check_tor():
+            if daemon.poll() is not None:
+                if status_folder is not None:
+                    tor_browser.publish_status(status_folder, "disconnected")
+                window.close()
+        tor_watch.timeout.connect(check_tor)
         tor_watch.start(1000)
 
     reopening_update = not private_mode and os.environ.get("IGA_UPDATE_RESTART_TAG") == updates.CURRENT
@@ -662,6 +695,7 @@ def main(argv=None, folder=None, on_ready=None):
     graphics_action.triggered.connect(lambda: view.open_graphics())
     if not tor_mode:
         wsl.add_menu(window, menu)
+    tor_browser.add_settings(window, settings, regular_preferences, regular_folder)
     tor_browser.add_menu(window, menu, regular_preferences)
     settings.addMenu(window.privacy_menu)
     help_menu = updates.add_menu(window, menu, preferences, folder, enabled=on_ready is None and not private_mode)

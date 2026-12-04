@@ -1,12 +1,17 @@
 """A separate IGA window with a dedicated Tor daemon and no direct proxy route."""
 import os
+import json
 from pathlib import Path
 import queue
+import re
 from shutil import which
 import socket
 import subprocess
+import tempfile
 import threading
 import time
+
+from . import tor_install
 
 
 def proxy_flags(port):
@@ -24,8 +29,8 @@ def tor_environment(port):
     return " ".join(f'"{flag}"' if " " in flag else flag for flag in proxy_flags(port))
 
 
-def start_daemon(folder, cancelled, timeout=90):
-    executable = which("tor")
+def start_daemon(folder, cancelled, timeout=90, executable=None, progress=None):
+    executable = executable or which("tor")
     if not executable:
         raise OSError("IGA needs the Tor daemon installed and available on PATH.")
     data = Path(folder) / "tor-data"
@@ -45,6 +50,9 @@ def start_daemon(folder, cancelled, timeout=90):
 
     def read_status():
         for line in process.stdout:
+            match = re.search(r'Bootstrapped (\d{1,3})%', line)
+            if match and progress is not None:
+                progress(min(100, int(match.group(1))))
             if "Bootstrapped 100%" in line:
                 events.put(True)
         events.put(False)
@@ -76,28 +84,73 @@ def stop_daemon(process):
             process.wait()
 
 
-def bootstrap(window, folder):
+def publish_status(folder, state, percent=0):
+    """Publish only connection state, never a URL or browsing data."""
+    folder = Path(folder)
+    name = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=folder,
+                                         prefix="tor-status-", delete=False) as output:
+            name = output.name
+            json.dump({"state": state, "percent": percent}, output)
+        os.replace(name, folder / "tor-status.json")
+    except OSError:
+        if name:
+            try:
+                os.unlink(name)
+            except OSError:
+                pass
+
+
+def connection_status(folder):
+    try:
+        data = json.loads((Path(folder) / "tor-status.json").read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return "Tor is starting."
+        if data.get("state") == "connecting" and type(data.get("percent")) is int:
+            return f'Tor is connecting: {max(0, min(100, data["percent"]))}%.'
+        if data.get("state") == "connected":
+            return "Tor is connected."
+        if data.get("state") == "disconnected":
+            return "Tor is disconnected."
+    except (OSError, ValueError, TypeError):
+        pass
+    return "Tor is starting."
+
+
+def bootstrap(window, folder, executable=None, status_folder=None):
     """Keep the Qt UI responsive and allow cancelling before WebEngine starts."""
     from PyQt6.QtCore import QTimer
     from PyQt6.QtWidgets import QDialog, QLabel, QProgressBar, QVBoxLayout
 
     result = queue.Queue()
+    latest = [0]
     cancelled = threading.Event()
     dialog = QDialog(window)
     dialog.setWindowTitle("Connect to Tor")
     layout = QVBoxLayout(dialog)
-    layout.addWidget(QLabel("Connecting this IGA window to Tor…"))
+    label = QLabel("Connecting this IGA window to Tor…")
+    layout.addWidget(label)
     progress = QProgressBar()
-    progress.setRange(0, 0)
+    progress.setRange(0, 100)
     layout.addWidget(progress)
+
+    def report(percent):
+        latest[0] = percent
+        if status_folder is not None:
+            publish_status(status_folder, "connecting", percent)
+
+    report(0)
 
     def connect():
         try:
-            result.put(start_daemon(folder, cancelled))
+            result.put(start_daemon(folder, cancelled, executable=executable, progress=report))
         except OSError as error:
             result.put(error)
 
     def poll():
+        progress.setValue(latest[0])
+        label.setText(f"Connecting this IGA window to Tor… {latest[0]}%")
         if not result.empty():
             dialog.accept()
 
@@ -111,36 +164,153 @@ def bootstrap(window, folder):
         worker.join(timeout=5)
         if not result.empty() and isinstance(completed := result.get(), tuple):
             stop_daemon(completed[0])
+        if status_folder is not None:
+            publish_status(status_folder, "disconnected")
         return None
     completed = result.get()
     if isinstance(completed, Exception):
+        if status_folder is not None:
+            publish_status(status_folder, "disconnected")
         raise completed
+    if status_folder is not None:
+        publish_status(status_folder, "connected", 100)
     return completed
 
 
-def add_menu(window, menu, preferences):
-    from PyQt6.QtWidgets import QMessageBox
+def add_settings(window, settings, preferences, folder):
+    """Offer a managed Tor daemon without blocking the desktop during download."""
+    from PyQt6.QtCore import QTimer
+    from PyQt6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QLabel,
+                                 QMessageBox, QPushButton, QVBoxLayout)
 
+    def show():
+        running = [False]
+
+        class SettingsDialog(QDialog):
+            def reject(self):
+                if not running[0]:
+                    super().reject()
+
+            def closeEvent(self, event):
+                if running[0]:
+                    event.ignore()
+                else:
+                    super().closeEvent(event)
+
+        dialog = SettingsDialog(window)
+        dialog.setWindowTitle("Tor settings")
+        layout = QVBoxLayout(dialog)
+        enabled = QCheckBox("Enable Tor browsing")
+        enabled.setChecked(preferences.value("tor_windows", False, type=bool))
+        layout.addWidget(enabled)
+        note = QLabel("IGA routes Tor browsing through a separate process. It does not provide "
+                      "Tor Browser’s fingerprinting protections.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        status = QLabel()
+        status.setWordWrap(True)
+        layout.addWidget(status)
+        connection = QLabel()
+        connection.setWordWrap(True)
+        layout.addWidget(connection)
+        install = QPushButton("Install or update Tor…")
+        layout.addWidget(install)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        root = Path(folder) / "tor-bundles"
+        result = queue.Queue()
+        progress = [0]
+
+        def refresh():
+            try:
+                tor_install.platform_names()
+                managed = tor_install.installed(root)
+                path = which("tor")
+                status.setText(f"Tor Project bundle {managed[0]} is installed." if managed else
+                               "A Tor daemon is available on PATH." if path else "Tor is not installed.")
+            except ValueError as error:
+                status.setText(str(error))
+                install.setEnabled(False)
+
+        def toggle(checked):
+            if checked and QMessageBox.question(
+                dialog, "Enable Tor browsing?",
+                "IGA does not provide Tor Browser’s fingerprinting protections. Enable isolated Tor browsing?",
+            ) != QMessageBox.StandardButton.Yes:
+                enabled.setChecked(False)
+                return
+            preferences.setValue("tor_windows", checked)
+            preferences.sync()
+
+        def work():
+            try:
+                result.put(tor_install.stage(root, lambda size: progress.__setitem__(0, size)))
+            except Exception as error:
+                result.put(error)
+
+        def start():
+            if QMessageBox.question(dialog, "Install Tor?",
+                                    "Download and verify the Tor Project expert bundle for this device?") != QMessageBox.StandardButton.Yes:
+                return
+            running[0] = True
+            install.setEnabled(False)
+            buttons.setEnabled(False)
+            enabled.setEnabled(False)
+            threading.Thread(target=work, daemon=True).start()
+            timer.start(150)
+
+        def poll():
+            if result.empty():
+                status.setText(f"Verifying and downloading Tor… {progress[0] // 1048576} MB received")
+                return
+            completed = result.get()
+            timer.stop()
+            running[0] = False
+            install.setEnabled(True)
+            buttons.setEnabled(True)
+            enabled.setEnabled(True)
+            if isinstance(completed, FileExistsError):
+                refresh()
+                QMessageBox.information(dialog, "Tor", "The current Tor Project bundle is already installed.")
+            elif isinstance(completed, Exception):
+                refresh()
+                QMessageBox.warning(dialog, "Tor installation", f"Tor could not be installed: {completed}")
+            else:
+                refresh()
+                QMessageBox.information(dialog, "Tor", "The verified Tor Project bundle is installed.")
+
+        timer = QTimer(dialog)
+        timer.timeout.connect(poll)
+        enabled.toggled.connect(toggle)
+        install.clicked.connect(start)
+        status_timer = QTimer(dialog)
+        def refresh_connection():
+            states = window.tor_session_states()
+            connection.setText("\n".join(states) if states else "No Tor window is open.")
+
+        status_timer.timeout.connect(refresh_connection)
+        status_timer.start(400)
+        status_timer.timeout.emit()
+        refresh()
+        dialog.exec()
+
+    window.show_tor_settings = show
+    action = settings.addAction("Tor…", show)
+    action.setEnabled(not window.private_mode)
+
+
+def add_menu(window, menu, preferences):
     privacy = getattr(window, "privacy_menu", None) or menu.addMenu("Privacy")
     private = privacy.addAction("Open private window", lambda: window.toggle_private())
     private.setEnabled(not window.private_mode)
-    enabled = privacy.addAction("Enable Tor windows")
-    enabled.setCheckable(True)
-    enabled.setChecked(preferences.value("tor_windows", False, type=bool))
-    enabled.setEnabled(not window.private_mode)
+    settings = privacy.addAction("Tor settings…", window.show_tor_settings)
+    settings.setEnabled(not window.private_mode)
     open_window = privacy.addAction("Open Tor window", window.open_tor_window)
-    open_window.setEnabled(enabled.isChecked() and not window.private_mode)
 
-    def toggle(checked):
-        if checked and QMessageBox.question(
-            window, "Enable Tor windows?",
-            "IGA can route an isolated window through the Tor daemon. "
-            "IGA does not provide Tor Browser’s fingerprinting protections.",
-        ) != QMessageBox.StandardButton.Yes:
-            enabled.setChecked(False)
-            return
-        preferences.setValue("tor_windows", checked)
-        preferences.sync()
-        open_window.setEnabled(checked)
+    def refresh():
+        open_window.setEnabled(not window.private_mode and
+                               preferences.value("tor_windows", False, type=bool))
 
-    enabled.triggered.connect(toggle)
+    privacy.aboutToShow.connect(refresh)
+    refresh()
