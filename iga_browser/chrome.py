@@ -556,17 +556,27 @@ def build_menu_bar(window, browser_view):
         close = QToolButton(parent)
         close.setObjectName("igaTabClose")
         close.setText("×")
-        close.setFixedSize(18, 18)
+        close.setFixedSize(16, 16)
         close.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         close.clicked.connect(lambda _checked=False, button=close: close_tab(button))
         return close
+
+    class CloseSlot(QWidget):
+        def __init__(self, parent):
+            super().__init__(parent)
+            layout = QHBoxLayout(self)
+            layout.setContentsMargins(0, 0, 9, 0)
+            layout.setSpacing(0)
+            self.close = make_close(self)
+            layout.addWidget(self.close)
+            self.setFixedSize(25, 16)
 
     class MediaActions(QWidget):
         def __init__(self, parent):
             super().__init__(parent)
             self.setObjectName("igaMediaActions")
             layout = QHBoxLayout(self)
-            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setContentsMargins(0, 0, 9, 0)
             layout.setSpacing(2)
             self.play = QToolButton(self)
             self.play.setObjectName("igaMediaButton")
@@ -576,7 +586,7 @@ def build_menu_bar(window, browser_view):
             self.close = make_close(self)
             layout.addWidget(self.play)
             layout.addWidget(self.close)
-            self.setFixedSize(40, 20)
+            self.setFixedSize(47, 20)
 
     web_titles, web_index = (), 0
 
@@ -589,7 +599,7 @@ def build_menu_bar(window, browser_view):
             self.dragging = False
             self.setToolTip(tip)
             layout = QHBoxLayout(self)
-            layout.setContentsMargins(4, 0, 4, 0)
+            layout.setContentsMargins(10, 0, 10, 0)
             layout.setSpacing(6)
             symbol = QLabel(self)
             symbol.setFixedSize(16, 16)
@@ -603,7 +613,7 @@ def build_menu_bar(window, browser_view):
             close = QToolButton(self)
             close.setObjectName("igaTabClose")
             close.setText("×")
-            close.setFixedSize(18, 18)
+            close.setFixedSize(16, 16)
             close.setFocusPolicy(Qt.FocusPolicy.TabFocus)
             close.setAccessibleName(f"Close {title_text}")
             close.setToolTip(f"Close {title_text}")
@@ -707,7 +717,7 @@ def build_menu_bar(window, browser_view):
                 first_group = group is not None and (previous_group is None or previous_group.key != group.key)
                 if index >= tabs.count():
                     tabs.addTab(title)
-                    tabs.setTabButton(index, close_side, make_close(tabs))
+                    tabs.setTabButton(index, close_side, CloseSlot(tabs))
                 elif tabs.tabText(index) != title:
                     tabs.setTabText(index, title)
                 left_side = QTabBar.ButtonPosition.LeftSide
@@ -725,14 +735,14 @@ def build_menu_bar(window, browser_view):
                     control = MediaActions(tabs)
                     tabs.setTabButton(index, close_side, control)
                 elif not needs_media and isinstance(control, MediaActions):
-                    control = make_close(tabs)
+                    control = CloseSlot(tabs)
                     tabs.setTabButton(index, close_side, control)
                 if needs_media:
                     playing = media_info.get("playback") == "playing"
                     control.play.setIcon(bitmap_icon(MEDIA_PAUSE if playing else MEDIA_PLAY, QColor(progress_colour), scale=2))
                     control.play.setAccessibleName(("Pause " if playing else "Play ") + title)
                     control.play.setToolTip(control.play.accessibleName())
-                close = control.close if isinstance(control, MediaActions) else control
+                close = control.close if isinstance(control, (MediaActions, CloseSlot)) else control
                 close.setAccessibleName(f"Close {title}")
                 close.setToolTip(f"Close {title}")
                 icon, private_tab = details[index] if index < len(details) else (None, False)

@@ -260,7 +260,7 @@ def main(argv=None, folder=None, on_ready=None):
             QTabBar#igaCaptionTabs::tab:hover { color: $accent; }
             QToolButton#igaMediaButton { background: transparent; border: none; padding: 0; }
             QToolButton#igaMediaButton:hover, QToolButton#igaMediaButton:focus { background: $border; }
-            QToolButton#igaTabClose { background: #777980; color: #ffffff; border: none; border-radius: 9px; }
+            QToolButton#igaTabClose { background: rgba(128, 128, 128, 32); color: $muted; border: none; border-radius: 4px; }
             QToolButton#igaTabClose:hover { background: #d84550; color: #ffffff; }
             QToolButton#igaTabClose:pressed { background: #ac2938; }
             QToolButton#igaTabClose:focus { border: 1px solid $text; }
@@ -303,7 +303,7 @@ def main(argv=None, folder=None, on_ready=None):
             QLineEdit, QListWidget { background: $bg; color: $text; }
         """.replace("$bg", palette["bg"]).replace("$text", palette["text"])
             .replace("$panel", palette["card"]).replace("$border", palette["border"])
-            .replace("$accent", palette["accent"]))
+            .replace("$accent", palette["accent"]).replace("$muted", palette["muted"]))
         for _label, pane in terminal_tabs:
             pane.apply_appearance(terminal_appearance)
         if window.isVisible() and hasattr(window, "refresh_caption_tabs"):

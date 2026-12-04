@@ -2,7 +2,7 @@ import base64,io,math,struct,sys,tempfile,threading,time,wave
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 root=Path(__file__).resolve().parents[2];sys.path.insert(0,str(root))
-from PyQt6.QtCore import QTimer
+from PyQt6.QtCore import QPoint,QTimer
 from PyQt6.QtWidgets import QListWidget,QTabBar,QToolButton
 from iga_browser import desktop
 buf=io.BytesIO()
@@ -50,6 +50,9 @@ with ThreadingHTTPServer(('127.0.0.1',0),Site) as server, tempfile.TemporaryDire
        elif not isolation[0]:raise AssertionError('media internals visible to the site')
        else:
         assert tabs.tabRect(index).width()>=195 and button.accessibleName().startswith('Pause')
+        close=container.findChild(QToolButton,'igaTabClose');assert close and (close.width(),close.height())==(16,16)
+        position=close.mapTo(tabs,QPoint(0,0));rect=tabs.tabRect(index)
+        assert rect.right()-(position.x()+close.width()-1)==10 and position.y()-rect.top()==10
         group=page.create_caption_group(index,'Audio','#72c6e8');app.processEvents()
         assert page.agent_view() is view and page.caption_groups()[index].key==group
         group_handle=tabs.tabButton(index,QTabBar.ButtonPosition.LeftSide)
