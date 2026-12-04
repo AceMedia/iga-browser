@@ -46,6 +46,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "The stale session update regression test failed." }
     python packaging/windows/test-update-blocker.py $staging $destination $setup
     if ($LASTEXITCODE -ne 0) { throw "The blocked update regression test failed." }
+    python packaging/windows/test-update-qt-blocker.py "$destination/runtime"
+    if ($LASTEXITCODE -ne 0) { throw "The IGA Qt blocker test failed." }
+    python packaging/windows/test-update-qt-orphan.py "$destination/runtime"
+    if ($LASTEXITCODE -ne 0) { throw "The orphaned IGA Qt helper test failed." }
     python packaging/windows/test-update-timeout.py $staging $destination "$env:SystemRoot\System32\where.exe"
     if ($LASTEXITCODE -ne 0) { throw "The browser-exit timeout regression test failed." }
     $probe = @'

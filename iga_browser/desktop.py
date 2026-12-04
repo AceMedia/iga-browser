@@ -128,6 +128,8 @@ def main(argv=None, folder=None, on_ready=None):
         def inset(self):
             return 0
 
+    terminal_cleanup = terminal.CleanupTracker()
+
     class Window(QMainWindow):
         def closeEvent(self, event):
             if any(pane.connected for _title, pane in terminal_tabs) and QMessageBox.question(
@@ -140,6 +142,7 @@ def main(argv=None, folder=None, on_ready=None):
                 return
             for _title, pane in terminal_tabs:
                 pane.disconnect()
+            terminal_cleanup.wait(5)
             save_session()
             view.stop()
             super().closeEvent(event)
@@ -445,7 +448,7 @@ def main(argv=None, folder=None, on_ready=None):
                 title = "SSH · " + args[-1]
             else:
                 args, title = local
-            pane = terminal.build(window, args, terminal_appearance)
+            pane = terminal.build(window, args, terminal_appearance, cleanup=terminal_cleanup)
         except (ImportError, ValueError, OSError) as error:
             QMessageBox.warning(window, "Could not open terminal", str(error))
             return

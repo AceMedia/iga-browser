@@ -172,8 +172,17 @@ try {{
         Where-Object {{ $_.Path -eq $launcher }})
     if ($launchers.Count) {{ $launchers | Wait-Process -Timeout 20 }}
     $runtime = Join-Path (Split-Path -Parent $launcher) 'runtime'
-    $runtimePaths = @((Join-Path $runtime 'pythonw.exe'), (Join-Path $runtime 'python.exe'))
-    $instances = @(Get-CimInstance Win32_Process -Filter "Name = 'pythonw.exe' OR Name = 'python.exe'" |
+    $qtHelper = Join-Path $runtime 'packages\\PyQt6\\Qt6\\bin\\QtWebEngineProcess.exe'
+    $runtimePaths = @((Join-Path $runtime 'pythonw.exe'), (Join-Path $runtime 'python.exe'), $qtHelper)
+    $processFilter = "Name = 'pythonw.exe' OR Name = 'python.exe' OR Name = 'QtWebEngineProcess.exe'"
+    # Qt's renderer can take a moment to exit after the browser closes.
+    for ($attempt = 0; $attempt -lt 10; $attempt++) {{
+        $qtInstances = @(Get-CimInstance Win32_Process -Filter "Name = 'QtWebEngineProcess.exe'" |
+            Where-Object {{ $_.ExecutablePath -eq $qtHelper }})
+        if (!$qtInstances.Count) {{ break }}
+        Start-Sleep -Milliseconds 500
+    }}
+    $instances = @(Get-CimInstance Win32_Process -Filter $processFilter |
         Where-Object {{ $_.ExecutablePath -in $runtimePaths -and $_.ProcessId -ne {os.getpid()} }})
     foreach ($instance in $instances) {{
         $candidateProcess = Get-Process -Id $instance.ProcessId -ErrorAction SilentlyContinue
@@ -182,15 +191,19 @@ try {{
         $age = ([DateTime]::UtcNow - $instance.CreationDate.ToUniversalTime()).TotalSeconds
         if ($candidateProcess -and !$parentProcess -and $candidateProcess.MainWindowHandle -eq [IntPtr]::Zero -and
             $children.Count -eq 0 -and $age -ge 120 -and
-            $instance.CommandLine -match '(?:^|\\s)--(?:private|tor)(?:\\s|$)') {{
+            ($instance.ExecutablePath -eq $qtHelper -or
+             $instance.CommandLine -match '(?:^|\\s)--(?:private|tor)(?:\\s|$)')) {{
             $current = Get-CimInstance Win32_Process -Filter ("ProcessId = " + $instance.ProcessId)
+            $currentParent = Get-Process -Id $instance.ParentProcessId -ErrorAction SilentlyContinue
+            $currentChildren = @(Get-CimInstance Win32_Process -Filter ("ParentProcessId = " + $instance.ProcessId))
             if ($current -and $current.CreationDate -eq $instance.CreationDate -and
-                $current.ExecutablePath -eq $instance.ExecutablePath) {{
+                $current.ExecutablePath -eq $instance.ExecutablePath -and !$currentParent -and
+                $currentChildren.Count -eq 0) {{
                 Stop-Process -Id $instance.ProcessId -Force -ErrorAction Stop
             }}
         }}
     }}
-    $remaining = @(Get-CimInstance Win32_Process -Filter "Name = 'pythonw.exe' OR Name = 'python.exe'" |
+    $remaining = @(Get-CimInstance Win32_Process -Filter $processFilter |
         Where-Object {{ $_.ExecutablePath -in $runtimePaths -and $_.ProcessId -ne {os.getpid()} }})
     if ($remaining.Count) {{ throw 'IGA_OTHER_INSTANCES' }}
     $hash = [System.Security.Cryptography.SHA256]::Create()

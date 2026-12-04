@@ -8,7 +8,38 @@ from shutil import which
 import subprocess
 import sys
 from threading import Event, Thread
+import time
 
+
+
+class CleanupTracker:
+    """Wait for cleanup of the terminal processes this browser started."""
+    def __init__(self):
+        self._workers = []
+
+    def close(self, process):
+        self._workers = [worker for worker in self._workers if worker.is_alive()]
+
+        def finish():
+            try:
+                process.terminate(force=True)
+            except (EOFError, OSError, RuntimeError):
+                pass
+            try:
+                process.close(force=True)
+            except (EOFError, OSError, RuntimeError):
+                pass
+
+        worker = Thread(target=finish, daemon=True)
+        self._workers.append(worker)
+        worker.start()
+
+    def wait(self, timeout):
+        deadline = time.monotonic() + timeout
+        for worker in self._workers:
+            worker.join(max(0, deadline - time.monotonic()))
+        self._workers = [worker for worker in self._workers if worker.is_alive()]
+        return not self._workers
 
 def ssh_arguments(host, port, username, identity=""):
     host, username = host.strip(), username.strip()
@@ -147,7 +178,8 @@ def connect_dialog(window):
     return host.text(), port.value(), username.text(), identity.text()
 
 
-def build(window, args, appearance=None):
+def build(window, args, appearance=None, cleanup=None):
+    cleanup = cleanup or CleanupTracker()
     import pyte
     from PyQt6.QtCore import Qt, QTimer
     from PyQt6.QtGui import QColor, QFont, QFontDatabase, QKeySequence, QTextCharFormat, QTextCursor
@@ -414,13 +446,6 @@ def build(window, args, appearance=None):
             stopped.set()
             self.timer.stop()
 
-            def close_process():
-                try:
-                    process.terminate(force=True)
-                    process.close(force=True)
-                except (EOFError, OSError):
-                    pass
-
-            Thread(target=close_process, daemon=True).start()
+            cleanup.close(process)
 
     return Pane()
