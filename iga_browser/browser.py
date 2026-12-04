@@ -1091,7 +1091,7 @@ def build(win, host, initial_url=None, restore_urls=()):
     import shutil
     import time
     from . import media
-    from PyQt6.QtCore import QCoreApplication, QEvent, QSignalBlocker, QSize, QStringListModel, Qt, QTimer, QUrl, pyqtSignal
+    from PyQt6.QtCore import QCoreApplication, QEvent, QObject, QSignalBlocker, QSize, QStringListModel, Qt, QTimer, QUrl, pyqtSignal
     from PyQt6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QPainter, QShortcut
     from PyQt6.QtWidgets import (QApplication, QCompleter, QDialog, QDockWidget, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMessageBox,
                                  QMenu, QProgressBar, QPushButton, QSizePolicy, QStackedWidget,
@@ -1735,7 +1735,7 @@ def build(win, host, initial_url=None, restore_urls=()):
             def focusOutEvent(self, event):
                 super().focusOutEvent(event)
                 if st["editing"]:
-                    QTimer.singleShot(0, lambda: st["collapse"]())
+                    QTimer.singleShot(0, lambda: st["collapse"]() if not completer.popup().isVisible() else None)
 
         field = AddressField(bar)
         field.setObjectName("tabfield")         # style.py: the field colour inside the open tab, no frame of its own
@@ -2150,6 +2150,21 @@ def build(win, host, initial_url=None, restore_urls=()):
                 return
             go(value)
             collapse(to_view=True)
+        class SuggestionKeys(QObject):
+            def eventFilter(self, watched, event):
+                if (event.type() == QEvent.Type.KeyPress and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+                        and completer.popup().isVisible()):
+                    index = completer.popup().currentIndex()
+                    if index.isValid():
+                        value = index.data(Qt.ItemDataRole.DisplayRole)
+                        if isinstance(value, str):
+                            submit_address(value)
+                            completer.popup().hide()
+                            return True
+                return False
+        suggestion_keys = SuggestionKeys(completer.popup())
+        field.suggestion_keys = suggestion_keys
+        completer.popup().installEventFilter(suggestion_keys)
         completer.activated[str].connect(submit_address)
         field.returnPressed.connect(lambda: submit_address(field.text()))
         page.agent_view = current
