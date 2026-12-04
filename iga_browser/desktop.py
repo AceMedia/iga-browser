@@ -245,6 +245,8 @@ def main(argv=None, folder=None, on_ready=None):
                 border: none; border-radius: 0; margin: 0; padding: 0;
             }
             QMainWindow::separator { background: $border; width: 1px; height: 1px; }
+            QDockWidget#igaDevToolsDock { background: $bg; color: $text; border: none; }
+            QDockWidget#igaDevToolsDock::title { background: $panel; color: $text; border-bottom: 1px solid $border; padding: 4px; }
             QLabel#igaTransferLabel { color: $accent; font-size: 11px; border-left: 1px solid $border; }
             QPushButton#igaPrivateButton { background: $bg; border: none; border-right: 1px solid $border; padding: 0; }
             QPushButton#igaMinimiseButton, QPushButton#igaMinimiseButton:focus {

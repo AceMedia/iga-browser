@@ -11,7 +11,10 @@ class DeveloperToolsTests(unittest.TestCase):
         if importlib.util.find_spec("PyQt6") is None:
             self.skipTest("PyQt6 unavailable")
         env = os.environ.copy()
-        env["QT_QPA_PLATFORM"] = "offscreen"
+        if sys.platform != "darwin":
+            env["QT_QPA_PLATFORM"] = "offscreen"
+        else:
+            env.pop("QT_QPA_PLATFORM", None)
         if sys.platform.startswith("linux"):
             env["QTWEBENGINE_DISABLE_SANDBOX"] = "1"
         fixture = Path(__file__).parent / "fixtures" / "devtools_smoke.py"

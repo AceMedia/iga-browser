@@ -6,7 +6,9 @@ class MediaTabTests(unittest.TestCase):
     def test_media_tab(self):
         if importlib.util.find_spec('PyQt6') is None:
             self.skipTest('PyQt6 unavailable')
-        env=os.environ.copy();env['QT_QPA_PLATFORM']='offscreen'
+        env=os.environ.copy()
+        if sys.platform != 'darwin':env['QT_QPA_PLATFORM']='offscreen'
+        else:env.pop('QT_QPA_PLATFORM',None)
         if sys.platform.startswith('linux'):env['QTWEBENGINE_DISABLE_SANDBOX']='1'
         fixture=Path(__file__).parent/'fixtures'/'media_smoke.py'
         run=subprocess.run([sys.executable,str(fixture)],env=env,capture_output=True,text=True,timeout=45)
