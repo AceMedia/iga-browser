@@ -42,6 +42,8 @@ try {
     Run-Checked "$destination/IGA.exe" "--smoke-test"
     $staging = if ($browserProfile) { $browserProfile } else { Join-Path $env:RUNNER_TEMP "IGA Staged Update" }
     New-Item -ItemType Directory -Path $staging -Force | Out-Null
+    python packaging/windows/test-update-orphan.py $staging $destination "$env:SystemRoot\System32\where.exe"
+    if ($LASTEXITCODE -ne 0) { throw "The stale session update regression test failed." }
     python packaging/windows/test-update-blocker.py $staging $destination $setup
     if ($LASTEXITCODE -ne 0) { throw "The blocked update regression test failed." }
     $probe = @'
