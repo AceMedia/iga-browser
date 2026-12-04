@@ -9,6 +9,6 @@ class MediaTabTests(unittest.TestCase):
         env=os.environ.copy();env['QT_QPA_PLATFORM']='offscreen'
         if sys.platform.startswith('linux'):env['QTWEBENGINE_DISABLE_SANDBOX']='1'
         fixture=Path(__file__).parent/'fixtures'/'media_smoke.py'
-        run=subprocess.run([sys.executable,str(fixture)],env=env,capture_output=True,text=True,timeout=45)
+        run=subprocess.run([sys.executable,str(fixture)],env=env,capture_output=True,text=True,timeout=55)
         self.assertEqual(run.returncode,0,run.stdout+run.stderr)
         self.assertIn('PASS media tab',run.stdout)

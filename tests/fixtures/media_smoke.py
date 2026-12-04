@@ -22,8 +22,8 @@ result=[]
 with ThreadingHTTPServer(('127.0.0.1',0),Site) as server, tempfile.TemporaryDirectory(prefix='iga-media-test-',ignore_cleanup_errors=True) as folder:
  threading.Thread(target=server.serve_forever,daemon=True).start()
  def ready(app,window):
-  deadline=time.monotonic()+20
-  phase=['waiting'];seen_signal=[False]
+  deadline=time.monotonic()+30
+  phase=['waiting'];seen_signal=[False];isolation=[None];isolation_pending=[False]
   def start():
    page=window.centralWidget();view=page.agent_view()
    if view is None:QTimer.singleShot(100,start);return
@@ -36,22 +36,35 @@ with ThreadingHTTPServer(('127.0.0.1',0),Site) as server, tempfile.TemporaryDire
      if phase[0]=='waiting' and state:
       if state.get('playback')=='playing' and max(state.get('bands') or (0,))>0:seen_signal[0]=True
       art=page.caption_media_art()
-      tabs=window.caption_tabs;button=tabs.tabButton(0,QTabBar.ButtonPosition.LeftSide)
+      tabs=window.caption_tabs;container=tabs.tabButton(0,QTabBar.ButtonPosition.RightSide);button=container.findChild(QToolButton,'igaMediaButton') if container else None
       if seen_signal[0] and art and art[0] is not None and button:
-       assert tabs.tabRect(0).width()>=195 and button.accessibleName().startswith('Pause')
-       window.set_tab_location('left');app.processEvents()
-       side=window.findChild(QListWidget,'igaSideTabs');row=side.itemWidget(side.item(0))
-       control=row.findChild(QToolButton,'igaMediaButton');assert control and control.accessibleName().startswith('Pause')
-       phase[0]='pause';control.click()
+       if isolation[0] is None:
+        if not isolation_pending[0]:
+         isolation_pending[0]=True
+         view.page().runJavaScript("typeof window.__igaAudioMeter === 'undefined' && typeof window.__igaAlbumArt === 'undefined'",lambda value:isolation.__setitem__(0,bool(value)))
+       elif not isolation[0]:raise AssertionError('media internals visible to the site')
+       else:
+        assert tabs.tabRect(0).width()>=195 and button.accessibleName().startswith('Pause')
+        window.set_tab_location('left');app.processEvents()
+        side=window.findChild(QListWidget,'igaSideTabs');row=side.itemWidget(side.item(0))
+        control=row.findChild(QToolButton,'igaMediaButton');assert control and control.accessibleName().startswith('Pause')
+        phase[0]='pause';control.click()
      elif phase[0]=='pause' and state and state.get('playback')=='paused':
       assert not state.get('bands');phase[0]='navigate';page.agent_navigate('http://127.0.0.1:%d/blank'%server.server_port)
      elif phase[0]=='navigate' and page.caption_media()==(None,) and page.caption_media_art()==(None,):
+      phase[0]='close_wait';page.agent_navigate('http://127.0.0.1:%d/'%server.server_port)
+     elif phase[0]=='close_wait' and state and state.get('playback')=='playing':
+      window.set_tab_location('top');app.processEvents()
+      control=window.caption_tabs.tabButton(0,QTabBar.ButtonPosition.RightSide)
+      close=control.findChild(QToolButton,'igaTabClose') if control else None
+      if close:phase[0]='closed';close.click()
+     elif phase[0]=='closed' and page.caption_media()==(None,):
       result.append('PASS media tab');window.close();return
      if time.monotonic()>deadline:result.append('FAIL timeout: '+repr((phase[0],state)));window.close();return
      QTimer.singleShot(200,poll)
     except Exception as error:result.append('FAIL '+repr(error));window.close()
    QTimer.singleShot(200,poll)
-  QTimer.singleShot(200,start);QTimer.singleShot(24000,window.close)
+  QTimer.singleShot(200,start);QTimer.singleShot(35000,window.close)
  desktop.main([],folder=Path(folder),on_ready=ready);server.shutdown()
 if result!=['PASS media tab']:raise SystemExit(repr(result))
 print(result[0])
