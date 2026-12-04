@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
-from . import agent, browser, chrome, passwords, pixelicon, terminal, tor_browser, tour, updates, wsl
+from . import agent, browser, chrome, passwords, pixelicon, single_instance, terminal, tor_browser, tour, updates, wsl
 
 
 def process_has_visible_window(pid):
@@ -82,7 +82,13 @@ def main(argv=None, folder=None, on_ready=None):
     lock = QLockFile(str(folder / "browser.lock"))
     lock.setStaleLockTime(0)
     if not lock.tryLock(0):
-        print("IGA is already using this profile.", file=sys.stderr)
+        activated = single_instance.activate_existing(folder)
+        if not activated:
+            QMessageBox.information(None, "IGA is already open",
+                "IGA is already using this profile. Find its existing window or update warning and close it before trying again.")
+        elif address:
+            QMessageBox.information(None, "IGA is already open",
+                "IGA is already open. Enter the address in its existing window.")
         return 1
 
     if on_ready is None and updates.update_in_progress(folder):
@@ -146,6 +152,14 @@ def main(argv=None, folder=None, on_ready=None):
     }
     terminal_stack = None
     window = Window()
+    def activate_window():
+        target = app.activeModalWidget() or window
+        if target.isMinimized():
+            target.showNormal()
+        target.raise_()
+        target.activateWindow()
+
+    activation_server = single_instance.listen(folder, window, activate_window)
     window.terminal_glass = sys.platform != "darwin"
     if window.terminal_glass:
         window.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
