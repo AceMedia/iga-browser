@@ -3,12 +3,15 @@ import os
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 os.environ['QTWEBENGINE_CHROMIUM_FLAGS'] = '--disable-gpu --no-sandbox'
 sys.path.insert(0, str(Path(sys.argv[1]).resolve()))
-from PyQt6.QtCore import QTimer
-from PyQt6.QtWidgets import QLineEdit, QMenu, QTabBar
+from PyQt6.QtCore import QEvent, QPointF, QTimer, Qt
+from PyQt6.QtGui import QDrag, QMouseEvent
+from PyQt6.QtWidgets import QLineEdit, QListWidget, QMenu, QPushButton, QTabBar
+from PyQt6.QtTest import QTest
 from iga_browser import desktop
 
 outcome = []
@@ -41,6 +44,36 @@ with tempfile.TemporaryDirectory(prefix='iga-groups-fixture-', ignore_cleanup_er
                     menu.close()
                 page.rename_caption_group(group, 'Reading')
                 assert 'Reading' in tabs.tabToolTip(0)
+                handle = tabs.tabButton(0, QTabBar.ButtonPosition.LeftSide)
+                assert handle is not None and handle.accessibleName() == 'Drag group Reading'
+                press = QMouseEvent(QEvent.Type.MouseButtonPress, QPointF(1, 1), Qt.MouseButton.LeftButton,
+                                    Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+                move = QMouseEvent(QEvent.Type.MouseMove, QPointF(50, 1), Qt.MouseButton.NoButton,
+                                   Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+                handle.mousePressEvent(press)
+                with patch.object(QDrag, 'exec', return_value=Qt.DropAction.MoveAction) as drag:
+                    handle.mouseMoveEvent(move)
+                    drag.assert_called_once()
+                event = Mock()
+                event.source.return_value = handle
+                event.mimeData.return_value.hasFormat.return_value = True
+                event.position.return_value = QPointF(-5, -5)
+                tabs.dropEvent(event)
+                event.acceptProposedAction.assert_called_once()
+                assert [item.key if item else None for item in page.caption_groups()] == [None, group, group]
+                window.set_tab_location('left')
+                QTest.qWait(50)
+                sidebar = window.findChild(QListWidget, 'igaSideTabs')
+                side_handle = next(button for button in sidebar.findChildren(QPushButton)
+                                   if button.accessibleName() == 'Drag group Reading')
+                side_event = Mock()
+                side_event.source.return_value = side_handle
+                side_event.mimeData.return_value.hasFormat.return_value = True
+                side_event.position.return_value = QPointF(sidebar.visualItemRect(sidebar.item(0)).center())
+                sidebar.dropEvent(side_event)
+                side_event.acceptProposedAction.assert_called_once()
+                assert [item.key if item else None for item in page.caption_groups()] == [group, group, None]
+                window.set_tab_location('top')
                 page.move_caption_tab(1, 2)
                 assert [item.key if item else None for item in page.caption_groups()] == [group, None, None]
                 page.select_caption_tab(0)
