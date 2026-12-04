@@ -892,9 +892,10 @@ _BODY = ["..############", "..############", "..#####..#####", "..#####..#####",
 ICONS = {
     "back": _BACK,
     "forward": [r[::-1] for r in _BACK],
-    "reload": _art(["", ".....######..##", "...########..##", "..##......#####", ".##.......#####",
-                    ".##.........###", ".##..........##", ".##..........##", ".##..........##",
-                    "..##........##", "...##......##", "....########", ".....######"]),
+    "reload": _art(["", "......#####...##", "....########..##", "...###....###.##",
+                    "..##.......#####", ".##........#####", ".##.......######", ".##",
+                    ".##", ".##", "..##.........##", "..###.......###", "...###.....###",
+                    "....#########", "......#####"]),
     "stop": _art(["", "", "..##........##", "..###......###", "...###....###", "....###..###", ".....######",
                   "......####", "......####", ".....######", "....###..###", "...###....###", "..###......###",
                   "..##........##"]),
@@ -1134,6 +1135,7 @@ def build(win, host, initial_url=None, restore_urls=()):
     import shutil
     import time
     from . import media
+    from .navigation import ReloadButton
     from PyQt6.QtCore import QCoreApplication, QEvent, QObject, QSignalBlocker, QSize, QStringListModel, Qt, QTimer, QUrl, pyqtSignal
     from PyQt6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QShortcut
     from PyQt6.QtWidgets import (QApplication, QCompleter, QDialog, QDockWidget, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMessageBox,
@@ -1682,7 +1684,7 @@ def build(win, host, initial_url=None, restore_urls=()):
         buttons = {}
 
         def icon_button(name, slot):
-            b = QPushButton("")
+            b = ReloadButton() if name == "reload" else QPushButton("")
             b.setObjectName("igaNavigationButton" if compact else "iconbtn")
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)     # as on the other tabs: the D-pad highlight reaches it
             b.setFixedSize(*(CHROME_CONTROL_SIZE if caption_tabs else (BUTTON_WIDTH, ROW_HEIGHT)))
@@ -2858,15 +2860,21 @@ def build(win, host, initial_url=None, restore_urls=()):
                 view.forward()
             elif what == "reload_or_stop":
                 if info().get("loading"):
+                    buttons["reload"].cancel_spin()
                     view.stop()
                 elif info().get("own") == "start":
+                    buttons["reload"].start_spin()
                     show_own(pages.current, "start")
                 elif not info().get("own"):
+                    buttons["reload"].start_spin()
                     view.reload()
             elif what == "reload":
                 if not info().get("own"):
+                    if not info().get("loading"):
+                        buttons["reload"].start_spin()
                     view.reload()
             elif what == "stop":
+                buttons["reload"].cancel_spin()
                 view.stop()
 
         def zoom(direction):

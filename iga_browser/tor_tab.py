@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
 
 from . import browser, tor_browser
 from .chrome import TOR_GLYPH
+from .navigation import ReloadButton
 from .pixelicon import bitmap_icon
 from .tor_tab_worker import MAX_COMMAND, MAX_FRAME, MAX_SIDE
 
@@ -200,7 +201,7 @@ class TorTab(QWidget):
         self.navigation_buttons = {}
         for command in ("back", "forward", "reload"):
             name = browser.ICON_WORDS[command]
-            button = QPushButton(self.toolbar)
+            button = ReloadButton(self.toolbar) if command == "reload" else QPushButton(self.toolbar)
             button.setObjectName("igaNavigationButton")
             button.setIconSize(QSize(browser.CHROME_ICON_SIZE, browser.CHROME_ICON_SIZE))
             button.setFixedSize(*browser.CHROME_CONTROL_SIZE)
@@ -213,7 +214,7 @@ class TorTab(QWidget):
         for sequence, action in (
             ("Ctrl+L", self.focus_address),
             ("Ctrl+W", self.close_requested.emit),
-            ("Ctrl+R", lambda: self.send("reload")),
+            ("Ctrl+R", self.reload_page),
             ("Escape", self.stop_loading),
             ("Alt+Left", self.navigation_buttons["back"].click),
             ("Alt+Right", self.navigation_buttons["forward"].click),
@@ -341,10 +342,21 @@ class TorTab(QWidget):
         button.setAccessibleName(browser.ICON_WORDS[glyph])
 
     def navigation_action(self, command):
-        self.send("stop" if command == "reload" and self.loading else command)
+        if command != "reload":
+            self.send(command)
+        elif self.loading:
+            self.stop_loading()
+        else:
+            self.reload_page()
+
+    def reload_page(self):
+        if not self.loading:
+            self.navigation_buttons["reload"].start_spin()
+        self.send("reload")
 
     def stop_loading(self):
         if self.loading:
+            self.navigation_buttons["reload"].cancel_spin()
             self.send("stop")
 
     def focus_address(self):

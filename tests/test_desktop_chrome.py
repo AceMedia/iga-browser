@@ -18,13 +18,14 @@ class DesktopChromeTests(unittest.TestCase):
             if error.name == "PyQt6":
                 self.skipTest(str(error))
             raise
-        from PyQt6.QtCore import QPoint, QSettings, QTimer, Qt
+        from PyQt6.QtCore import QAbstractAnimation, QPoint, QSettings, QTimer, Qt
         from PyQt6.QtGui import QFontMetrics, QPalette, QWindow
         from PyQt6.QtTest import QTest
         from PyQt6.QtWidgets import QLabel, QLineEdit, QListWidget, QMenu, QPushButton, QTabBar, QToolButton, QWidget
         from PyQt6.QtWebEngineWidgets import QWebEngineView
 
         from iga_browser import desktop
+        from iga_browser.navigation import ReloadButton
 
         outcome = []
 
@@ -67,6 +68,22 @@ class DesktopChromeTests(unittest.TestCase):
                     self.assertTrue(window.settings["iga_keep_site_data"])
                     self.assertTrue(profile.isOffTheRecord())
                     self.assertEqual(len(controls), 5)
+                    reload_button = next(button for button in controls if isinstance(button, ReloadButton))
+                    for _ in range(40):
+                        if reload_button.accessibleName() == "Reload (Ctrl+R)":
+                            break
+                        QTest.qWait(50)
+                    self.assertEqual(reload_button.accessibleName(), "Reload (Ctrl+R)")
+                    ready_icon = reload_button.grab().toImage()
+                    reload_button.click()
+                    self.assertEqual(reload_button.spin.state(), QAbstractAnimation.State.Running)
+                    reload_button.spin.setCurrentTime(reload_button.spin.duration() // 3)
+                    self.assertNotEqual(reload_button.grab().toImage(), ready_icon)
+                    reload_button.spin.setCurrentTime(reload_button.spin.duration())
+                    window.reduce_motion = True
+                    reload_button.click()
+                    self.assertEqual(reload_button.spin.state(), QAbstractAnimation.State.Stopped)
+                    window.reduce_motion = False
                     geometry = [button.geometry() for button in controls]
                     window_width = window.width()
                     address_width = address.tabRect(address.currentIndex()).width()

@@ -10,7 +10,7 @@ import threading
 import time
 from unittest.mock import patch
 
-from PyQt6.QtCore import QPoint, QPointF, QSettings, QTimer, Qt
+from PyQt6.QtCore import QAbstractAnimation, QPoint, QPointF, QSettings, QTimer, Qt
 from PyQt6.QtGui import QWheelEvent
 from PyQt6.QtWidgets import QApplication, QMainWindow, QPushButton
 
@@ -155,6 +155,7 @@ with (
                         previous_requests = requests.count("/second")
                         assert not buttons["forward"].isEnabled()
                         buttons["reload"].click()
+                        assert buttons["reload"].spin.state() == QAbstractAnimation.State.Running
                         stage = 5
                     elif stage == 5 and requests.count("/second") > previous_requests:
                         proxy.shutdown()
