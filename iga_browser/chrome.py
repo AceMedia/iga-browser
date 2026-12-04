@@ -385,6 +385,11 @@ def build_menu_bar(window, browser_view):
 
         def tabSizeHint(self, index):
             size = super().tabSizeHint(index)
+            groups = getattr(browser_view, "caption_groups", lambda: ())()
+            group = groups[index] if index < len(groups) else None
+            previous = groups[index - 1] if 0 < index < len(groups) else None
+            if group is not None and (previous is None or previous.key != group.key):
+                size.setWidth(max(size.width(), 105 + min(120, self.fontMetrics().horizontalAdvance(group.name))))
             media = browser_view.caption_media()
             if index < len(media) and media[index]:
                 size.setWidth(max(195, min(240, size.width() + 70)))
@@ -755,7 +760,7 @@ def build_menu_bar(window, browser_view):
                     painter.end()
                     icon = QIcon(badge)
                 tabs.setTabIcon(index, icon)
-                ink = QColor("#b38bff") if private_tab else tabs.palette().windowText().color()
+                ink = QColor("#b38bff") if private_tab else QColor(window.caption_text)
                 tabs.setTabTextColor(index, ink)
                 tab_tip = (f"Tor tab · {title}" if window.tor_mode else
                            f"Private tab · {title}" if private_tab else title)

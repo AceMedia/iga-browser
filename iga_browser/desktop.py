@@ -232,6 +232,7 @@ def main(argv=None, folder=None, on_ready=None):
         app.setWindowIcon(icon)
         window.setWindowIcon(icon)
         window.caption_divider = palette["border"]
+        window.caption_text = palette["text"]
         if hasattr(window, "recolour_caption"):
             window.recolour_caption(palette["accent"])
         app.setStyleSheet("""
@@ -283,6 +284,8 @@ def main(argv=None, folder=None, on_ready=None):
             QDockWidget#igaTabSidebar, QListWidget#igaSideTabs {
                 border: none; border-radius: 0; margin: 0; padding: 0;
             }
+            QListWidget#igaSideTabs::item:selected { background: $panel; color: $text; }
+            QListWidget#igaSideTabs::item:hover { background: $border; }
             QMainWindow::separator { background: $border; width: 1px; height: 1px; }
             QDockWidget#igaDevToolsDock { background: $bg; color: $text; border: none; }
             QDockWidget#igaDevToolsDock::title { background: $panel; color: $text; border-bottom: 1px solid $border; padding: 4px; }
@@ -306,6 +309,8 @@ def main(argv=None, folder=None, on_ready=None):
             .replace("$accent", palette["accent"]))
         for _label, pane in terminal_tabs:
             pane.apply_appearance(terminal_appearance)
+        if window.isVisible() and hasattr(window, "refresh_caption_tabs"):
+            window.refresh_caption_tabs()
 
     window.refresh_caption = lambda: window.recolour_caption(palette["accent"])
     choice = regular_preferences.value("theme", "system")

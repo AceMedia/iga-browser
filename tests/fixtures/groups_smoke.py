@@ -9,7 +9,7 @@ os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 sys.path.insert(0, str(Path(sys.argv[1]).resolve()))
 from PyQt6.QtCore import QEvent, QPointF, QTimer, Qt
 from PyQt6.QtGui import QDrag, QMouseEvent
-from PyQt6.QtWidgets import QLineEdit, QListWidget, QMenu, QPushButton, QTabBar
+from PyQt6.QtWidgets import QLabel, QLineEdit, QListWidget, QMenu, QPushButton, QTabBar
 from PyQt6.QtTest import QTest
 from iga_browser import desktop
 
@@ -43,6 +43,11 @@ with tempfile.TemporaryDirectory(prefix='iga-groups-fixture-', ignore_cleanup_er
                     menu.close()
                 page.rename_caption_group(group, 'Reading')
                 assert 'Reading' in tabs.tabToolTip(0)
+                QTest.qWait(80)
+                if '--screenshot' in sys.argv:
+                    print('Tab widths', tabs.width(), tabs.sizeHint().width(),
+                          [tabs.tabRect(i).width() for i in range(tabs.count())], flush=True)
+                    window.grab().save(str(Path(__file__).with_name('group-top.png')))
                 handle = tabs.tabButton(0, QTabBar.ButtonPosition.LeftSide)
                 assert handle is not None and handle.accessibleName() == 'Drag group Reading'
                 press = QMouseEvent(QEvent.Type.MouseButtonPress, QPointF(1, 1), Qt.MouseButton.LeftButton,
@@ -65,6 +70,19 @@ with tempfile.TemporaryDirectory(prefix='iga-groups-fixture-', ignore_cleanup_er
                 sidebar = window.findChild(QListWidget, 'igaSideTabs')
                 side_handle = next(button for button in sidebar.findChildren(QPushButton)
                                    if button.accessibleName() == 'Drag group Reading')
+                appearance = next(menu for menu in window.findChildren(QMenu) if menu.title() == 'Appearance')
+                light = next(action for action in appearance.actions() if action.text() == 'Light')
+                light.trigger()
+                QTest.qWait(30)
+                assert window.caption_text == '#26212a'
+                assert any('#26212a' in label.styleSheet() for label in sidebar.findChildren(QLabel))
+                dark = next(action for action in appearance.actions() if action.text() == 'Dark')
+                dark.trigger()
+                QTest.qWait(30)
+                side_handle = next(button for button in sidebar.findChildren(QPushButton)
+                                   if button.accessibleName() == 'Drag group Reading')
+                if '--screenshot' in sys.argv:
+                    window.grab().save(str(Path(__file__).with_name('group-side.png')))
                 side_event = Mock()
                 side_event.source.return_value = side_handle
                 side_event.mimeData.return_value.hasFormat.return_value = True
