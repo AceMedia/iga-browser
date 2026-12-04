@@ -189,6 +189,9 @@ def main(argv=None, folder=None, on_ready=None):
         elif accent in ("amber", "cyan"):
             palette["accent"] = {"amber": ("#ffc37b", "#8d4800"),
                                  "cyan": ("#75dfeb", "#006a79")}[accent][0 if dark else 1]
+        icon = pixelicon.themed_app_icon(Path(__file__).resolve().parent / "art" / "iga-icon.png", palette["accent"])
+        app.setWindowIcon(icon)
+        window.setWindowIcon(icon)
         window.caption_divider = palette["border"]
         if hasattr(window, "recolour_caption"):
             window.recolour_caption(palette["accent"])
@@ -235,6 +238,11 @@ def main(argv=None, folder=None, on_ready=None):
             QPushButton:focus, QLineEdit:focus { border: 1px solid $accent; }
             QLineEdit#tabfield, QLineEdit#tabfield:focus { border: none; }
             QWidget#igaBookmarkBar { background: $panel; border-bottom: 1px solid $border; }
+            QWidget#igaSideContent { background: $bg; border: none; margin: 0; padding: 0; }
+            QDockWidget#igaTabSidebar, QListWidget#igaSideTabs {
+                border: none; border-radius: 0; margin: 0; padding: 0;
+            }
+            QMainWindow::separator { background: $border; width: 1px; height: 1px; }
             QLabel#igaTransferLabel { color: $accent; font-size: 11px; border-left: 1px solid $border; }
             QPushButton#igaPrivateButton { background: $bg; border: none; border-right: 1px solid $border; padding: 0; }
             QPushButton#igaMinimiseButton, QPushButton#igaMinimiseButton:focus {

@@ -800,6 +800,9 @@ def _art(rows):
 
 _BACK = _art(["", "", "......##", ".....##", "....##", "...##", "..##", "..############", "..############",
               "..##", "...##", "....##", ".....##", "......##"])
+_CHEVRON_BACK = _art(["", "", ".........##", "........##", ".......##", "......##", ".....##", "....##",
+                       "....##", ".....##", "......##", ".......##", "........##", ".........##"])
+
 _BODY = ["..############", "..############", "..#####..#####", "..#####..#####", "..#####..#####", "..############",
          "..############", "..############"]
 ICONS = {
@@ -1067,9 +1070,13 @@ def build(win, host, initial_url=None, restore_urls=()):
     def pixel_icon(name, scale=1):
         t = colours()
         ink = host.chrome_ink() if getattr(win, "uses_caption_tabs", False) else t["text"]
-        key = name, scale, ink, t["muted"]
+        desktop_arrow = getattr(win, "uses_caption_tabs", False) and name in ("back", "forward")
+        if desktop_arrow:
+            scale = 1
+        key = name, scale, ink, t["muted"], desktop_arrow
         if key not in chrome_icons:
-            chrome_icons[key] = host.bitmap_icon(ICONS[name], QColor(ink), scale, QColor(t["muted"]))
+            glyph = (_CHEVRON_BACK if name == "back" else [row[::-1] for row in _CHEVRON_BACK]) if desktop_arrow else ICONS[name]
+            chrome_icons[key] = host.bitmap_icon(glyph, QColor(ink), scale, QColor(t["muted"]))
         return chrome_icons[key]
 
     class Page(QWidget):
@@ -1306,6 +1313,14 @@ def build(win, host, initial_url=None, restore_urls=()):
             def __init__(self):
                 super().__init__()
                 self.widths = []
+
+            def paintEvent(self, event):
+                super().paintEvent(event)
+                if caption_tabs and self.currentIndex() >= 0:
+                    rect = self.tabRect(self.currentIndex())
+                    painter = QPainter(self)
+                    painter.fillRect(rect.x(), rect.y(), rect.width(), 1, QColor(0, 0, 0, 48))
+                    painter.fillRect(rect.x(), rect.y() + 1, rect.width(), 1, QColor(0, 0, 0, 22))
 
             def tabSizeHint(self, i):
                 w = self.widths[i] if 0 <= i < len(self.widths) else ICON_TAB

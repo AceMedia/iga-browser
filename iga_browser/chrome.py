@@ -171,6 +171,10 @@ def build_menu_bar(window, browser_view):
         def resizeEvent(self, event):
             super().resizeEvent(event)
             line.setGeometry(0, self.height() - 1, self.width(), 1)
+            highlight = getattr(self, "highlight", None)
+            if highlight is not None:
+                highlight.setGeometry(0, 0, self.width(), 2)
+                highlight.raise_()
 
         def mousePressEvent(self, event):
             if not caption_press(event):
@@ -204,6 +208,17 @@ def build_menu_bar(window, browser_view):
 
     header = Caption(window)
     header.setObjectName("igaCaption")
+    class CaptionHighlight(QWidget):
+        def paintEvent(self, event):
+            painter = QPainter(self)
+            painter.fillRect(0, 0, self.width(), 1, QColor(255, 255, 255, 32))
+            painter.fillRect(0, 1, self.width(), 1, QColor(255, 255, 255, 14))
+
+    header.highlight = CaptionHighlight(header)
+    header.highlight.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    header.highlight.setGeometry(0, 0, header.width(), 2)
+    header.highlight.show()
+    header.highlight.raise_()
     transfers = {}
     progress_colour = QColor("#ff799e")
     pulse = 0
@@ -375,11 +390,13 @@ def build_menu_bar(window, browser_view):
     row.addStretch(1)
 
     sidebar = QDockWidget("Tabs", window)
+    sidebar.setObjectName("igaTabSidebar")
     sidebar.setFeatures(QDockWidget.DockWidgetFeature.NoDockWidgetFeatures)
     sidebar.setTitleBarWidget(QWidget(sidebar))
     sidebar.setMinimumWidth(184)
     sidebar.setMaximumWidth(260)
     side_content = QWidget(sidebar)
+    side_content.setObjectName("igaSideContent")
     side_layout = QVBoxLayout(side_content)
     side_layout.setContentsMargins(0, 0, 0, 0)
     side_layout.setSpacing(0)
