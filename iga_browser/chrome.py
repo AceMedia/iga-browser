@@ -144,8 +144,8 @@ def apply_native_frame(window):
 
 
 def build_menu_bar(window, browser_view):
-    from PyQt6.QtCore import QPoint, QSignalBlocker, QSize, Qt, QTimer
-    from PyQt6.QtGui import QColor, QIcon, QPainter, QPixmap
+    from PyQt6.QtCore import QMimeData, QPoint, QSignalBlocker, QSize, Qt, QTimer
+    from PyQt6.QtGui import QColor, QDrag, QIcon, QPainter, QPixmap
     from PyQt6.QtWidgets import (QApplication, QDockWidget, QFrame, QHBoxLayout, QInputDialog, QLabel, QListWidget, QListWidgetItem,
                                  QMenu, QPushButton, QSizePolicy, QTabBar, QToolButton, QVBoxLayout, QWidget)
 
@@ -344,6 +344,41 @@ def build_menu_bar(window, browser_view):
             if width:
                 painter.fillRect(round(rect.x() + index * cell), rect.bottom() - 2, width, 2, progress_colour)
 
+    class GroupHandle(QPushButton):
+        def __init__(self, group, parent):
+            super().__init__(group.name, parent)
+            self.group_key = group.key
+            self.origin = None
+            self.setAccessibleName(f"Drag group {group.name}")
+            self.setToolTip(f"Drag group {group.name}")
+            self.setStyleSheet(f"background: transparent; border: 0; border-bottom: 1px solid {group.colour}; padding: 0 3px;")
+
+        def mousePressEvent(self, event):
+            if event.button() == Qt.MouseButton.LeftButton:
+                self.origin = event.position().toPoint()
+            super().mousePressEvent(event)
+
+        def mouseMoveEvent(self, event):
+            if (self.origin is not None and event.buttons() & Qt.MouseButton.LeftButton and
+                    (event.position().toPoint() - self.origin).manhattanLength() >= QApplication.startDragDistance()):
+                self.origin = None
+                drag = QDrag(self)
+                data = QMimeData()
+                data.setData("application/x-iga-tab-group", self.group_key.encode("ascii"))
+                drag.setMimeData(data)
+                drag.exec(Qt.DropAction.MoveAction)
+                return
+            super().mouseMoveEvent(event)
+
+        def mouseReleaseEvent(self, event):
+            self.origin = None
+            super().mouseReleaseEvent(event)
+
+    def local_group_drag(event):
+        source = event.source()
+        return (isinstance(source, GroupHandle) and source.window() is window and
+                event.mimeData().hasFormat("application/x-iga-tab-group"))
+
     class CaptionTabs(QTabBar):
         def minimumSizeHint(self):
             return QSize(0, super().minimumSizeHint().height())
@@ -377,6 +412,26 @@ def build_menu_bar(window, browser_view):
             if self.tabAt(event.position().toPoint()) >= 0 or not caption_double_click(event):
                 super().mouseDoubleClickEvent(event)
 
+        def dragEnterEvent(self, event):
+            if local_group_drag(event):
+                event.acceptProposedAction()
+            else:
+                super().dragEnterEvent(event)
+
+        def dragMoveEvent(self, event):
+            if local_group_drag(event):
+                event.acceptProposedAction()
+            else:
+                super().dragMoveEvent(event)
+
+        def dropEvent(self, event):
+            if not local_group_drag(event):
+                return super().dropEvent(event)
+            target = self.tabAt(event.position().toPoint())
+            target = len(web_titles) if target < 0 else min(target, len(web_titles))
+            if browser_view.move_caption_group(event.source().group_key, target):
+                event.acceptProposedAction()
+
     tabs = CaptionTabs(header)
     tabs.setObjectName("igaCaptionTabs")
     tabs.setAccessibleName("Open pages")
@@ -386,6 +441,7 @@ def build_menu_bar(window, browser_view):
     tabs.setDrawBase(False)
     tabs.setExpanding(False)
     tabs.setMovable(True)
+    tabs.setAcceptDrops(True)
     tabs.setElideMode(Qt.TextElideMode.ElideRight)
     tabs.setUsesScrollButtons(True)
     new_tab = QPushButton(header)
@@ -431,7 +487,29 @@ def build_menu_bar(window, browser_view):
     side_layout = QVBoxLayout(side_content)
     side_layout.setContentsMargins(0, 0, 0, 0)
     side_layout.setSpacing(0)
-    side_tabs = QListWidget(side_content)
+    class GroupSidebar(QListWidget):
+        def dragEnterEvent(self, event):
+            if local_group_drag(event):
+                event.acceptProposedAction()
+            else:
+                super().dragEnterEvent(event)
+
+        def dragMoveEvent(self, event):
+            if local_group_drag(event):
+                event.acceptProposedAction()
+            else:
+                super().dragMoveEvent(event)
+
+        def dropEvent(self, event):
+            if not local_group_drag(event):
+                return super().dropEvent(event)
+            target = self.indexAt(event.position().toPoint()).row()
+            target = len(web_titles) if target < 0 else min(target, len(web_titles))
+            if browser_view.move_caption_group(event.source().group_key, target):
+                event.acceptProposedAction()
+
+    side_tabs = GroupSidebar(side_content)
+    side_tabs.setAcceptDrops(True)
     side_tabs.setObjectName("igaSideTabs")
     side_tabs.setAccessibleName("Open tabs")
     side_layout.addWidget(side_tabs)
@@ -507,7 +585,7 @@ def build_menu_bar(window, browser_view):
     web_titles, web_index = (), 0
 
     class SideTabRow(QWidget):
-        def __init__(self, item, title_text, icon, ink, tip, media_info=None, group=None):
+        def __init__(self, item, title_text, icon, ink, tip, media_info=None, group=None, first_group=False):
             super().__init__(side_tabs)
             self.group = group
             self.item = item
@@ -534,6 +612,8 @@ def build_menu_bar(window, browser_view):
             close.setAccessibleName(f"Close {title_text}")
             close.setToolTip(f"Close {title_text}")
             close.clicked.connect(lambda: close_index(side_tabs.row(self.item)))
+            if first_group:
+                layout.addWidget(GroupHandle(group, self))
             layout.addWidget(symbol)
             layout.addWidget(label, 1)
             if media_info and media_info.get("can_control"):
@@ -628,13 +708,21 @@ def build_menu_bar(window, browser_view):
                 title = (media_info.get("title") or original_title) if media_info else original_title
                 group = groups[index] if index < len(groups) else None
                 previous_group = groups[index - 1] if 0 < index < len(groups) else None
-                if group is not None and (previous_group is None or previous_group.key != group.key):
-                    title = f"{group.name} · {title}"
+                first_group = group is not None and (previous_group is None or previous_group.key != group.key)
                 if index >= tabs.count():
                     tabs.addTab(title)
                     tabs.setTabButton(index, close_side, make_close(tabs))
                 elif tabs.tabText(index) != title:
                     tabs.setTabText(index, title)
+                left_side = QTabBar.ButtonPosition.LeftSide
+                handle = tabs.tabButton(index, left_side)
+                if handle is not None and (not first_group or not isinstance(handle, GroupHandle) or
+                                           handle.group_key != group.key or handle.text() != group.name):
+                    tabs.setTabButton(index, left_side, None)
+                    handle.deleteLater()
+                    handle = None
+                if first_group and handle is None:
+                    tabs.setTabButton(index, left_side, GroupHandle(group, tabs))
                 control = tabs.tabButton(index, close_side)
                 needs_media = bool(media_info and media_info.get("can_control"))
                 if needs_media and not isinstance(control, MediaActions):
@@ -686,7 +774,7 @@ def build_menu_bar(window, browser_view):
                 item.setForeground(ink)
                 item.setSizeHint(QSize(0, ROW_HEIGHT))
                 side_tabs.addItem(item)
-                side_tabs.setItemWidget(item, SideTabRow(item, title, icon, ink, tab_tip, media_info, group))
+                side_tabs.setItemWidget(item, SideTabRow(item, title, icon, ink, tab_tip, media_info, group, first_group))
             tabs.setCurrentIndex(selected)
             side_tabs.setCurrentRow(selected)
 

@@ -2611,11 +2611,20 @@ def build(win, host, initial_url=None, restore_urls=()):
             groups.rename_group(key, name)
             sync_group_order()
 
+        def move_caption_group(key, destination):
+            if key not in groups.groups or not 0 <= destination <= len(pages.order):
+                return False
+            position = sum(1 for pid in pages.order[:destination] if groups.membership.get(pid) != key)
+            groups.move_group(key, position)
+            sync_group_order()
+            return True
+
         page.caption_groups = caption_groups
         page.create_caption_group = create_caption_group
         page.assign_caption_group = assign_caption_group
         page.dissolve_caption_group = dissolve_caption_group
         page.rename_caption_group = rename_caption_group
+        page.move_caption_group = move_caption_group
 
         def caption_tab_actions(index):
             if not 0 <= index < len(pages.order):
