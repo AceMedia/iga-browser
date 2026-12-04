@@ -14,6 +14,9 @@ if __name__ == "__main__":
         from iga_browser.agent import main as serve_mcp
         serve_mcp()
         raise SystemExit(0)
+    if sys.argv[1:] == ["--tor-tab-smoke"]:
+        from iga_browser.tor_tab_smoke import run
+        raise SystemExit(run())
     if sys.argv[1:] == ["--desktop-services-smoke"]:
         from iga_browser.service_smoke import run
         raise SystemExit(run())

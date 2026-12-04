@@ -85,6 +85,7 @@ def run(folder=None):
         initialized = False
         last_status = None
         last_image = QImage()
+        last_frame_address = ""
 
         def report_navigation(ok=None):
             nonlocal last_status
@@ -104,7 +105,7 @@ def run(folder=None):
                 last_status = status
 
         def capture():
-            nonlocal frame_outstanding, last_image
+            nonlocal frame_outstanding, last_image, last_frame_address
             view = container.agent_view()
             if not visible or frame_outstanding or view is None or messages.full():
                 return
@@ -121,15 +122,17 @@ def run(folder=None):
                 image = image.scaled(width, height, Qt.AspectRatioMode.IgnoreAspectRatio,
                                      Qt.TransformationMode.SmoothTransformation)
                 image.setDevicePixelRatio(1)
-            if image == last_image:
+            address = (browser.external_address(view.url().toString()) or "")[:4096]
+            if address == last_frame_address and image == last_image:
                 return
             data = QByteArray()
             buffer = QBuffer(data)
             buffer.open(QIODevice.OpenModeFlag.WriteOnly)
             if image.save(buffer, "PNG") and data.size() <= MAX_FRAME:
                 last_image = image
+                last_frame_address = address
                 frame_outstanding = True
-                messages.put_nowait({"type": "frame", "width": width, "height": height,
+                messages.put_nowait({"type": "frame", "width": width, "height": height, "address": address,
                                       "png": base64.b64encode(bytes(data)).decode("ascii")})
 
         def poll():

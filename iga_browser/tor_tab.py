@@ -171,6 +171,7 @@ class TorTab(QWidget):
         self.outgoing = Queue(48)
         self.incoming = Queue(16)
         self.initial_address = initial_address
+        self.frame_address = ""
         self.ready = False
 
         self.status_directory = TemporaryDirectory(prefix="iga-tor-tab-status-")
@@ -282,6 +283,8 @@ class TorTab(QWidget):
                 except ValueError:
                     self.closed.set()
                     break
+                address = message.get("address")
+                self.frame_address = address[:4096] if isinstance(address, str) else ""
                 self.canvas.update()
                 self.send("ack-frame")
         if self.closed.is_set():

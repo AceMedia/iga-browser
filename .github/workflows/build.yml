@@ -79,6 +79,7 @@ jobs:
           security unlock-keychain -p "$password" "$keychain"
           security default-keychain -d user -s "$keychain"
           dist/IGA.app/Contents/MacOS/IGA --desktop-services-smoke
+          dist/IGA.app/Contents/MacOS/IGA --tor-tab-smoke
       - name: Smoke test bundled browser and package artifact
         if: runner.os != 'Windows'
         shell: bash

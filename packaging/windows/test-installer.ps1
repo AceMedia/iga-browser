@@ -115,6 +115,8 @@ updates.start_install(folder, ("v" + sys.argv[5], digest, setup.stat().st_size),
         $runtime = Join-Path $destination "runtime"
         & "$runtime/python.exe" "$runtime/launcher.py" --desktop-services-smoke
         if ($LASTEXITCODE -ne 0) { throw "The installed Tor or Windows Credential Manager check failed." }
+        & "$runtime/python.exe" "$runtime/launcher.py" --tor-tab-smoke
+        if ($LASTEXITCODE -ne 0) { throw "The installed Tor tab failed to open and close a live onion service." }
         python packaging/ssh-ci.py "$runtime/python.exe" "$runtime/launcher.py"
         if ($LASTEXITCODE -ne 0) { throw "The installed OpenSSH and ConPTY check failed." }
         & "$runtime/python.exe" "$PWD/packaging/windows/test-session-restart.py"
