@@ -62,6 +62,8 @@ from iga_browser import updates
 from PyQt6.QtCore import QSettings
 
 folder, install, source = map(Path, sys.argv[1:4])
+assert updates.CURRENT == "v0.1.0-preview.25", updates.CURRENT
+assert Path(updates.__file__).resolve().is_relative_to((install / "runtime" / "packages").resolve())
 setup = folder / updates.WINDOWS_SETUP
 shutil.copyfile(source, setup)
 with setup.open("rb") as file:
@@ -72,10 +74,10 @@ if sys.argv[4] == "true":
     settings.setValue("saved_tabs", [f"https://example.org/?tab={index}" for index in range(4)])
     settings.sync()
 sys.executable = str(install / "runtime" / "pythonw.exe")
-updates.start_install(folder, (updates.CURRENT, digest, setup.stat().st_size), relaunch=sys.argv[4] == "true")
+updates.start_install(folder, ("v" + sys.argv[5], digest, setup.stat().st_size), relaunch=sys.argv[4] == "true")
 '@
     $relaunch = if ($browserProfile) { "true" } else { "false" }
-    $probe | python - $staging $destination $setup $relaunch
+    $probe | & "$destination/runtime/python.exe" - $staging $destination $setup $relaunch $expectedVersion
     if ($LASTEXITCODE -ne 0) { throw "Could not start the staged update." }
     $resultPath = Join-Path $staging "update-result.json"
     $marker = Join-Path $staging "applying-update"
