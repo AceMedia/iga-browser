@@ -122,6 +122,8 @@ def add_menu(window, menu, preferences):
     from PyQt6.QtWidgets import QMessageBox
 
     privacy = menu.addMenu("Privacy")
+    private = privacy.addAction("Open private window", lambda: window.toggle_private())
+    private.setEnabled(not window.private_mode)
     enabled = privacy.addAction("Enable Tor windows")
     enabled.setCheckable(True)
     enabled.setChecked(preferences.value("tor_windows", False, type=bool))

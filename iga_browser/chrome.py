@@ -6,7 +6,10 @@ from .pixelicon import bitmap_icon, bitmap_image
 
 
 MENU_GLYPHS = {
-    "Settings": ("..#..#..", ".######.", "########", ".##..##.", ".##..##.", "########", ".######.", "..#..#.."),
+    "Settings": ("......####......", "......####......", "..###.####.###..", "..############..",
+                 "...###....###...", "..###......###..", "####........####", "####........####",
+                 "####........####", "####........####", "..###......###..", "...###....###...",
+                 "..############..", "..###.####.###..", "......####......", "......####......"),
     "Developer": ("..#..#..", ".#..#.#.", "#...#..#", ".#.#..#.", "..#..#.."),
     "WSL": ("########","#......#","#.#....#","#..#...#","#.#.##.#","########"),
     "Privacy": ("########","##....##","##....##",".##..##.","..####..","...##..."),
@@ -16,6 +19,11 @@ MENU_GLYPHS = {
 TERMINAL_GLYPH = (
     "########", "#......#", "#.#....#", "#..#...#",
     "#.#.##.#", "#......#", "########",
+)
+
+DOWNLOAD_GLYPH = (
+    "...##...", "...##...", "...##...", "#..##..#",
+    ".#.##.#.", "..####..", "...##...", ".######.",
 )
 
 GLOBE = (
@@ -130,7 +138,7 @@ def apply_native_frame(window):
 def build_menu_bar(window, browser_view):
     from PyQt6.QtCore import QPoint, QSignalBlocker, QSize, Qt, QTimer
     from PyQt6.QtGui import QColor, QIcon, QPainter, QPixmap
-    from PyQt6.QtWidgets import (QDockWidget, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+    from PyQt6.QtWidgets import (QApplication, QDockWidget, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
                                  QMenu, QPushButton, QSizePolicy, QTabBar, QToolButton, QVBoxLayout, QWidget)
 
     custom_frame = sys.platform != "darwin"
@@ -284,7 +292,8 @@ def build_menu_bar(window, browser_view):
 
         def recolour(self, accent):
             for button, name in self.buttons:
-                button.setIcon(bitmap_icon(MENU_GLYPHS[name], QColor(accent), scale=2))
+                glyph = MENU_GLYPHS[name]
+                button.setIcon(bitmap_icon(glyph, QColor(accent), scale=1 if len(glyph) == 16 else 2))
 
     menu = MenuStrip(header)
     class Globe(QLabel):
@@ -307,6 +316,14 @@ def build_menu_bar(window, browser_view):
         def minimumSizeHint(self):
             return QSize(0, super().minimumSizeHint().height())
 
+        def paintEvent(self, event):
+            super().paintEvent(event)
+            if window.tor_mode:
+                painter = QPainter(self)
+                for index in range(self.count()):
+                    rect = self.tabRect(index)
+                    painter.fillRect(rect.x(), rect.y(), rect.width(), 1, QColor("#a775df"))
+
         def mousePressEvent(self, event):
             if self.tabAt(event.position().toPoint()) >= 0 or not caption_press(event):
                 super().mousePressEvent(event)
@@ -323,6 +340,7 @@ def build_menu_bar(window, browser_view):
     tabs.setFixedHeight(ROW_HEIGHT)
     tabs.setDrawBase(False)
     tabs.setExpanding(False)
+    tabs.setMovable(True)
     tabs.setElideMode(Qt.TextElideMode.ElideRight)
     tabs.setUsesScrollButtons(True)
     new_tab = QPushButton("+", header)
@@ -336,7 +354,24 @@ def build_menu_bar(window, browser_view):
 
     new_tab.clicked.connect(open_web_tab)
     row.addWidget(tabs)
-    row.addWidget(new_tab)
+    private = QPushButton(header)
+    private.setObjectName("igaPrivateButton")
+    private.setFixedSize(*CHROME_CONTROL_SIZE)
+    private.setIconSize(QSize(CHROME_ICON_SIZE, CHROME_ICON_SIZE))
+    private.setCheckable(window.private_mode)
+    private.setChecked(window.private_mode)
+    private.setAccessibleName("Return to regular window" if window.private_mode else "New private tab")
+    private.setToolTip("Return to the regular window" if window.private_mode else "New private tab")
+    private.clicked.connect(lambda: window.toggle_private() if window.private_mode else
+                            getattr(browser_view, "open_private_tab", lambda: window.say("IGA is still starting."))())
+    tab_controls = QWidget(header)
+    tab_controls.setFixedSize(CHROME_CONTROL_SIZE[0] * 2, CHROME_CONTROL_SIZE[1])
+    tab_controls_layout = QHBoxLayout(tab_controls)
+    tab_controls_layout.setContentsMargins(0, 0, 0, 0)
+    tab_controls_layout.setSpacing(0)
+    tab_controls_layout.addWidget(new_tab)
+    tab_controls_layout.addWidget(private)
+    row.addWidget(tab_controls)
     row.addStretch(1)
 
     sidebar = QDockWidget("Tabs", window)
@@ -349,6 +384,7 @@ def build_menu_bar(window, browser_view):
     side_layout.setContentsMargins(0, 0, 0, 0)
     side_layout.setSpacing(0)
     side_tabs = QListWidget(side_content)
+    side_tabs.setObjectName("igaSideTabs")
     side_tabs.setAccessibleName("Open tabs")
     side_layout.addWidget(side_tabs)
     sidebar.setWidget(side_content)
@@ -360,25 +396,27 @@ def build_menu_bar(window, browser_view):
         if moving_to_side:
             area = Qt.DockWidgetArea.LeftDockWidgetArea if location == "left" else Qt.DockWidgetArea.RightDockWidgetArea
             window.addDockWidget(area, sidebar)
-            side_layout.addWidget(new_tab)
+            side_layout.addWidget(tab_controls)
         else:
-            row.insertWidget(row.indexOf(tabs) + 1, new_tab)
-        new_tab.show()
+            row.insertWidget(row.indexOf(tabs) + 1, tab_controls)
+        tab_controls.show()
         tabs.setVisible(not moving_to_side)
         sidebar.setVisible(moving_to_side)
 
     window.place_tabs = place_tabs
-    private = QPushButton("Tor" if window.tor_mode else "Private" if window.private_mode else "Private…", header)
-    private.setObjectName("igaPrivateButton")
-    private.setFixedHeight(ROW_HEIGHT)
-    private.setCheckable(window.private_mode)
-    private.setChecked(window.private_mode)
-    private.setToolTip("Return to the regular window" if window.private_mode else "Open a private window")
-    private.clicked.connect(lambda: window.toggle_private())
-    row.addWidget(private)
-    transfer_label = QLabel(header)
+    class TransferLabel(QLabel):
+        def paintEvent(self, event):
+            super().paintEvent(event)
+            painter = QPainter(self)
+            painter.fillRect(0, 0, 1, self.height(), QColor(window.caption_divider))
+            image = bitmap_image(DOWNLOAD_GLYPH, progress_colour, scale=2)
+            painter.drawImage(8, (self.height() - image.height()) // 2, image)
+
+    transfer_label = TransferLabel(header)
     transfer_label.setObjectName("igaTransferLabel")
-    transfer_label.setFixedWidth(156)
+    transfer_label.setFixedWidth(176)
+    transfer_label.setContentsMargins(22, 0, 0, 0)
+    transfer_label.setAccessibleName("Download and update progress")
     transfer_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
     transfer_label.hide()
     row.addWidget(transfer_label)
@@ -392,6 +430,74 @@ def build_menu_bar(window, browser_view):
                 break
 
     web_titles, web_index = (), 0
+
+    class SideTabRow(QWidget):
+        def __init__(self, item, title_text, icon, ink, tip):
+            super().__init__(side_tabs)
+            self.item = item
+            self.press_position = None
+            self.dragging = False
+            self.setToolTip(tip)
+            layout = QHBoxLayout(self)
+            layout.setContentsMargins(4, 0, 4, 0)
+            layout.setSpacing(6)
+            symbol = QLabel(self)
+            symbol.setFixedSize(16, 16)
+            symbol.setPixmap(icon.pixmap(16, 16))
+            symbol.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            label = QLabel(title_text, self)
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            label.setStyleSheet(f"color: {ink.name()}; background: transparent;")
+            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            close = QToolButton(self)
+            close.setObjectName("igaTabClose")
+            close.setText("×")
+            close.setFixedSize(18, 18)
+            close.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+            close.setAccessibleName(f"Close {title_text}")
+            close.setToolTip(f"Close {title_text}")
+            close.clicked.connect(lambda: close_index(side_tabs.row(self.item)))
+            layout.addWidget(symbol)
+            layout.addWidget(label, 1)
+            layout.addWidget(close)
+
+        def mousePressEvent(self, event):
+            if event.button() == Qt.MouseButton.LeftButton:
+                self.press_position = event.position().toPoint()
+                self.dragging = False
+                side_tabs.setCurrentItem(self.item)
+                event.accept()
+            else:
+                super().mousePressEvent(event)
+
+        def mouseMoveEvent(self, event):
+            if (self.press_position is not None and event.buttons() & Qt.MouseButton.LeftButton and
+                    (event.position().toPoint() - self.press_position).manhattanLength() >= QApplication.startDragDistance()):
+                self.dragging = True
+                self.setCursor(Qt.CursorShape.ClosedHandCursor)
+                event.accept()
+            else:
+                super().mouseMoveEvent(event)
+
+        def mouseReleaseEvent(self, event):
+            if event.button() == Qt.MouseButton.LeftButton and self.dragging:
+                old = side_tabs.row(self.item)
+                point = side_tabs.viewport().mapFromGlobal(event.globalPosition().toPoint())
+                target = side_tabs.indexAt(point).row()
+                self.dragging = False
+                self.unsetCursor()
+                self.press_position = None
+                if 0 <= old < len(web_titles) and 0 <= target < len(web_titles):
+                    QTimer.singleShot(0, lambda: browser_view.move_caption_tab(old, target))
+                event.accept()
+                return
+            self.press_position = None
+            super().mouseReleaseEvent(event)
+
+        def contextMenuEvent(self, event):
+            open_tab_menu(self, side_tabs.row(self.item), event.pos())
+            event.accept()
 
     def close_index(index):
         if 0 <= index < len(web_titles):
@@ -441,19 +547,32 @@ def build_menu_bar(window, browser_view):
                 tabs.setTabIcon(index, icon)
                 ink = QColor("#b38bff") if private_tab else tabs.palette().windowText().color()
                 tabs.setTabTextColor(index, ink)
-                tab_tip = f"Private tab · {title}" if private_tab else title
+                tab_tip = (f"Tor tab · {title}" if window.tor_mode else
+                           f"Private tab · {title}" if private_tab else title)
                 tabs.setTabToolTip(index, tab_tip)
-                item = QListWidgetItem(icon, title)
+                tabs.setAccessibleTabName(index, tab_tip)
+                item = QListWidgetItem()
+                item.setData(Qt.ItemDataRole.AccessibleTextRole, title)
                 item.setToolTip(tab_tip)
                 item.setForeground(ink)
+                item.setSizeHint(QSize(0, ROW_HEIGHT))
                 side_tabs.addItem(item)
+                side_tabs.setItemWidget(item, SideTabRow(item, title, icon, ink, tab_tip))
             tabs.setCurrentIndex(selected)
             side_tabs.setCurrentRow(selected)
 
     def sync_tabs(titles, selected):
         nonlocal web_titles, web_index
+        previous = web_titles
         web_titles, web_index = titles, selected
-        refresh_tabs()
+        if titles == previous:
+            active = window.active_terminal()
+            index = web_index if active < 0 else len(web_titles) + active
+            with QSignalBlocker(tabs), QSignalBlocker(side_tabs):
+                tabs.setCurrentIndex(index)
+                side_tabs.setCurrentRow(index)
+        else:
+            refresh_tabs()
 
     def select_tab(index):
         if 0 <= index < len(web_titles):
@@ -464,6 +583,16 @@ def build_menu_bar(window, browser_view):
 
     window.refresh_caption_tabs = refresh_tabs
     window.web_caption_state = lambda: (web_titles, web_index)
+
+    def move_caption(source, destination):
+        if (source >= len(web_titles) or destination >= len(web_titles)
+                or not browser_view.move_caption_tab(source, destination)):
+            with QSignalBlocker(tabs):
+                tabs.moveTab(destination, source)
+            return
+        refresh_tabs()
+
+    tabs.tabMoved.connect(move_caption)
 
     def open_tab_menu(widget, index, position):
         if index < 0:
@@ -508,7 +637,9 @@ def build_menu_bar(window, browser_view):
         nonlocal progress_colour
         progress_colour = QColor(accent)
         line.update()
+        transfer_label.update()
         menu.recolour(accent)
+        private.setIcon(bitmap_icon(MENU_GLYPHS["Privacy"], QColor(accent), scale=2))
         refresh_tabs()
         if title.accessibleName() == "IGA":
             image = bitmap_image(GLOBE, QColor(accent))

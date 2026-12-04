@@ -731,13 +731,12 @@ def editor_box(width, first=True, last=True):
 
 
 def address_runs(url):
-    """The address shown in the current page's tab as (lead, host, rest): https:// is left out (the padlock says
-    it), http:// is kept; anything not a web address is all in `rest`."""
+    """The address shown in the current page's tab as (scheme, host, rest)."""
     url = url or ""
     if not _web(url):
         return "", "", url
     parts = urlsplit(url)
-    lead = "" if parts.scheme == "https" else parts.scheme + "://"
+    lead = parts.scheme + "://"
     head = parts.scheme + "://" + parts.netloc
     return lead, parts.netloc, url[len(head):]
 
@@ -761,7 +760,9 @@ def elide_address(lead, host, rest, fits):
 def address_label(lead, host, rest, colours):
     """The address as one line: the site in the app's text colour, the rest in its muted colour, all escaped."""
     c = page_colours(colours)
-    return (f"<span style=\"color:{c['text']}\">{html.escape(lead + host)}</span>"
+    lead_colour = c['muted'] if lead.lower() == "https://" else c['text']
+    return (f"<span style=\"color:{lead_colour}\">{html.escape(lead)}</span>"
+            f"<span style=\"color:{c['text']}\">{html.escape(host)}</span>"
             f"<span style=\"color:{c['muted']}\">{html.escape(rest)}</span>")
 
 
@@ -1037,8 +1038,8 @@ def build(win, host, initial_url=None, restore_urls=()):
     and fonts; only the web page itself is styled by the site. Every decision is a plain function above."""
     import shutil
     import time
-    from PyQt6.QtCore import QCoreApplication, QEvent, QSize, Qt, QTimer, QUrl, pyqtSignal
-    from PyQt6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QShortcut
+    from PyQt6.QtCore import QCoreApplication, QEvent, QSignalBlocker, QSize, Qt, QTimer, QUrl, pyqtSignal
+    from PyQt6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QPainter, QShortcut
     from PyQt6.QtWidgets import (QApplication, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMessageBox,
                                  QMenu, QProgressBar, QPushButton, QSizePolicy, QStackedWidget,
                                  QToolButton, QVBoxLayout, QWidget)
@@ -1098,6 +1099,7 @@ def build(win, host, initial_url=None, restore_urls=()):
     page.open_graphics = lambda: None
     page.select_caption_tab = lambda _index: None
     page.close_caption_tab = lambda _index: None
+    page.move_caption_tab = lambda _source, _destination: False
     page.caption_tab_actions = lambda _index: ()
     page.agent_view = lambda: None
     outer = QVBoxLayout(page)
@@ -1422,11 +1424,32 @@ def build(win, host, initial_url=None, restore_urls=()):
         mark_lab.clicked.connect(lambda: site_info())
         mark_lab.hide()
         fav_lab, text_lab = QLabel(address), QLabel(address)
+        text_lab.setObjectName("igaAddressText")
         text_lab.setTextFormat(Qt.TextFormat.RichText)
         text_lab.setFont(host.pixel_font(14 if compact else FONT_PX))
         fav_lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         class AddressField(QLineEdit):
+            def paintEvent(self, event):
+                super().paintEvent(event)
+                text = self.text()
+                if text[:8].lower() != "https://":
+                    return
+                if self.cursorPosition() < 8:
+                    return  # Keep the native caret and input-method text clear while editing the scheme.
+                selection = self.selectionStart()
+                if selection >= 0 and selection < 8:
+                    return
+                metrics = QFontMetrics(self.font())
+                caret = self.cursorRect()
+                start = caret.x() + caret.width() // 2 - metrics.horizontalAdvance(text[:self.cursorPosition()])
+                width = metrics.horizontalAdvance(text[:8])
+                overlay = self.palette().base().color()
+                overlay.setAlpha(120)
+                painter = QPainter(self)
+                painter.setClipRect(self.contentsRect())
+                painter.fillRect(start, 0, width, self.height(), overlay)
+
             def focusOutEvent(self, event):
                 super().focusOutEvent(event)
                 if st["editing"]:
@@ -1434,7 +1457,7 @@ def build(win, host, initial_url=None, restore_urls=()):
 
         field = AddressField(bar)
         field.setObjectName("tabfield")         # style.py: the field colour inside the open tab, no frame of its own
-        field.setFont(host.pixel_font(15 if compact else FONT_PX))
+        field.setFont(host.pixel_font(14 if compact else FONT_PX))
         if compact:
             field.setTextMargins(8, 0, 8, 0)
         field.setPlaceholderText("Type an address, then Enter")
@@ -1665,8 +1688,8 @@ def build(win, host, initial_url=None, restore_urls=()):
                     kind = "page"
                 mx, my, mw, mh = slots["mark"]
                 mark_lab.setGeometry(address.x() + mx - 2, my - 2, mw + 4, mh + 4)
-                mark_lab.setIcon(pixel_icon(kind, ICON_SCALE) if kind else QIcon())
-                mark_lab.setIconSize(QSize(mw, mh))
+                mark_lab.setIcon(pixel_icon(kind, 1) if kind else QIcon())
+                mark_lab.setIconSize(QSize(min(GLYPH, mw), min(GLYPH, mh)))
                 words = f"Site information · {mark_words(url, own)}"
                 mark_lab.setToolTip(words)
                 mark_lab.setAccessibleName(words)
@@ -2231,6 +2254,28 @@ def build(win, host, initial_url=None, restore_urls=()):
                 close_page(pages.order[index])
 
         page.close_caption_tab = close_caption_tab
+
+        def move_caption_tab(source, destination):
+            if not (0 <= source < len(pages.order) and 0 <= destination < len(pages.order)):
+                return False
+            if source == destination:
+                return True
+            pid = pages.order[source]
+            holder = st["holders"][pid]
+            current_holder = st["holders"][pages.current]
+            pages.move(pid, destination)
+            with QSignalBlocker(bar), QSignalBlocker(stack):
+                bar.moveTab(source, destination)
+                stack.removeWidget(holder)
+                stack.insertWidget(destination, holder)
+                stack.setCurrentWidget(current_holder)
+                bar.setCurrentIndex(pages.index(pages.current))
+            relayout()
+            page.caption_details_changed.emit()
+            page.session_changed.emit()
+            return True
+
+        page.move_caption_tab = move_caption_tab
 
         def caption_tab_actions(index):
             if not 0 <= index < len(pages.order):

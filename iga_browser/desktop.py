@@ -197,8 +197,10 @@ def main(argv=None, folder=None, on_ready=None):
             QTabBar#igaCaptionTabs::tab { padding: 0 8px; height: 36px; min-width: 38px; max-width: 105px; }
             QTabBar#igaCaptionTabs::tab:selected, QTabBar#igaAddressTabs::tab:selected { background: $panel; }
             QTabBar#igaCaptionTabs::tab:hover { color: $accent; }
-            QToolButton#igaTabClose { background: transparent; color: $text; border: none; }
-            QToolButton#igaTabClose:hover, QToolButton#igaTabClose:focus { color: $accent; }
+            QToolButton#igaTabClose { background: #777980; color: #ffffff; border: none; border-radius: 9px; }
+            QToolButton#igaTabClose:hover { background: #d84550; color: #ffffff; }
+            QToolButton#igaTabClose:pressed { background: #ac2938; }
+            QToolButton#igaTabClose:focus { border: 1px solid $text; }
             QToolButton#igaMenuButton::menu-indicator { image: none; width: 0; }
             QToolButton#igaMenuButton:hover, QToolButton#igaMenuButton:focus,
             QPushButton#igaWindowButton:hover, QPushButton#igaWindowButton:focus,
@@ -213,7 +215,7 @@ def main(argv=None, folder=None, on_ready=None):
             QLineEdit#tabfield, QLineEdit#tabfield:focus { border: none; }
             QWidget#igaBookmarkBar { background: $panel; border-bottom: 1px solid $border; }
             QLabel#igaTransferLabel { color: $accent; font-size: 11px; border-left: 1px solid $border; }
-            QPushButton#igaPrivateButton { background: $bg; border: none; border-left: 1px solid $border; padding: 0 8px; }
+            QPushButton#igaPrivateButton { background: $bg; border: none; border-right: 1px solid $border; padding: 0; }
             QPushButton#igaMinimiseButton, QPushButton#igaMinimiseButton:focus {
                 border-left: 1px solid $border; border-right: 1px solid $border;
             }

@@ -26,7 +26,7 @@ I built IGA so I could open a manual or follow a link on my uConsole while I had
 | Feature | How it works |
 | --- | --- |
 | Privacy and logins | Desktop IGA keeps site logins by default. It blocks third-party storage and requests to known tracking hosts. Settings lets you allow trackers, turn on history, or use a session that clears on exit. |
-| Compact browsing | Up to four open pages, keyboard shortcuts, a download destination chooser and an option to turn page images off. |
+| Compact browsing | Up to 12 desktop web tabs, keyboard shortcuts, a download destination chooser and an option to turn page images off. |
 | Appearance | The desktop app has light, dark and system modes, with a choice of accent colours. |
 | Developer Tools | Open the Developer menu or press **Ctrl+Shift+I** to inspect the current desktop page with Chromium DevTools. |
 | Shared runtime | The same browser widget powers the standalone desktop app and the optional uConsole Ops tab. |
@@ -35,8 +35,8 @@ I built IGA so I could open a manual or follow a link on my uConsole while I had
 
 | Platform | Where to start |
 | --- | --- |
-| Windows x64 | Download the [Windows Preview 10 setup](https://github.com/AceMedia/iga-browser/releases/tag/v0.1.0-preview.10). It includes its runtime and installs per user. The preview is unsigned and Windows may show a warning. |
-| Linux x64 and macOS | Choose your architecture in the [Preview 10 release](https://github.com/AceMedia/iga-browser/releases/tag/v0.1.0-preview.10). macOS builds are ad-hoc signed and await notarisation. |
+| Windows x64 | Download the [Windows Preview 18 setup](https://github.com/AceMedia/iga-browser/releases/tag/v0.1.0-preview.18). It includes its runtime and installs per user. The preview is unsigned and Windows may show a warning. |
+| Linux x64 and macOS | Choose your architecture in the [Preview 18 release](https://github.com/AceMedia/iga-browser/releases/tag/v0.1.0-preview.18). macOS builds are ad-hoc signed and await notarisation. |
 | WSL 2 | Install Linux IGA inside Ubuntu with WSLg. The native Windows app can then open it from its **WSL** menu. [WSL guide](https://github.com/AceMedia/iga-browser/wiki/Windows-and-WSL) |
 | uConsole and Ace OS | Enable the optional Browser feature in AIO or use the optional Ace OS package where available. [Integration guide](https://github.com/AceMedia/iga-browser/wiki/AIO-and-Ace-OS) |
 
@@ -67,9 +67,9 @@ this device. It is off by default. On an ordinary launch, IGA tells you how
 many regular tabs it saved and asks whether to reopen them. **Restart to
 update** resumes the opted-in session automatically. Turning the setting off
 deletes the saved list. Ctrl+Shift+T (Cmd+Shift+T on Mac) reopens a closed tab
-in the current session. The title-bar **Private** button opens a separate temporary window
-with its own site data. Its tabs are excluded from session restore. Click the
-private window's title-bar button to close it and return to the regular window.
+in the current session. The shield beside the new-tab button opens a private tab
+in the same window, with temporary site data excluded from session restore.
+The Privacy menu also offers a separate private window.
 
 ### Downloads, history and passwords
 
@@ -85,7 +85,8 @@ Right-click the title bar or use **Settings → Tabs and menus** to put tabs at
 the top or in either sidebar, show the bookmarks bar or use a compact menu.
 Desktop IGA supports up to 12 web tabs. **Pause inactive tabs when idle** is
 optional and suspends only eligible inactive pages without tracked activity.
-Private tabs use temporary site data and a purple marker. Closing the last
+Drag web tabs to reorder them in the title bar or sidebar. Private tabs use
+temporary site data and a purple marker. Closing the last
 private tab ends that temporary session.
 
 Choose **New SSH tab** from the browser menu to connect with the system’s
