@@ -143,7 +143,7 @@ def apply_native_frame(window):
 def build_menu_bar(window, browser_view):
     from PyQt6.QtCore import QPoint, QSignalBlocker, QSize, Qt, QTimer
     from PyQt6.QtGui import QColor, QIcon, QPainter, QPixmap
-    from PyQt6.QtWidgets import (QApplication, QDockWidget, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+    from PyQt6.QtWidgets import (QApplication, QDockWidget, QFrame, QHBoxLayout, QInputDialog, QLabel, QListWidget, QListWidgetItem,
                                  QMenu, QPushButton, QSizePolicy, QTabBar, QToolButton, QVBoxLayout, QWidget)
 
     custom_frame = sys.platform != "darwin"
@@ -323,11 +323,14 @@ def build_menu_bar(window, browser_view):
 
         def paintEvent(self, event):
             super().paintEvent(event)
-            if window.tor_mode:
-                painter = QPainter(self)
-                for index in range(self.count()):
-                    rect = self.tabRect(index)
+            painter = QPainter(self)
+            groups = getattr(browser_view, "caption_groups", lambda: ())()
+            for index in range(self.count()):
+                rect = self.tabRect(index)
+                if window.tor_mode:
                     painter.fillRect(rect.x(), rect.y(), rect.width(), 1, QColor("#a775df"))
+                if not window.tor_mode and index < len(groups) and groups[index] is not None:
+                    painter.fillRect(rect.x(), rect.y(), rect.width(), 1, QColor(groups[index].colour))
 
         def mousePressEvent(self, event):
             if self.tabAt(event.position().toPoint()) >= 0 or not caption_press(event):
@@ -438,8 +441,9 @@ def build_menu_bar(window, browser_view):
     web_titles, web_index = (), 0
 
     class SideTabRow(QWidget):
-        def __init__(self, item, title_text, icon, ink, tip):
+        def __init__(self, item, title_text, icon, ink, tip, group=None):
             super().__init__(side_tabs)
+            self.group = group
             self.item = item
             self.press_position = None
             self.dragging = False
@@ -467,6 +471,13 @@ def build_menu_bar(window, browser_view):
             layout.addWidget(symbol)
             layout.addWidget(label, 1)
             layout.addWidget(close)
+
+        def paintEvent(self, event):
+            super().paintEvent(event)
+            if self.group is not None:
+                painter = QPainter(self)
+                painter.fillRect(0, 0, 1, self.height(), QColor(self.group.colour))
+                painter.end()
 
         def mousePressEvent(self, event):
             if event.button() == Qt.MouseButton.LeftButton:
@@ -517,11 +528,16 @@ def build_menu_bar(window, browser_view):
         selected = web_index if active < 0 else len(web_titles) + active
         titles = web_titles + tuple(title for title, _pane in terminals)
         details = browser_view.caption_details()
+        groups = getattr(browser_view, "caption_groups", lambda: ())()
         with QSignalBlocker(tabs), QSignalBlocker(side_tabs):
             side_tabs.clear()
             while tabs.count() > len(titles):
                 tabs.removeTab(tabs.count() - 1)
             for index, title in enumerate(titles):
+                group = groups[index] if index < len(groups) else None
+                previous_group = groups[index - 1] if 0 < index < len(groups) else None
+                if group is not None and (previous_group is None or previous_group.key != group.key):
+                    title = f"{group.name} · {title}"
                 if index >= tabs.count():
                     tabs.addTab(title)
                     close = QToolButton(tabs)
@@ -555,6 +571,8 @@ def build_menu_bar(window, browser_view):
                 tabs.setTabTextColor(index, ink)
                 tab_tip = (f"Tor tab · {title}" if window.tor_mode else
                            f"Private tab · {title}" if private_tab else title)
+                if group is not None:
+                    tab_tip += f" · Group: {group.name}"
                 tabs.setTabToolTip(index, tab_tip)
                 tabs.setAccessibleTabName(index, tab_tip)
                 item = QListWidgetItem()
@@ -563,7 +581,7 @@ def build_menu_bar(window, browser_view):
                 item.setForeground(ink)
                 item.setSizeHint(QSize(0, ROW_HEIGHT))
                 side_tabs.addItem(item)
-                side_tabs.setItemWidget(item, SideTabRow(item, title, icon, ink, tab_tip))
+                side_tabs.setItemWidget(item, SideTabRow(item, title, icon, ink, tab_tip, group))
             tabs.setCurrentIndex(selected)
             side_tabs.setCurrentRow(selected)
 
@@ -608,6 +626,33 @@ def build_menu_bar(window, browser_view):
         else:
             actions = browser_view.caption_tab_actions(index)
         popup = QMenu(widget)
+        if index < len(web_titles) and hasattr(browser_view, "caption_groups"):
+            group_entries = browser_view.caption_groups()
+            group = group_entries[index] if index < len(group_entries) else None
+            group_menu = popup.addMenu("Tab group")
+            def create_group():
+                name, accepted = QInputDialog.getText(window, "New tab group", "Group name:")
+                if accepted and name.strip():
+                    colours = ("#ff799e", "#e5ad59", "#72c6e8", "#a68be0", "#7bc992")
+                    existing = {item.key for item in group_entries if item is not None}
+                    browser_view.create_caption_group(index, name.strip(), colours[len(existing) % len(colours)])
+            group_menu.addAction("New group…", create_group)
+            available = {item.key: item for item in group_entries if item is not None}
+            for key, item in available.items():
+                action = group_menu.addAction(item.name)
+                action.setCheckable(True)
+                action.setChecked(group is not None and group.key == key)
+                action.triggered.connect(lambda _checked=False, key=key: browser_view.assign_caption_group(index, key))
+            if group is not None:
+                group_menu.addSeparator()
+                def rename_group():
+                    name, accepted = QInputDialog.getText(window, "Rename tab group", "Group name:", text=group.name)
+                    if accepted and name.strip():
+                        browser_view.rename_caption_group(group.key, name.strip())
+                group_menu.addAction("Rename group…", rename_group)
+                group_menu.addAction("Remove tab from group", lambda: browser_view.assign_caption_group(index, None))
+                group_menu.addAction("Ungroup all tabs", lambda: browser_view.dissolve_caption_group(group.key))
+            popup.addSeparator()
         for label, callback, enabled in actions:
             action = popup.addAction(label)
             action.triggered.connect(lambda _checked=False, callback=callback: callback())
