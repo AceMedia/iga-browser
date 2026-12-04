@@ -225,6 +225,9 @@ def main(argv=None, folder=None, on_ready=None):
         elif accent in ("amber", "cyan"):
             palette["accent"] = {"amber": ("#ffc37b", "#8d4800"),
                                  "cyan": ("#75dfeb", "#006a79")}[accent][0 if dark else 1]
+        icon = pixelicon.themed_app_icon(Path(__file__).resolve().parent / "art" / "iga-icon.png", palette["accent"])
+        app.setWindowIcon(icon)
+        window.setWindowIcon(icon)
         window.caption_divider = palette["border"]
         window.caption_text = palette["text"]
         if hasattr(window, "recolour_caption"):
