@@ -12,6 +12,7 @@ with tempfile.TemporaryDirectory(prefix='iga-devtools-test-',ignore_cleanup_erro
   def start():
    page=window.centralWidget()
    if page.agent_view() is None:QTimer.singleShot(100,start);return
+   regular=page.agent_view().page()
    try:
     page.open_devtools();app.processEvents();dock=window.findChild(QDockWidget,'igaDevToolsDock')
     assert dock and window.dockWidgetArea(dock)==Qt.DockWidgetArea.BottomDockWidgetArea
@@ -40,7 +41,17 @@ with tempfile.TemporaryDirectory(prefix='iga-devtools-test-',ignore_cleanup_erro
      if not isinstance(value,dict) or value.get('bg')!='rgb(246, 239, 244)':
       if time.monotonic()<deadline:QTimer.singleShot(250,read_light);return
       result.append('FAIL light: '+repr(value))
-     else:result.append('PASS dock and theme')
+     else:
+      try:
+       page.open_private_tab();app.processEvents()
+       private=page.agent_view().page();assert page.agent_is_private() and private.profile().isOffTheRecord()
+       page.open_devtools();app.processEvents()
+       inspector=private.devToolsPage()
+       assert inspector is not None and inspector.profile() is private.profile()
+       page.close_caption_tab(1);app.processEvents()
+       assert regular.devToolsPage() is not None
+       result.append('PASS dock and theme')
+      except Exception as error:result.append('FAIL private: '+repr(error))
      window.close()
     dock.widget().page().runJavaScript(js,got)
    QTimer.singleShot(250,read_dark)
