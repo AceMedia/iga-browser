@@ -33,8 +33,14 @@ jobs:
           sudo apt-get install -y libegl1 libgl1 libnss3 libasound2 libxkbcommon0 libxcb-cursor0
       - name: Install Python dependencies
         run: python -m pip install ".[bundle]" "asyncssh>=2.22,<3"
+      - name: Inspect macOS framework before tests
+        if: runner.os == 'macOS'
+        run: python packaging/macos/inspect-webengine-ci.py
       - name: Run shared tests
         run: python -m unittest discover -s tests -v
+      - name: Inspect macOS framework after tests
+        if: runner.os == 'macOS'
+        run: python packaging/macos/inspect-webengine-ci.py
       - name: Build and test package
         shell: bash
         run: |
