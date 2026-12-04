@@ -12,10 +12,10 @@ from unittest.mock import patch
 
 from PyQt6.QtCore import QAbstractAnimation, QPoint, QPointF, QSettings, QTimer, Qt
 from PyQt6.QtGui import QWheelEvent
-from PyQt6.QtWidgets import QApplication, QMainWindow, QPushButton
+from PyQt6.QtWidgets import QApplication, QMainWindow, QMenu, QPushButton
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from iga_browser import desktop, tor_tab, tor_browser
+from iga_browser import desktop, tor_tab, tor_browser, updates
 
 HOST = "iga-tab-fixture.onion"
 HOME = f"http://{HOST}/"
@@ -83,6 +83,36 @@ class Direct(BaseHTTPRequestHandler):
         direct_requests.append(self.path)
         self.send_response(204)
         self.end_headers()
+
+
+def restart_with_tor_tab(window, pane, folder, settings):
+    runtime = folder / "fixture-install" / "runtime"
+    runtime.mkdir(parents=True)
+    (runtime.parent / "IGA.exe").touch()
+    menu = QMenu(window)
+    candidate = ("v0.1.0-preview.99", "1" * 64, 64)
+    with (
+        patch.object(sys, "executable", str(runtime / "python.exe")),
+        patch.object(updates, "pending_update", return_value=candidate),
+    ):
+        help_menu = updates.add_menu(window, menu, settings, folder)
+    restart = next(action for action in help_menu.actions() if action.text() == "Restart to update")
+    assert restart.isVisible()
+    with patch.object(updates, "start_install") as start_install:
+        with patch.object(window, "separate_private_window_open", return_value=True):
+            restart.trigger()
+        start_install.assert_not_called()
+        assert not pane.closed.is_set()
+
+        def check_worker(*args):
+            assert pane.process.poll() == 0, "Installer started before the Tor worker exited"
+
+        start_install.side_effect = check_worker
+        restart.trigger()
+        start_install.assert_called_once_with(folder, candidate, True)
+    assert not window.private_window_open()
+    assert not window.isVisible()
+    print("PASS: Restart to update shuts down an open Tor tab before starting setup", flush=True)
 
 
 with (
@@ -165,12 +195,18 @@ with (
                     elif stage == 6 and pane.status.text() == "Tor could not load this page":
                         assert "/tor-must-not-reach" not in direct_requests
                         assert window.private_window_open()
-                        window.close_auxiliary(0)
-                        assert window.caption_tabs.count() == 1
-                        assert pane.process.wait(timeout=10) == 0
-                        assert not window.private_window_open()
+                        if os.name == "nt":
+                            restart_with_tor_tab(window, pane, folder, settings)
+                        else:
+                            window.close_auxiliary(0)
+                            assert window.caption_tabs.count() == 1
+                            assert pane.process.wait(timeout=10) == 0
+                            assert not window.private_window_open()
                         outcomes.append("PASS: Tor tab routing, controls, no direct fallback when the proxy stops, and clean close")
-                        window.close()
+                        if os.name == "nt":
+                            app.quit()
+                        else:
+                            window.close()
                         return
                 QTimer.singleShot(90, poll)
             except Exception as error:

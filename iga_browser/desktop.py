@@ -197,11 +197,29 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
     tor_status_timer.timeout.connect(tor_session_states)
     tor_status_timer.start(1000)
 
-    def private_window_open():
+    def separate_private_window_open():
         private_sessions[:] = [(process, started) for process, started in private_sessions if process.poll() is None]
+        return any(session_blocks_update(process, started) for process, started in private_sessions)
+
+    def active_tor_workers():
         tor_tab_workers[:] = [process for process in tor_tab_workers if process.poll() is None]
-        return bool(tor_tab_workers) or any(session_blocks_update(process, started)
-                                            for process, started in private_sessions)
+        return tor_tab_workers
+
+    def private_window_open():
+        return bool(active_tor_workers()) or separate_private_window_open()
+
+    def close_tor_tabs_for_update():
+        for pane in auxiliary_tabs:
+            if getattr(pane, "is_tor_tab", False):
+                pane.stop()
+        # Closed tabs can still be finishing their worker cleanup.
+        deadline = time.monotonic() + 17
+        for process in active_tor_workers():
+            try:
+                process.wait(timeout=max(0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                return False
+        return True
 
     def toggle_private(mode="--private", address=None):
         if private_mode and address is None:
@@ -248,6 +266,8 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             window.open_tor_tab(address)
     window.open_onion = open_onion
     window.private_window_open = private_window_open
+    window.separate_private_window_open = separate_private_window_open
+    window.close_tor_tabs_for_update = close_tor_tabs_for_update
     window.settings = load_settings()
     palettes = {
         "dark": {"bg": "#1c1a20", "card": "#24212a", "text": "#f0ebf1", "muted": "#b0a9b6",

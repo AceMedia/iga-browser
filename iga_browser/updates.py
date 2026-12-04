@@ -17,7 +17,7 @@ RELEASES = "https://github.com/AceMedia/iga-browser/releases"
 FEED = "https://api.github.com/repos/AceMedia/iga-browser/releases?per_page=10"
 WINDOWS_FEED = "https://iga.acemedia.ninja/updates.json"
 TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)(?:-preview\.(\d+))?")
-CURRENT = "v0.1.0-preview.32"
+CURRENT = "v0.1.0-preview.33"
 CHANGELOG = "https://iga.acemedia.ninja/changelog/"
 WINDOWS_SETUP = "IGA-Setup-windows-x64.exe"
 MAX_SETUP_BYTES = 500 * 1024 * 1024
@@ -237,8 +237,9 @@ public static class IgaWindowsPaths {{
         $discard = $true
         throw 'IGA_INVALID_HASH'
     }}
+    $setupLog = Join-Path (Split-Path -Parent $report) 'update-setup.log'
     $argument = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCLOSEAPPLICATIONS /DIR="' +
-        (Split-Path -Parent $launcher) + '"'
+        (Split-Path -Parent $launcher) + '" /LOG="' + $setupLog + '"'
     $setup = Start-Process -FilePath $installer -WorkingDirectory (Split-Path -Parent $installer) -Wait -PassThru -ArgumentList $argument
     $ok = $setup.ExitCode -eq 0
     if (!$ok) {{ $detail = "IGA_SETUP_EXIT_" + $setup.ExitCode }}
@@ -385,8 +386,11 @@ def add_menu(window, menu, preferences, folder, enabled=True):
     def apply_on_close():
         if staged is None:
             return True
-        if getattr(window, "private_window_open", lambda: False)():
+        if window.separate_private_window_open():
             window.say("Close the other private or Tor IGA window before applying the update.")
+            return False
+        if not window.close_tor_tabs_for_update():
+            window.say("A Tor tab is still shutting down. Choose Restart to update again in a moment.")
             return False
         try:
             start_install(folder, staged, reopen)
