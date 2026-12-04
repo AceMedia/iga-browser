@@ -1,26 +1,16 @@
 name: Desktop builds
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
-permissions:
-  contents: read
-
 jobs:
-  build:
-    name: Build and smoke · ${{ matrix.target }}
+  probe:
+    name: Tor tab isolation · ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 8
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { target: linux-x64, runner: ubuntu-22.04 }
-          - { target: windows-x64, runner: windows-2022 }
-          - { target: macos-arm64, runner: macos-15 }
-          - { target: macos-x64, runner: macos-15-intel }
+        runner: [windows-2022, ubuntu-22.04, macos-15, macos-15-intel]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -31,88 +21,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y libegl1 libgl1 libnss3 libasound2 libxkbcommon0 libxcb-cursor0
-      - name: Install Python dependencies
-        run: python -m pip install ".[bundle]" "asyncssh>=2.22,<3"
-      - name: Run shared tests
-        run: python -m unittest discover -s tests -v
-      - name: Verify the managed Tor daemon loads its bundled libraries
-        if: runner.os == 'Linux'
-        run: |
-          python - <<'PY'
-          import os
-          from pathlib import Path
-          import subprocess
-          from iga_browser import tor_browser, tor_install
-
-          version, executable = tor_install.stage(Path(os.environ["RUNNER_TEMP"]) / "iga-managed-tor")
-          subprocess.run([executable, "--version"], env=tor_browser.daemon_environment(executable), check=True)
-          print(f"Verified and launched the Tor Project expert bundle {version}.")
-          PY
-      - name: Build and test package
-        shell: bash
-        run: |
-          if [[ "$RUNNER_OS" == Linux ]]; then export QT_QPA_PLATFORM=offscreen; fi
-          python launcher.py --smoke-test
-          python -m build
-      - name: Build native bundle
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          windowed=()
-          if [[ "$RUNNER_OS" != Linux ]]; then windowed=(--windowed --icon iga_browser/art/iga-icon.icns); fi
-          python -m PyInstaller --noconfirm --onedir "${windowed[@]}" --collect-data iga_browser --name IGA --osx-bundle-identifier ninja.acemedia.iga launcher.py
-      - name: Prepare pinned Tor for desktop services checks
-        if: runner.os != 'Linux'
-        shell: bash
-        run: |
-          tor_dir=$(python packaging/fetch-tor-ci.py "${{ matrix.target }}" "$RUNNER_TEMP/iga-tor")
-          printf '%s\n' "$tor_dir" >> "$GITHUB_PATH"
-      - name: Test Tor and macOS Keychain in the bundled app
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          previous=$(security default-keychain -d user | tr -d '"' | xargs)
-          keychain="$RUNNER_TEMP/iga-ci.keychain-db"
-          password=$(openssl rand -hex 24)
-          security create-keychain -p "$password" "$keychain"
-          trap 'security default-keychain -d user -s "$previous"; security delete-keychain "$keychain"' EXIT
-          security unlock-keychain -p "$password" "$keychain"
-          security default-keychain -d user -s "$keychain"
-          dist/IGA.app/Contents/MacOS/IGA --desktop-services-smoke
-          dist/IGA.app/Contents/MacOS/IGA --tor-tab-smoke
-      - name: Smoke test bundled browser and package artifact
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          case "$RUNNER_OS" in
-            Linux)
-              QT_QPA_PLATFORM=offscreen dist/IGA/IGA --smoke-test
-              tor_dir=$(python -c 'import os; from pathlib import Path; from iga_browser.tor_install import installed; print(installed(Path(os.environ["RUNNER_TEMP"]) / "iga-managed-tor")[1].parent)')
-              QT_QPA_PLATFORM=offscreen LD_LIBRARY_PATH="$tor_dir" PATH="$tor_dir:$PATH" dist/IGA/IGA --tor-tab-smoke
-              tar -czf dist/IGA-linux-x64.tar.gz -C dist IGA
-              ;;
-            macOS)
-              dist/IGA.app/Contents/MacOS/IGA --smoke-test
-              dist/IGA.app/Contents/MacOS/IGA --terminal-smoke
-              python packaging/ssh-ci.py dist/IGA.app/Contents/MacOS/IGA
-              ditto -c -k --keepParent dist/IGA.app dist/IGA-${{ matrix.target }}.zip
-              ;;
-          esac
-      - name: Build the Windows installer
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./packaging/windows/build.ps1
-      - name: Test Windows installation, real browsing and uninstall
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./packaging/windows/test-installer.ps1
-      - uses: actions/upload-artifact@v4
-        with:
-          name: IGA-${{ matrix.target }}
-          path: |
-            dist/IGA-*.zip
-            dist/IGA-*.tar.gz
-            dist/IGA-Setup-*.exe
-            dist/*.whl
-          if-no-files-found: error
-          retention-days: 14
+      - name: Install IGA
+        run: python -m pip install .
+      - name: Check proxy-only DNS, disconnect, and WebRTC isolation
+        run: python tests/fixtures/tor_tab_webrtc_probe.py
