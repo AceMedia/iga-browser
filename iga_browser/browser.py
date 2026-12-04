@@ -133,6 +133,14 @@ def to_url(text, search=None):
         if not urlsplit(text).netloc:
             return "refuse", "That address has no site name after the //."
         return "url", text.replace(" ", "%20")
+    if not any(c.isspace() for c in text) and not _SCHEME.match(text):
+        candidate = "http://" + text
+        try:
+            candidate_host = unquote(urlsplit(candidate).hostname or "").rstrip(".")
+        except ValueError:
+            candidate_host = ""
+        if "." in candidate_host and is_onion_address(candidate):
+            return "url", candidate
     m = _HOST.match(text)
     if m and not any(c.isspace() for c in text):
         host, port = m.group("host"), m.group("port")
