@@ -64,6 +64,11 @@ def main():
 
             blocked = run_helper()
             if blocked.get('detail') != 'IGA_OTHER_INSTANCES' or blocked.get('ok'):
+                print('Expected Qt helper:', owned, flush=True)
+                print('Resolved install path:', install.resolve(), flush=True)
+                print('Updates module:', updates.__file__, flush=True)
+                subprocess.run(['powershell', '-NoProfile', '-Command',
+                    "Get-CimInstance Win32_Process -Filter \"Name = 'QtWebEngineProcess.exe'\" | Select-Object ProcessId,ExecutablePath,CommandLine | Format-List"], check=False)
                 raise AssertionError('The IGA Qt helper was not identified: ' + repr(blocked))
             if any(process.poll() is not None for process in processes):
                 raise AssertionError('An active helper was terminated')
