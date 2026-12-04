@@ -11,10 +11,11 @@ from tempfile import TemporaryDirectory
 from threading import Event, Thread
 
 from PyQt6.QtCore import QBuffer, QIODevice, QSize, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QImage, QImageReader, QKeySequence, QPainter, QShortcut
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QToolButton, QVBoxLayout, QWidget
+from PyQt6.QtGui import QColor, QFont, QImage, QImageReader, QKeySequence, QPainter, QShortcut
+from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from . import browser, tor_browser
+from .chrome import TOR_GLYPH
 from .pixelicon import bitmap_icon
 from .tor_tab_worker import MAX_COMMAND, MAX_FRAME, MAX_SIDE
 
@@ -139,47 +140,96 @@ class Canvas(QWidget):
         self.send("key-release", key=event.key(), text=event.text()[:32], modifiers=event.modifiers().value)
 
 
+class TorAddressFrame(QFrame):
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        browser.paint_address_inset(self)
+
+
+class TorAddressField(QLineEdit):
+    def __init__(self, colours, parent):
+        super().__init__(parent)
+        self.colours = colours
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        browser.paint_address_scheme(self, self.colours, self.colours["tor_address"])
+
+
 class TorTab(QWidget):
     is_tor_tab = True
     title_changed = pyqtSignal(str)
     close_requested = pyqtSignal()
 
-    def __init__(self, parent, initial_address=None):
+    def __init__(self, parent, colours, initial_address=None):
         super().__init__(parent)
         self.setAccessibleName("Tor tab")
-        self.status = QLabel("Connecting to Tor…", self)
-        self.address = QLineEdit(self)
+        self.colours = colours
+        self.loading = False
+        address_panel = TorAddressFrame(self)
+        address_panel.setObjectName("igaTorAddress")
+        address_layout = QHBoxLayout(address_panel)
+        address_layout.setContentsMargins(0, 0, 0, 0)
+        address_layout.setSpacing(0)
+        self.identity = QLabel(address_panel)
+        self.identity.setObjectName("igaTorIdentity")
+        self.identity.setFixedWidth(34)
+        self.identity.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.identity.setAccessibleName("Tor connection")
+        self.status = QLabel(address_panel)
+        self.status.setObjectName("igaTorStatus")
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
+        self.status.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
+        self.set_status("Connecting to Tor…")
+        self.address = TorAddressField(colours, address_panel)
+        self.address.setObjectName("tabfield")
+        font = QFont()
+        font.setPixelSize(14)
+        self.address.setFont(font)
+        self.address.setTextMargins(0, 0, 8, 0)
         self.address.setAccessibleName("Tor address")
         self.address.setPlaceholderText("Search or enter a Tor address")
         self.address.returnPressed.connect(self.submit_address)
         self.canvas = Canvas(self.send, self)
-        for sequence, action in (
-            ("Ctrl+L", self.focus_address),
-            ("Ctrl+W", self.close_requested.emit),
-            ("Ctrl+R", lambda: self.send("reload")),
-        ):
-            shortcut = QShortcut(QKeySequence(sequence), self)
-            shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-            shortcut.activated.connect(action)
-        toolbar = QHBoxLayout()
-        toolbar.setContentsMargins(0, 0, 0, 0)
+        self.toolbar = QFrame(self)
+        self.toolbar.setObjectName("igaTorToolbar")
+        self.toolbar.setFixedHeight(browser.ROW_HEIGHT + 1)
+        toolbar = QHBoxLayout(self.toolbar)
+        toolbar.setContentsMargins(0, 0, 0, 1)
+        toolbar.setSpacing(0)
         self.navigation_buttons = {}
-        for name, command in (("Tor back", "back"), ("Tor forward", "forward"), ("Reload Tor page", "reload")):
-            button = QToolButton(self)
-            button.setObjectName("igaMenuButton")
+        for command in ("back", "forward", "reload"):
+            name = browser.ICON_WORDS[command]
+            button = QPushButton(self.toolbar)
+            button.setObjectName("igaNavigationButton")
             button.setIconSize(QSize(browser.CHROME_ICON_SIZE, browser.CHROME_ICON_SIZE))
             button.setFixedSize(*browser.CHROME_CONTROL_SIZE)
             button.setAccessibleName(name)
             button.setToolTip(name)
-            button.clicked.connect(lambda _checked=False, value=command: self.send(value))
+            button.setEnabled(False)
+            button.clicked.connect(lambda _checked=False, value=command: self.navigation_action(value))
             self.navigation_buttons[command] = button
             toolbar.addWidget(button)
-        self.recolour_controls(getattr(parent, "caption_accent", "#a775df"))
-        toolbar.addWidget(self.address, 1)
+        for sequence, action in (
+            ("Ctrl+L", self.focus_address),
+            ("Ctrl+W", self.close_requested.emit),
+            ("Ctrl+R", lambda: self.send("reload")),
+            ("Escape", self.stop_loading),
+            ("Alt+Left", self.navigation_buttons["back"].click),
+            ("Alt+Right", self.navigation_buttons["forward"].click),
+        ):
+            shortcut = QShortcut(QKeySequence(sequence), self)
+            shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(action)
+        self.apply_theme(colours)
+        address_layout.addWidget(self.identity)
+        address_layout.addWidget(self.address, 1)
+        address_layout.addWidget(self.status)
+        toolbar.addWidget(address_panel, 1)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.status)
-        layout.addLayout(toolbar)
+        layout.setSpacing(0)
+        layout.addWidget(self.toolbar)
         layout.addWidget(self.canvas, 1)
         self.closed = Event()
         self.outgoing = Queue(48)
@@ -258,9 +308,44 @@ class TorTab(QWidget):
             except Full:
                 self.closed.set()
 
-    def recolour_controls(self, accent):
+    def set_status(self, text):
+        self.status.setToolTip(text)
+        self.status.setAccessibleName(text)
+        self.fit_status()
+        self.identity.setToolTip(text)
+        self.identity.setAccessibleDescription(text)
+
+    def fit_status(self):
+        available = max(0, min(225, self.width() - 365))
+        self.status.setVisible(available > 0)
+        self.status.setText(self.status.fontMetrics().elidedText(
+            self.status.toolTip(), Qt.TextElideMode.ElideRight, available))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit_status()
+
+    def apply_theme(self, colours):
+        self.colours = colours
         for command, button in self.navigation_buttons.items():
-            button.setIcon(bitmap_icon(browser.ICONS[command], QColor(accent), scale=1))
+            self.update_navigation_icon(command, button)
+        self.identity.setPixmap(bitmap_icon(TOR_GLYPH, QColor(colours["accent"]), scale=2).pixmap(16, 16))
+        self.address.update()
+
+    def update_navigation_icon(self, command, button):
+        glyph = "stop" if command == "reload" and self.loading else command
+        foreground = QColor(self.colours["accent"])
+        muted = browser.disabled_icon_colour(QColor(self.colours["bg"]), foreground)
+        button.setIcon(bitmap_icon(browser.ICONS[glyph], foreground, scale=browser.ICON_SCALE, disabled=muted))
+        button.setToolTip(browser.ICON_WORDS[glyph])
+        button.setAccessibleName(browser.ICON_WORDS[glyph])
+
+    def navigation_action(self, command):
+        self.send("stop" if command == "reload" and self.loading else command)
+
+    def stop_loading(self):
+        if self.loading:
+            self.send("stop")
 
     def focus_address(self):
         self.address.setFocus()
@@ -277,39 +362,44 @@ class TorTab(QWidget):
         if result is None:
             return False
         if result[0] == "refuse":
-            self.status.setText(result[1])
+            self.set_status(result[1])
             return False
         address = browser.external_address(result[1])
         if address is None:
-            self.status.setText("Enter an HTTP or HTTPS address without credentials.")
+            self.set_status("Enter an HTTP or HTTPS address without credentials.")
             return False
         self.send("navigate", address=address)
         return True
 
     def poll_worker(self):
         if not self.ready:
-            self.status.setText(self.connection_status())
+            self.set_status(self.connection_status())
         while not self.incoming.empty():
             message = self.incoming.get_nowait()
             kind = message.get("type")
             if kind == "ready":
                 self.ready = True
-                self.status.setText("Connected through Tor")
+                self.navigation_buttons["reload"].setEnabled(True)
+                self.set_status("Connected through Tor")
                 self.send("visible", value=self.isVisible())
                 self.canvas.send_size()
                 if self.initial_address:
                     self.navigate(self.initial_address)
                     self.initial_address = None
             elif kind == "navigation":
+                for key in ("back", "forward"):
+                    self.navigation_buttons[key].setEnabled(message.get(key) is True)
+                self.loading = message.get("loading") is True
+                self.update_navigation_icon("reload", self.navigation_buttons["reload"])
                 address, title = message.get("address"), message.get("title")
                 if isinstance(address, str) and not self.address.hasFocus():
                     self.address.setText(address[:4096])
                 if isinstance(title, str):
                     self.title_changed.emit(title[:128])
                 if message.get("ok") is False:
-                    self.status.setText("Tor could not load this page")
+                    self.set_status("Tor could not load this page")
                 elif message.get("ok") is True:
-                    self.status.setText("Connected through Tor")
+                    self.set_status("Connected through Tor")
             elif kind == "frame":
                 try:
                     self.canvas.image = decode_frame(message)
@@ -325,7 +415,9 @@ class TorTab(QWidget):
             self.canvas.image = QImage()
             self.canvas.update()
             self.address.setEnabled(False)
-            self.status.setText("Tor disconnected" if self.ready else "Tor could not connect")
+            for button in self.navigation_buttons.values():
+                button.setEnabled(False)
+            self.set_status("Tor disconnected" if self.ready else "Tor could not connect")
 
     def showEvent(self, event):
         super().showEvent(event)

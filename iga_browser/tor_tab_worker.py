@@ -101,7 +101,9 @@ def run(folder=None):
                 "type": "navigation",
                 "address": address[:4096],
                 "title": view.title()[:256] if ok is not False else "Page unavailable",
-                "loading": view.page().isLoading(),
+                "loading": view.page().isLoading() if ok is None else False,
+                "back": view.history().canGoBack(),
+                "forward": view.history().canGoForward(),
                 "ok": ok,
             }
             if status != last_status:
@@ -182,7 +184,7 @@ def run(folder=None):
                     address = browser.external_address(value) if isinstance(value, str) else None
                     if address:
                         container.agent_navigate(address)
-                elif kind in ("back", "forward", "reload"):
+                elif kind in ("back", "forward", "reload", "stop"):
                     getattr(view, kind)()
                 elif kind == "resize":
                     width, height = (event.get(key) for key in ("width", "height"))

@@ -10,6 +10,8 @@ ONION = "http://xmrhfasfg5suueegrnc4gsgyi2tyclcy5oz7f5drnrodmdtob6t2ioyd.onion/"
 
 def run():
     from PyQt6.QtCore import QSettings, QTimer
+    from PyQt6.QtGui import QColor, QIcon
+    from PyQt6.QtWidgets import QPushButton
     from .tor_tab import TorTab
 
     outcome = []
@@ -48,6 +50,23 @@ def run():
                     if window.caption_tabs.count() != 2 or window.caption_tabs.tabData(1) != "tor":
                         return fail("The Tor tab is not in the regular browser window")
                     process = pane.process
+                    regular_back = next(button for button in regular.findChildren(QPushButton, "igaNavigationButton")
+                                        if button.accessibleName() == "Back (Alt+Left)")
+                    tor_back = pane.navigation_buttons["back"]
+                    icon_size = regular_back.iconSize()
+                    if (tor_back.size() != regular_back.size() or tor_back.isEnabled()
+                            or tor_back.icon().pixmap(icon_size, QIcon.Mode.Disabled).toImage()
+                            != regular_back.icon().pixmap(icon_size, QIcon.Mode.Disabled).toImage()):
+                        return fail("The Tor toolbar doesn't match the regular navigation controls")
+                    panel = pane.address.parentWidget()
+                    for focus in (False, True):
+                        if focus:
+                            pane.focus_address()
+                        background = panel.grab().toImage()
+                        sample = background.pixelColor(background.width() // 2, background.height() - 5)
+                        if sample != QColor(pane.colours["tor_address"]):
+                            return fail("The Tor address bar is transparent or changes colour on focus")
+                    pane.canvas.setFocus()
                     return
                 if closed:
                     if process.poll() is not None:

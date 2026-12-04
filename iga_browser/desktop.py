@@ -270,6 +270,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             palette.update({"bg": "#000000", "card": "#101010", "text": "#ffffff", "muted": "#eeeeee", "border": "#ffffff"}
                            if dark else {"bg": "#ffffff", "card": "#ffffff", "text": "#000000", "muted": "#222222", "border": "#222222"})
         window.terminal_dark = dark
+        palette["tor_address"] = palette["card"] if high_contrast else ("#2c2636" if dark else "#fbf5ff")
         accent = regular_preferences.value("accent", "rose")
         if accent == "system":
             palette["accent"] = ("#ffdd00" if dark else "#7a0030") if high_contrast else app.palette().color(QPalette.ColorRole.Highlight).name()
@@ -308,7 +309,10 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             QTabBar::tab:selected, QPushButton:hover { background: $border; }
             QPushButton { background: $panel; color: $text; border: 1px solid $border; }
             QFrame#igaCaption { background: $bg; border-bottom: 1px solid $border; }
-            QWidget#igatabs { border-bottom: 1px solid $border; }
+            QWidget#igatabs, QFrame#igaTorToolbar { background: $panel; border-bottom: 1px solid $border; }
+            QFrame#igaTorAddress { background: $torAddress; }
+            QLabel#igaTorStatus { background: transparent; color: $muted; border-left: 1px solid $border; padding: 0 10px; }
+            QLabel#igaTorIdentity { background: transparent; }
             QProgressBar#igaPageProgress { border: none; background: $border; }
             QProgressBar#igaPageProgress::chunk { background: $accent; }
             QTabBar#igaCaptionTabs::tab, QTabBar#igaAddressTabs::tab,
@@ -335,7 +339,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
                 background: $panel;
             }
             QPushButton:focus, QLineEdit:focus { border: 1px solid $accent; }
-            QLineEdit#tabfield, QLineEdit#tabfield:focus { border: none; padding: 0; background: transparent; }
+            QLineEdit#tabfield, QLineEdit#tabfield:focus { color: $text; border: none; padding: 0; background: transparent; }
             QWidget#igaBookmarkBar { background: $bg; border-bottom: 1px solid $border; }
             QPushButton#igaBookmarkTab { background: $bg; color: $text; border: none; border-right: 1px solid $border; padding: 0 10px; }
             QPushButton#igaBookmarkTab:hover, QPushButton#igaBookmarkTab:focus { background: $panel; color: $accent; }
@@ -366,12 +370,13 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
         """.replace("$bg", palette["bg"]).replace("$text", palette["text"])
             .replace("$panel", palette["card"]).replace("$border", palette["border"])
             .replace("$accent", palette["accent"]).replace("$muted", palette["muted"])
+            .replace("$torAddress", palette["tor_address"])
             .replace("$menuHighlight", "#5a525f" if dark else "#ffffff"))
         for _label, pane in terminal_tabs:
             pane.apply_appearance(terminal_appearance)
         for pane in auxiliary_tabs:
             if getattr(pane, "is_tor_tab", False):
-                pane.recolour_controls(palette["accent"])
+                pane.apply_theme(palette)
         if window.isVisible() and hasattr(window, "refresh_caption_tabs"):
             window.refresh_caption_tabs()
 
@@ -561,7 +566,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             window.say("Close a Tor tab before opening another.")
             return
         try:
-            pane = TorTab(window, address)
+            pane = TorTab(window, palette, address)
         except OSError:
             window.say("Could not start the Tor tab.")
             return

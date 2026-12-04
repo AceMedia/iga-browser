@@ -648,9 +648,52 @@ def load_error_text(code_name):
 
 
 
+def disabled_icon_colour(background, foreground):
+    from PyQt6.QtGui import QColor
+
+    return QColor(*(round(bg * 0.68 + fg * 0.32)
+                    for bg, fg in zip(background.getRgb()[:3], foreground.getRgb()[:3])))
+
+
+def paint_address_inset(widget):
+    from PyQt6.QtGui import QColor, QPainter
+
+    painter = QPainter(widget)
+    painter.fillRect(0, 0, widget.width(), 1, QColor(0, 0, 0, 45))
+    painter.fillRect(0, 1, widget.width(), 1, QColor(0, 0, 0, 18))
+
+
+def paint_address_scheme(field, colours=None, background=None):
+    """Fade HTTPS while leaving the selection and native caret visible."""
+    from PyQt6.QtGui import QColor, QFontMetrics, QPainter
+
+    text = field.text()
+    cursor = field.cursorPosition()
+    selection = field.selectionStart()
+    if text[:8].lower() != "https://" or cursor < 8 or 0 <= selection < 8:
+        return
+    metrics = QFontMetrics(field.font())
+    caret = field.cursorRect()
+    start = caret.x() + caret.width() // 2 - metrics.horizontalAdvance(text[:cursor])
+    width = metrics.horizontalAdvance(text[:8])
+    overlay = QColor(background) if background else field.palette().base().color()
+    alpha = 120
+    if colours:
+        foreground, muted = QColor(colours["text"]), QColor(colours["muted"])
+        channels = zip(foreground.getRgb()[:3], muted.getRgb()[:3], overlay.getRgb()[:3])
+        ratios = [(fg - dim) / (fg - bg) for fg, dim, bg in channels if fg != bg]
+        if ratios:
+            alpha = round(255 * sum(ratios) / len(ratios))
+    overlay.setAlpha(max(0, min(alpha, 255)))
+    painter = QPainter(field)
+    painter.setClipRect(field.contentsRect())
+    painter.fillRect(start, 0, width, field.height(), overlay)
+
+
 # ---- the slim top row, drawn as the app's own folder tabs
 # One row 28 pixels high: three icon buttons, the strip of pages (folder tabs, the current one the address), three
 # icon buttons, with ROW_GAP between those seven items and none between the tabs, which overlap as folder tabs do.
+
 ROW_HEIGHT = 36                 # the one number to change: everything below is worked out from it
 CHROME_ICON_SIZE = 16
 CHROME_CONTROL_SIZE = (ROW_HEIGHT, ROW_HEIGHT)
@@ -842,8 +885,8 @@ def _art(rows):
     return rows + ["." * 16] * (16 - len(rows))
 
 
-_BACK = _art(["", "", "......##", ".....##", "....##", "...##", "..##", "..############", "..############",
-              "..##", "...##", "....##", ".....##", "......##"])
+_BACK = _art(["", "", ".........###", "........###", ".......###", "......###", ".....###", "....###",
+              "....###", ".....###", "......###", ".......###", "........###", ".........###"])
 _BODY = ["..############", "..############", "..#####..#####", "..#####..#####", "..#####..#####", "..############",
          "..############", "..############"]
 ICONS = {
@@ -1092,7 +1135,7 @@ def build(win, host, initial_url=None, restore_urls=()):
     import time
     from . import media
     from PyQt6.QtCore import QCoreApplication, QEvent, QObject, QSignalBlocker, QSize, QStringListModel, Qt, QTimer, QUrl, pyqtSignal
-    from PyQt6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QPainter, QShortcut
+    from PyQt6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QShortcut
     from PyQt6.QtWidgets import (QApplication, QCompleter, QDialog, QDockWidget, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMessageBox,
                                  QMenu, QProgressBar, QPushButton, QSizePolicy, QStackedWidget,
                                  QToolButton, QVBoxLayout, QWidget)
@@ -1114,8 +1157,7 @@ def build(win, host, initial_url=None, restore_urls=()):
         ink = host.chrome_ink() if getattr(win, "uses_caption_tabs", False) else t["text"]
         background = QColor(t["bg"])
         foreground = QColor(ink)
-        disabled = QColor(*(round(background.getRgb()[i] * 0.68 + foreground.getRgb()[i] * 0.32)
-                            for i in range(3)))
+        disabled = disabled_icon_colour(background, foreground)
         key = name, scale, ink, disabled.name()
         if key not in chrome_icons:
             chrome_icons[key] = host.bitmap_icon(ICONS[name], foreground, scale, disabled)
@@ -1681,9 +1723,7 @@ def build(win, host, initial_url=None, restore_urls=()):
         # inside the current page's tab: the mark, the favicon and the address, or the typing box
         class AddressInset(QWidget):
             def paintEvent(self, event):
-                painter = QPainter(self)
-                painter.fillRect(0, 0, self.width(), 1, QColor(0, 0, 0, 45))
-                painter.fillRect(0, 1, self.width(), 1, QColor(0, 0, 0, 18))
+                paint_address_inset(self)
 
         address_inset = AddressInset(bar)
         address_inset.setObjectName("igaAddressInset")
@@ -1706,32 +1746,8 @@ def build(win, host, initial_url=None, restore_urls=()):
         class AddressField(QLineEdit):
             def paintEvent(self, event):
                 super().paintEvent(event)
-                text = self.text()
-                if text[:8].lower() != "https://":
-                    return
-                if self.cursorPosition() < 8:
-                    return  # Keep the native caret and input-method text clear while editing the scheme.
-                selection = self.selectionStart()
-                if selection >= 0 and selection < 8:
-                    return
-                metrics = QFontMetrics(self.font())
-                caret = self.cursorRect()
-                start = caret.x() + caret.width() // 2 - metrics.horizontalAdvance(text[:self.cursorPosition()])
-                width = metrics.horizontalAdvance(text[:8])
-                palette = colours()
-                overlay = QColor(palette["card"]) if caption_tabs else self.palette().base().color()
-                if caption_tabs:
-                    foreground, muted = QColor(palette["text"]), QColor(palette["muted"])
-                    pairs = zip(foreground.getRgb()[:3], muted.getRgb()[:3], overlay.getRgb()[:3])
-                    ratios = [(text - quiet) / (text - background) for text, quiet, background in pairs
-                              if text != background]
-                    alpha = round(255 * sum(ratios) / len(ratios)) if ratios else 120
-                    overlay.setAlpha(max(0, min(alpha, 255)))
-                else:
-                    overlay.setAlpha(120)
-                painter = QPainter(self)
-                painter.setClipRect(self.contentsRect())
-                painter.fillRect(start, 0, width, self.height(), overlay)
+                palette = colours() if caption_tabs else None
+                paint_address_scheme(self, palette, palette["card"] if palette else None)
 
             def focusOutEvent(self, event):
                 super().focusOutEvent(event)
