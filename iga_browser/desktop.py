@@ -251,6 +251,9 @@ def main(argv=None, folder=None, on_ready=None):
             QScrollArea#igaTourScroll { background: transparent; border: none; }
             QScrollArea#igaTourScroll QLabel { background: $panel; color: $text; }
             QMenu::item { padding: 7px 22px 7px 12px; border-radius: 3px; }
+            QAbstractItemView#igaAddressSuggestions { background: $panel; color: $text; border: 1px solid $border; padding: 4px; outline: none; }
+            QAbstractItemView#igaAddressSuggestions::item { padding: 5px 8px; }
+            QAbstractItemView#igaAddressSuggestions::item:selected { background: $border; color: $accent; }
             QMenu::separator { height: 1px; background: $border; margin: 4px 8px; }
             QMenu::item:selected, QMenuBar::item:selected { background: $panel; color: $accent; }
             QWizard QLabel, QDialog QLabel { color: $text; }

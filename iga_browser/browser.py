@@ -1728,6 +1728,7 @@ def build(win, host, initial_url=None, restore_urls=()):
         completer.setCompletionMode(QCompleter.CompletionMode.UnfilteredPopupCompletion)
         completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
         completer.setMaxVisibleItems(8)
+        completer.popup().setObjectName("igaAddressSuggestions")
         field.setCompleter(completer)
 
         def update_suggestions(text):
