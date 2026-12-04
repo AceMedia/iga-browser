@@ -226,6 +226,7 @@ def main(argv=None, folder=None, on_ready=None):
             palette["accent"] = {"amber": ("#ffc37b", "#8d4800"),
                                  "cyan": ("#75dfeb", "#006a79")}[accent][0 if dark else 1]
         window.caption_divider = palette["border"]
+        window.caption_text = palette["text"]
         if hasattr(window, "recolour_caption"):
             window.recolour_caption(palette["accent"])
         app.setStyleSheet("""
@@ -271,6 +272,12 @@ def main(argv=None, folder=None, on_ready=None):
             QPushButton:focus, QLineEdit:focus { border: 1px solid $accent; }
             QLineEdit#tabfield, QLineEdit#tabfield:focus { border: none; padding: 0; background: transparent; }
             QWidget#igaBookmarkBar { background: $panel; border-bottom: 1px solid $border; }
+            QWidget#igaSideContent { background: $bg; border: none; margin: 0; padding: 0; }
+            QDockWidget#igaTabSidebar, QListWidget#igaSideTabs {
+                border: none; border-radius: 0; margin: 0; padding: 0;
+            }
+            QListWidget#igaSideTabs::item:selected { background: $panel; color: $text; }
+            QListWidget#igaSideTabs::item:hover { background: $border; }
             QMainWindow::separator { background: $border; width: 1px; height: 1px; }
             QDockWidget#igaDevToolsDock { background: $bg; color: $text; border: none; }
             QDockWidget#igaDevToolsDock::title { background: $panel; color: $text; border-bottom: 1px solid $border; padding: 4px; }
@@ -294,6 +301,8 @@ def main(argv=None, folder=None, on_ready=None):
             .replace("$accent", palette["accent"]))
         for _label, pane in terminal_tabs:
             pane.apply_appearance(terminal_appearance)
+        if window.isVisible() and hasattr(window, "refresh_caption_tabs"):
+            window.refresh_caption_tabs()
 
     window.refresh_caption = lambda: window.recolour_caption(palette["accent"])
     choice = regular_preferences.value("theme", "system")
