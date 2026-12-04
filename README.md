@@ -26,7 +26,7 @@ I built IGA so I could open a manual or follow a link on my uConsole while I had
 | Feature | How it works |
 | --- | --- |
 | Privacy and logins | Desktop IGA keeps site logins by default. It blocks third-party storage and requests to known tracking hosts. Settings lets you allow trackers, turn on history, or use a session that clears on exit. |
-| Compact browsing | Up to four open pages, keyboard shortcuts, a download destination chooser and an option to turn page images off. |
+| Compact browsing | Up to 12 desktop web tabs, keyboard shortcuts, a download destination chooser and an option to turn page images off. The embedded browser has its own page limit. |
 | Appearance | The desktop app has light, dark and system modes, with a choice of accent colours. |
 | Developer Tools | Open the Developer menu or press **Ctrl+Shift+I** to inspect the current desktop page with Chromium DevTools. |
 | Shared runtime | The same browser widget powers the standalone desktop app and the optional uConsole Ops tab. |
@@ -35,8 +35,8 @@ I built IGA so I could open a manual or follow a link on my uConsole while I had
 
 | Platform | Where to start |
 | --- | --- |
-| Windows x64 | Download the [Windows Preview 10 setup](https://github.com/AceMedia/iga-browser/releases/tag/v0.1.0-preview.10). It includes its runtime and installs per user. The preview is unsigned and Windows may show a warning. |
-| Linux x64 and macOS | Choose your architecture in the [Preview 10 release](https://github.com/AceMedia/iga-browser/releases/tag/v0.1.0-preview.10). macOS builds are ad-hoc signed and await notarisation. |
+| Windows x64 | Download the [current Windows setup](https://github.com/AceMedia/iga-browser/releases/tag/v0.1.0-preview.17). It includes its runtime and installs per user. The preview is unsigned and Windows may show a warning. |
+| Linux x64 and macOS | Choose your architecture in the [current release](https://github.com/AceMedia/iga-browser/releases/tag/v0.1.0-preview.17). macOS builds are ad-hoc signed and await notarisation. |
 | WSL 2 | Install Linux IGA inside Ubuntu with WSLg. The native Windows app can then open it from its **WSL** menu. [WSL guide](https://github.com/AceMedia/iga-browser/wiki/Windows-and-WSL) |
 | uConsole and Ace OS | Enable the optional Browser feature in AIO or use the optional Ace OS package where available. [Integration guide](https://github.com/AceMedia/iga-browser/wiki/AIO-and-Ace-OS) |
 
@@ -67,8 +67,8 @@ this device. It is off by default. On an ordinary launch, IGA tells you how
 many regular tabs it saved and asks whether to reopen them. **Restart to
 update** resumes the opted-in session automatically. Turning the setting off
 deletes the saved list. Ctrl+Shift+T (Cmd+Shift+T on Mac) reopens a closed tab
-in the current session. The title-bar **Private tab** button opens a private tab
-with temporary site data. Private tabs are excluded from session restore.
+in the current session. The privacy icon beside the title-bar **+** button opens
+a private tab with temporary site data. Private tabs are excluded from session restore.
 Choose **Privacy → Open private window** to browse privately in a separate window.
 
 ### Downloads, history and passwords
@@ -128,6 +128,8 @@ In the desktop browser, choose **Developer → Enable local agent access**, sele
 Configure an MCP stdio client to run `python -m iga_browser.agent` using the Python environment where IGA is installed. On Windows, use the installed browser’s `runtime\python.exe`. For a Linux bundle or macOS app, run the bundle executable with `--mcp`. Pass the copied token in the client's `IGA_AGENT_TOKEN` environment variable. Start a new MCP process if you enable another session. The client can inspect visible text and controls, navigate, scroll, click and type by CSS selector, and manage tabs. It can act on pages where you're signed in.
 
 Click the rainbow agent icon to see the last action, copy the temporary token again or stop access. Agents can also request a screenshot of the current web panel. Stopping access revokes the token immediately. The session ends when IGA closes or after 15 minutes without an authorised command. Browser access uses a same-user local socket and starts off for each launch. [Model Context Protocol documentation](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports)
+
+The browser tools do not control the desktop updater. Use **Help → Check for updates** and the native update prompts to choose whether to install a release.
 
 ## Report a problem
 

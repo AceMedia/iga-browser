@@ -1046,7 +1046,7 @@ def build(win, host, initial_url=None, restore_urls=()):
     and fonts; only the web page itself is styled by the site. Every decision is a plain function above."""
     import shutil
     import time
-    from PyQt6.QtCore import QCoreApplication, QEvent, QSize, Qt, QTimer, QUrl, pyqtSignal
+    from PyQt6.QtCore import QCoreApplication, QEvent, QSignalBlocker, QSize, Qt, QTimer, QUrl, pyqtSignal
     from PyQt6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QPainter, QShortcut
     from PyQt6.QtWidgets import (QApplication, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMessageBox,
                                  QMenu, QProgressBar, QPushButton, QSizePolicy, QStackedWidget,
@@ -1107,6 +1107,7 @@ def build(win, host, initial_url=None, restore_urls=()):
     page.open_graphics = lambda: None
     page.select_caption_tab = lambda _index: None
     page.close_caption_tab = lambda _index: None
+    page.move_caption_tab = lambda _source, _destination: False
     page.caption_tab_actions = lambda _index: ()
     page.agent_view = lambda: None
     outer = QVBoxLayout(page)
@@ -2279,6 +2280,28 @@ def build(win, host, initial_url=None, restore_urls=()):
                 close_page(pages.order[index])
 
         page.close_caption_tab = close_caption_tab
+
+        def move_caption_tab(source, destination):
+            if not (0 <= source < len(pages.order) and 0 <= destination < len(pages.order)):
+                return False
+            if source == destination:
+                return True
+            pid = pages.order[source]
+            holder = st["holders"][pid]
+            current_holder = st["holders"][pages.current]
+            pages.move(pid, destination)
+            with QSignalBlocker(bar), QSignalBlocker(stack):
+                bar.moveTab(source, destination)
+                stack.removeWidget(holder)
+                stack.insertWidget(destination, holder)
+                stack.setCurrentWidget(current_holder)
+                bar.setCurrentIndex(pages.index(pages.current))
+            relayout()
+            page.caption_details_changed.emit()
+            page.session_changed.emit()
+            return True
+
+        page.move_caption_tab = move_caption_tab
 
         def caption_tab_actions(index):
             if not 0 <= index < len(pages.order):
