@@ -45,6 +45,10 @@ with ThreadingHTTPServer(('127.0.0.1',0),Site) as server, tempfile.TemporaryDire
        elif not isolation[0]:raise AssertionError('media internals visible to the site')
        else:
         assert tabs.tabRect(0).width()>=195 and button.accessibleName().startswith('Pause')
+        group=page.create_caption_group(0,'Audio','#72c6e8');app.processEvents()
+        assert page.agent_view() is view and page.caption_groups()[0].key==group
+        group_handle=tabs.tabButton(0,QTabBar.ButtonPosition.LeftSide)
+        assert group_handle and group_handle.accessibleName()=='Drag group Audio'
         window.set_tab_location('left');app.processEvents()
         side=window.findChild(QListWidget,'igaSideTabs');row=side.itemWidget(side.item(0))
         control=row.findChild(QToolButton,'igaMediaButton');assert control and control.accessibleName().startswith('Pause')
