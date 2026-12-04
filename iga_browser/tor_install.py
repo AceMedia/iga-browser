@@ -1,6 +1,7 @@
 """Tor Project expert-bundle verification and staging."""
 import hashlib
 import json
+import ntpath
 import os
 from pathlib import Path, PureWindowsPath
 import platform
@@ -87,6 +88,12 @@ def installed(root):
     return version, binary
 
 
+def reserved_windows_name(part):
+    if hasattr(ntpath, "isreserved"):
+        return ntpath.isreserved(part)
+    return PureWindowsPath(part).is_reserved()
+
+
 def extract_archive(archive, destination):
     seen = set()
     total = 0
@@ -98,7 +105,7 @@ def extract_archive(archive, destination):
             name = entry.name.rstrip('/')
             parts = name.split('/')
             if (not parts or name.startswith('/') or '\\' in name or ':' in name or
-                    any(not part or part.endswith(('.', ' ')) or PureWindowsPath(part).is_reserved()
+                    any(not part or part.endswith(('.', ' ')) or reserved_windows_name(part)
                         for part in parts) or
                     not (entry.isdir() or entry.isfile())):
                 raise ValueError('Unsafe Tor bundle entry')

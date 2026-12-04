@@ -10,9 +10,9 @@ function Stop-TestBrowser {
         Stop-Process
 }
 $setup = (Resolve-Path "dist/IGA-Setup-windows-x64.exe").Path
-$previousSetup = Join-Path $env:RUNNER_TEMP "IGA-Preview-27.exe"
-$previousRelease = "https://github.com/AceMedia/iga-browser/releases/download/v0.1.0-preview.27"
-$previousDigest = "41efa1c7e3eefc72eee8f95cdaeaafabcc5ae8dfed8f8a1b3481dc91ca00a327"
+$previousSetup = Join-Path $env:RUNNER_TEMP "IGA-Preview-28.exe"
+$previousRelease = "https://github.com/AceMedia/iga-browser/releases/download/v0.1.0-preview.28"
+$previousDigest = "415c419fbb509169a641592b5673e99a70c4207f9a896b7db7ec350eb08cc2f4"
 $expectedVersion = python -c "from iga_browser.updates import CURRENT; print(CURRENT.removeprefix('v'))"
 if ($LASTEXITCODE -ne 0) { throw "Could not read the candidate version." }
 $setupArguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$destination`""

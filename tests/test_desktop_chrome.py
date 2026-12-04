@@ -143,7 +143,7 @@ class DesktopChromeTests(unittest.TestCase):
                     self.assertNotIn("Privacy", menus)
                     self.assertIn("Help", menus)
                     self.assertTrue(any(action.text() == "Open private window" for action in window.privacy_menu.actions()))
-                    self.assertTrue(any(action.text() == "Enable Tor windows" for action in window.privacy_menu.actions()))
+                    self.assertTrue(any(action.text() == "Tor settings…" for action in window.privacy_menu.actions()))
                     for title in ("Minimise", "Maximise or restore", "Close"):
                         button = next((item for item in window.findChildren(QPushButton)
                                        if item.accessibleName() == title), None)
