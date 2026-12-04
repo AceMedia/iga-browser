@@ -2328,6 +2328,8 @@ def build(win, host, initial_url=None, restore_urls=()):
                     def closeEvent(self, event):
                         if docks.get(pid) is self:
                             docks.pop(pid, None)
+                        if inspected.devToolsPage() is self.widget().page():
+                            inspected.setDevToolsPage(None)
                         super().closeEvent(event)
 
                 dock = ToolsDock("IGA Developer Tools", win)
