@@ -38,6 +38,31 @@ class UpdatesTests(unittest.TestCase):
                          ("v0.1.0-preview.3", updates.windows_asset(candidate)))
         self.assertIsNone(updates.latest([candidate], "v0.1.0-preview.3", windows=True))
 
+    def test_incomplete_windows_install_can_offer_the_same_release_without_downgrading(self):
+        current = release(updates.CURRENT)
+        older = release("v0.1.0-preview.1")
+        newer = release("v9.0.0")
+        with patch.object(updates, "read_feed", return_value=[older, current]):
+            self.assertIsNone(updates.check(windows=True))
+            self.assertEqual(updates.check(windows=True, allow_repair=True),
+                             (updates.CURRENT, updates.windows_asset(current)))
+        self.assertIsNone(updates.latest([older], windows=True, allow_repair=True))
+        self.assertIsNone(updates.latest([current], allow_repair=True))
+        self.assertEqual(updates.latest([current, newer], windows=True, allow_repair=True)[0], "v9.0.0")
+
+    def test_staged_current_installer_can_be_reused_only_for_repair(self):
+        payload = b"MZinstaller"
+        asset = updates.windows_asset(release(updates.CURRENT, payload))
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            with patch.object(updates, "urlopen", return_value=io.BytesIO(payload)):
+                updates.stage_update(folder, updates.CURRENT, asset)
+            self.assertIsNone(updates.pending_update(folder))
+            self.assertEqual(updates.pending_update(folder, allow_repair=True),
+                             (updates.CURRENT, asset[1], len(payload)))
+            (folder / updates.WINDOWS_SETUP).write_bytes(b"MZ")
+            self.assertIsNone(updates.pending_update(folder, allow_repair=True))
+
     def test_windows_rejects_assets_from_other_repositories(self):
         candidate = release("v0.1.0-preview.3")
         candidate["assets"][0]["browser_download_url"] = "https://example.org/install.exe"

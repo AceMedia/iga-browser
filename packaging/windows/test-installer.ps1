@@ -122,6 +122,52 @@ updates.start_install(folder, ("v" + sys.argv[5], digest, setup.stat().st_size),
         & "$runtime/python.exe" "$PWD/packaging/windows/test-session-restart.py"
         if ($LASTEXITCODE -ne 0) { throw "The installed ordinary tab restart check failed." }
     }
+    $registrationPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AceMedia.IGABrowser_is1"
+    $repairFolder = Join-Path $env:RUNNER_TEMP "IGA Repair Fixture"
+    New-Item -ItemType Directory -Path $repairFolder -Force | Out-Null
+    $repairRegistry = Get-ItemProperty -LiteralPath $registrationPath
+    if ($repairRegistry.DisplayVersion -ne $expectedVersion) { throw "Windows did not register the initial upgrade." }
+    Set-ItemProperty -LiteralPath $registrationPath -Name DisplayVersion -Value $previousVersion.TrimStart('v')
+    $repairProbe = @'
+import hashlib
+import json
+import shutil
+import sys
+from pathlib import Path
+from iga_browser import updates
+
+folder, source = map(Path, sys.argv[1:])
+assert updates.windows_install_needs_repair(), "Windows registration mismatch was not detected"
+installer = folder / updates.WINDOWS_SETUP
+shutil.copyfile(source, installer)
+with installer.open("rb") as content:
+    sha256 = hashlib.file_digest(content, "sha256").hexdigest()
+data = {"tag": updates.CURRENT, "digest": sha256, "size": installer.stat().st_size}
+(folder / "pending-update.json").write_text(json.dumps(data), encoding="utf-8")
+assert updates.pending_update(folder) is None
+candidate = updates.pending_update(folder, allow_repair=True)
+assert candidate and candidate[0] == updates.CURRENT
+updates.start_install(folder, candidate, relaunch=False)
+'@
+    $repairProbe | & "$destination/runtime/python.exe" - $repairFolder $setup
+    if ($LASTEXITCODE -ne 0) { throw "The installed updater did not start the repair." }
+    $repairMarker = Join-Path $repairFolder "applying-update"
+    $repairResult = Join-Path $repairFolder "update-result.json"
+    $repairDeadline = (Get-Date).AddSeconds(150)
+    while ((Get-Date) -lt $repairDeadline -and ((Test-Path $repairMarker) -or !(Test-Path $repairResult))) {
+        Start-Sleep -Milliseconds 300
+    }
+    if ((Test-Path $repairMarker) -or !(Test-Path $repairResult)) { throw "Repair did not finish." }
+    $repair = Get-Content -LiteralPath $repairResult -Raw | ConvertFrom-Json
+    $setupLog = Join-Path $repairFolder "update-setup.log"
+    if (!$repair.ok -or $repair.tag -ne "v$expectedVersion") { throw "Repair failed: $($repair.detail)" }
+    if (!(Test-Path $setupLog) -or (Get-Item -LiteralPath $setupLog).Length -eq 0) {
+        throw "Setup did not write its log."
+    }
+    if ((Get-ItemProperty -LiteralPath $registrationPath).DisplayVersion -ne $expectedVersion) {
+        throw "Repair did not correct the Windows registration."
+    }
+    Write-Host "PASS: existing Windows installation repaired from its own cached, verified installer."
     $shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "IGA Browser.lnk"
     if (!(Test-Path $shortcut)) { throw "Start menu shortcut missing." }
     $registration = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AceMedia.IGABrowser_is1"

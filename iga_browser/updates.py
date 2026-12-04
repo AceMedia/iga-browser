@@ -31,13 +31,14 @@ def version(tag):
     return int(major), int(minor), int(patch), preview is None, int(preview or 0)
 
 
-def latest(entries, current=CURRENT, windows=False):
+def latest(entries, current=CURRENT, windows=False, *, allow_repair=False):
     baseline = version(current)
     releases = []
     for entry in entries:
         tag = entry.get("tag_name", "")
         key = version(tag)
-        if not entry.get("draft") and key is not None and key > baseline:
+        if (not entry.get("draft") and key is not None
+                and (key > baseline or windows and allow_repair and key == baseline)):
             setup = windows_asset(entry) if windows else None
             if not windows or setup:
                 releases.append((key, tag, setup))
@@ -99,15 +100,15 @@ def read_feed(url):
     return entries
 
 
-def check(current=CURRENT, windows=False, verify_if_current=False):
+def check(current=CURRENT, windows=False, verify_if_current=False, allow_repair=False):
     if windows:
         try:
-            offered = latest(read_feed(WINDOWS_FEED), current, windows=True)
+            offered = latest(read_feed(WINDOWS_FEED), current, windows=True, allow_repair=allow_repair)
             if offered is not None or not verify_if_current:
                 return offered
         except (OSError, ValueError):
             pass
-    return latest(read_feed(FEED), current, windows)
+    return latest(read_feed(FEED), current, windows, allow_repair=allow_repair)
 
 
 def stage_update(folder, tag, asset, progress=None):
@@ -122,11 +123,32 @@ def stage_update(folder, tag, asset, progress=None):
         shutil.rmtree(installer.parent, ignore_errors=True)
 
 
-def pending_update(folder):
+def windows_install_needs_repair():
+    """Compare the installed runtime with the registry entry written when Setup completes."""
+    import winreg
+
+    uninstall_key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\AceMedia.IGABrowser_is1"
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, uninstall_key) as key:
+            registered, _ = winreg.QueryValueEx(key, "DisplayVersion")
+            location, _ = winreg.QueryValueEx(key, "InstallLocation")
+        install_dir = Path(sys.executable).resolve().parent.parent
+        if not isinstance(registered, str) or not isinstance(location, str) or not location:
+            return False
+        installed = version("v" + registered)
+        return Path(location).resolve() == install_dir and installed is not None and installed < version(CURRENT)
+    except (OSError, ValueError):
+        return False
+
+
+def pending_update(folder, *, allow_repair=False):
     try:
         data = json.loads((folder / "pending-update.json").read_text(encoding="utf-8"))
         tag, digest, size = data["tag"], data["digest"], data["size"]
-        if (version(tag) and version(tag) > version(CURRENT) and re.fullmatch(r"[a-f0-9]{64}", digest)
+        target = version(tag)
+        current = version(CURRENT)
+        if (target is not None and (target > current or allow_repair and target == current)
+                and re.fullmatch(r"[a-f0-9]{64}", digest)
                 and type(size) is int and 2 <= size <= MAX_SETUP_BYTES
                 and (folder / WINDOWS_SETUP).stat().st_size == size):
             return tag, digest, size
@@ -379,7 +401,8 @@ def add_menu(window, menu, preferences, folder, enabled=True):
     transfer = [(0, 0)]
     native_setup = sys.platform == "win32" and (Path(sys.executable).parent.parent / "IGA.exe").is_file()
 
-    staged = pending_update(folder) if native_setup and enabled else None
+    repair = native_setup and enabled and windows_install_needs_repair()
+    staged = pending_update(folder, allow_repair=repair) if native_setup and enabled else None
     restart.setVisible(staged is not None)
     reopen = False
 
@@ -428,7 +451,7 @@ def add_menu(window, menu, preferences, folder, enabled=True):
         if pending is not None:
             return
         verifying = manual_check
-        submit(check, CURRENT, native_setup, verifying)
+        submit(check, CURRENT, native_setup, verifying, repair and manual_check)
 
     def diagnostics(message):
         if not debug.isChecked():
@@ -456,7 +479,7 @@ def add_menu(window, menu, preferences, folder, enabled=True):
             downloading = False
             try:
                 completed.result()
-                staged = pending_update(folder)
+                staged = pending_update(folder, allow_repair=repair)
                 if staged is None:
                     raise ValueError("Staged update is missing")
             except Exception as error:
@@ -486,7 +509,7 @@ def add_menu(window, menu, preferences, folder, enabled=True):
             if show_result:
                 if native_setup and not verifying:
                     requested = verifying = True
-                    submit(check, CURRENT, native_setup, True)
+                    submit(check, CURRENT, native_setup, True, repair)
                     return
                 window.say(f"IGA {CURRENT} is up to date.")
             return
@@ -495,7 +518,9 @@ def add_menu(window, menu, preferences, folder, enabled=True):
             return
         announced = tag
         action = "Download it in the background and apply it when IGA closes?" if setup else "Open its release and downloads?"
-        result = QMessageBox.question(window, "IGA update available", f"IGA {tag} is available. {action}")
+        message = (f"The previous installation of IGA {tag} did not finish."
+                   if tag == CURRENT else f"IGA {tag} is available.")
+        result = QMessageBox.question(window, "IGA update available", f"{message} {action}")
         if result == QMessageBox.StandardButton.Yes:
             if setup:
                 downloading = True
