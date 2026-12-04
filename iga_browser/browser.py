@@ -5,7 +5,7 @@ import json
 import os
 import re
 import shutil
-from urllib.parse import quote_plus, urlsplit
+from urllib.parse import parse_qs, quote_plus, urlsplit
 
 from .tab_groups import TabStrip
 
@@ -19,11 +19,12 @@ NOT_ADDRESS = "That is not an address. Choose a search engine in Settings > IGA 
 TOO_MANY = "Four pages is the most IGA keeps open, to save memory. Close one first."
 SENDS = ("IGA loads only the pages you ask for, and sends nothing of its own: no usage reports, no start page "
          "from the internet, no spelling or translation service. What you type in the address bar goes to a "
-         "search engine only if you choose one here. The sites you visit can still do what web sites do.")
+         "the selected search engine when you submit a search. The sites you visit can still do what web sites do.")
+GOOGLE = "https://www.google.com/search?q=%s"
 DUCKDUCKGO = "https://duckduckgo.com/?q=%s"
-SEARCH_CHOICES = (("none", "No search (addresses only)"), ("duckduckgo", "DuckDuckGo"), ("custom", "Custom"))
+SEARCH_CHOICES = (("google", "Google"), ("none", "No search (addresses only)"), ("duckduckgo", "DuckDuckGo"), ("custom", "Custom"))
 # Keys in the app's settings file (data.load_settings) and what each is when it has never been set.
-DEFAULTS = {"iga_search": "none", "iga_search_custom": "", "iga_history": False, "iga_clear_on_close": False,
+DEFAULTS = {"iga_search": "google", "iga_search_custom": "", "iga_history": False, "iga_clear_on_close": False,
             "iga_status_bar": False, "iga_open_links": False,
             "iga_keep_site_data": False, "iga_load_images": True, "iga_allow_tracking": False}
 ZOOMS = (0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0)
@@ -83,6 +84,8 @@ def good_template(template):
 
 def search_template(choice, custom=""):
     """The search address for a choice, with %s for the words, or None when there is no search."""
+    if choice == "google":
+        return GOOGLE
     if choice == "duckduckgo":
         return DUCKDUCKGO
     if choice == "custom" and good_template(custom):
@@ -456,6 +459,33 @@ def history_path(folder):
 def load_history(folder):
     items, _ = _read_list(history_path(folder))
     return [h for h in items if isinstance(h, dict) and _web(h.get("url"))]
+
+
+def history_suggestions(query, rows, limit=8):
+    """Match only local regular-session visits; never request remote search suggestions."""
+    query = " ".join((query or "").split()).casefold()
+    if not query:
+        return []
+    suggestions, seen = [], set()
+    for row in rows:
+        if not isinstance(row, dict) or not _web(row.get("url")):
+            continue
+        url = row["url"]
+        try:
+            parts = urlsplit(url)
+            host = (parts.hostname or "").lower()
+        except ValueError:
+            continue
+        terms = parse_qs(parts.query).get("q", []) if (host == "google.com" or host.endswith(".google.com")) and parts.path == "/search" else []
+        value = terms[0] if terms else url
+        title = row.get("title") if isinstance(row.get("title"), str) else ""
+        if query not in (value + " " + title).casefold() or value.casefold() in seen:
+            continue
+        seen.add(value.casefold())
+        suggestions.append(value)
+        if len(suggestions) >= limit:
+            break
+    return suggestions
 
 
 def add_visit(folder, url, title, when, remember, most=HISTORY_MOST):
@@ -1042,9 +1072,9 @@ def build(win, host, initial_url=None, restore_urls=()):
     import shutil
     import time
     from . import media
-    from PyQt6.QtCore import QCoreApplication, QEvent, QSignalBlocker, QSize, Qt, QTimer, QUrl, pyqtSignal
+    from PyQt6.QtCore import QCoreApplication, QEvent, QSignalBlocker, QSize, QStringListModel, Qt, QTimer, QUrl, pyqtSignal
     from PyQt6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QPainter, QShortcut
-    from PyQt6.QtWidgets import (QApplication, QDialog, QDockWidget, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMessageBox,
+    from PyQt6.QtWidgets import (QApplication, QCompleter, QDialog, QDockWidget, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMessageBox,
                                  QMenu, QProgressBar, QPushButton, QSizePolicy, QStackedWidget,
                                  QToolButton, QVBoxLayout, QWidget)
     folder = host.folder
@@ -1079,6 +1109,7 @@ def build(win, host, initial_url=None, restore_urls=()):
         caption_details_changed = pyqtSignal()
         media_details_changed = pyqtSignal()
         media_levels_changed = pyqtSignal()
+        media_frames_changed = pyqtSignal()
 
         def keyPressEvent(self, event):
             """A key with Ctrl or Alt that no child used comes up to here: if it is one of IGA's, do it."""
@@ -1302,7 +1333,7 @@ def build(win, host, initial_url=None, restore_urls=()):
             return tuple(st["info"].get(pid, {}).get("media") for pid in pages.order)
 
         page.caption_media = caption_media
-        page.caption_media_art = lambda: tuple(st["info"].get(pid, {}).get("media_art_icon") for pid in pages.order)
+        page.caption_media_art = lambda: tuple(st["info"].get(pid, {}).get("media_art_icon") or st["info"].get(pid, {}).get("media_frame_icon") for pid in pages.order)
 
         def poll_artwork(pid, view):
             state = st["info"].get(pid)
@@ -1356,6 +1387,41 @@ def build(win, host, initial_url=None, restore_urls=()):
                     state["art_failed_for"] = source
             view.page().runJavaScript(media.ARTWORK_SCRIPT, 1, received)
 
+        def poll_video_frame(pid, view):
+            state = st["info"].get(pid)
+            current = state.get("media") if state else None
+            if not current or state.get("media_art_icon") or state.get("frame_pending") or state.get("frame_protected"):
+                return
+            if getattr(win, "reduce_motion", False) and state.get("media_frame_icon"):
+                return
+            generation = state.get("media_generation", 0)
+            state["frame_pending"] = True
+            def received(value):
+                state = st["info"].get(pid)
+                if state is None or st["views"].get(pid) is not view or state.get("media_generation", 0) != generation:
+                    return
+                state["frame_pending"] = False
+                if not state.get("media") or state.get("media_art_icon") or not isinstance(value, dict):
+                    return
+                if value.get("status") == "protected":
+                    state["frame_protected"] = True
+                    return
+                data = value.get("data")
+                if value.get("status") != "ready" or not isinstance(data, str) or not data.startswith("data:image/png;base64,") or len(data) > 20000:
+                    return
+                try:
+                    import base64
+                    from PyQt6.QtGui import QImage, QPixmap
+                    raw = base64.b64decode(data.split(",", 1)[1], validate=True)
+                    image = QImage.fromData(raw, "PNG")
+                    if image.isNull() or image.width() != 32 or image.height() != 32:
+                        return
+                    state["media_frame_icon"] = QIcon(QPixmap.fromImage(image))
+                    page.media_frames_changed.emit()
+                except (ValueError, TypeError):
+                    return
+            view.page().runJavaScript(media.VIDEO_FRAME_SCRIPT, 1, received)
+
         def poll_media():
             for pid, view in tuple(st["views"].items()):
                 state = st["info"].get(pid)
@@ -1376,10 +1442,12 @@ def build(win, host, initial_url=None, restore_urls=()):
                         previous_art = previous.get("artwork", ()) if previous else ()
                         next_art = snapshot.get("artwork", ()) if snapshot else ()
                         if previous_art != next_art:
-                            for item in ("media_art_icon", "media_art_for", "art_failed_for"):
+                            for item in ("media_art_icon", "media_art_for", "art_failed_for", "media_frame_icon", "frame_protected"):
                                 state.pop(item, None)
                         if snapshot is None:
                             state.pop("media", None)
+                            state.pop("media_frame_icon", None)
+                            state.pop("frame_protected", None)
                         else:
                             snapshot["bands"] = (previous.get("bands", ()) if previous else ()) if snapshot["playback"] == "playing" else ()
                             state["media"] = snapshot
@@ -1388,6 +1456,7 @@ def build(win, host, initial_url=None, restore_urls=()):
                         page.media_details_changed.emit()
                     if snapshot:
                         poll_artwork(key, expected)
+                        poll_video_frame(key, expected)
                 view.page().runJavaScript(media.SNAPSHOT_SCRIPT, 1, received)
 
         def poll_media_levels():
@@ -1653,6 +1722,28 @@ def build(win, host, initial_url=None, restore_urls=()):
         field.setPlaceholderText("Type an address, then Enter")
         field.setAccessibleName("Address of the current page")
         field.hide()
+        session_visits = []
+        suggestion_model = QStringListModel(field)
+        completer = QCompleter(suggestion_model, field)
+        completer.setCompletionMode(QCompleter.CompletionMode.UnfilteredPopupCompletion)
+        completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        completer.setMaxVisibleItems(8)
+        field.setCompleter(completer)
+
+        def update_suggestions(text):
+            if info().get("private"):
+                completer.popup().hide()
+                suggestion_model.setStringList([])
+                return
+            remembered = load_history(folder) if prefs()["iga_history"] else []
+            values = history_suggestions(text, session_visits + remembered)
+            suggestion_model.setStringList(values)
+            if values and field.hasFocus():
+                completer.complete()
+            else:
+                completer.popup().hide()
+
+        field.textEdited.connect(update_suggestions)
 
         # under the row, inside the pane: the panels (attached, no gap) and the thin progress line
         top = QWidget()
@@ -2013,11 +2104,21 @@ def build(win, host, initial_url=None, restore_urls=()):
             else:
                 info()["own"] = None
                 info()["session_url"] = external_address(where)
+                if kind == "search" and not info().get("private"):
+                    session_visits[:] = [item for item in session_visits if item["url"] != where]
+                    session_visits.insert(0, {"url": where, "title": text.strip()})
+                    del session_visits[HISTORY_MOST:]
                 view.setUrl(QUrl(where))
                 page.session_changed.emit()
             view.setFocus()
 
-        field.returnPressed.connect(lambda: (go(field.text()), collapse(to_view=True)))
+        def submit_address(value):
+            if not st["editing"]:
+                return
+            go(value)
+            collapse(to_view=True)
+        completer.activated[str].connect(submit_address)
+        field.returnPressed.connect(lambda: submit_address(field.text()))
         page.agent_view = current
         page.agent_navigate = go
 
@@ -2255,7 +2356,7 @@ def build(win, host, initial_url=None, restore_urls=()):
             i = st["info"].setdefault(pid, {})
             i["media_generation"] = i.get("media_generation", 0) + 1
             previous_media = i.pop("media", None)
-            for item in ("media_pending", "meter_pending", "art_pending", "media_art_icon", "media_art_for", "art_failed_for"):
+            for item in ("media_pending", "meter_pending", "art_pending", "media_art_icon", "media_art_for", "art_failed_for", "media_frame_icon", "frame_pending", "frame_protected"):
                 i.pop(item, None)
             if previous_media:
                 page.media_details_changed.emit()
@@ -2296,7 +2397,12 @@ def build(win, host, initial_url=None, restore_urls=()):
             loading(pid, False)
             view = st["views"].get(pid)
             if ok and view is not None and not (info(pid).get("own") or info(pid).get("private")):
-                add_visit(folder, view.url().toString(), view.title(), time.time(), prefs()["iga_history"])
+                visit_url = view.url().toString()
+                if _web(visit_url):
+                    session_visits[:] = [item for item in session_visits if item["url"] != visit_url]
+                    session_visits.insert(0, {"url": visit_url, "title": view.title()})
+                    del session_visits[HISTORY_MOST:]
+                add_visit(folder, visit_url, view.title(), time.time(), prefs()["iga_history"])
             relayout()
 
         def failed(pid, li):
@@ -2889,11 +2995,13 @@ def build(win, host, initial_url=None, restore_urls=()):
                 if 0 <= row < len(visible):
                     url = visible[row]["url"]
                     _write_private(history_path(folder), [item for item in load_history(folder) if item["url"] != url])
+                    session_visits[:] = [item for item in session_visits if item["url"] != url]
                     refresh()
 
             def clear_visits():
                 if QMessageBox.question(dialog, "Clear history?", "Delete all recorded visits on this device?") == QMessageBox.StandardButton.Yes:
                     clear_history(folder)
+                    session_visits.clear()
                     refresh()
 
             manager_button(actions, "Open page", open_visit)
@@ -2923,6 +3031,7 @@ def build(win, host, initial_url=None, restore_urls=()):
                 except Exception:
                     pass
             clear_history(folder)
+            session_visits.clear()
 
         # ---- downloads: written to IGA's private folder while you choose where they go
         def settle(entry):

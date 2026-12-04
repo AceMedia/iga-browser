@@ -578,6 +578,19 @@ def main(argv=None, folder=None, on_ready=None):
         action.setEnabled(not private_mode)
         action.toggled.connect(lambda checked, key=key: save(key, checked))
         settings.addAction(action)
+    search_menu = settings.addMenu("Address bar search")
+    search_group = QActionGroup(search_menu)
+    search_group.setExclusive(True)
+    for search_key, label in (("google", "Google"), ("duckduckgo", "DuckDuckGo"), ("none", "Addresses only")):
+        action = search_menu.addAction(label)
+        action.setCheckable(True)
+        action.setChecked(window.settings["iga_search"] == search_key)
+        search_group.addAction(action)
+        def select_search(_checked=False, value=search_key):
+            regular_preferences.setValue("iga_search", value)
+            regular_preferences.sync()
+            window.settings["iga_search"] = value
+        action.triggered.connect(select_search)
     themes = settings.addMenu("Appearance")
 
     def appearance_option(parent, key, options, selected):

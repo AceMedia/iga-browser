@@ -86,6 +86,8 @@ def open_tour(window):
             return False
 
         def target(self, key):
+            if key == "Settings":
+                return getattr(window, "caption_globe", None)
             if key == "Tabs":
                 bar = getattr(window, "caption_tabs", None)
                 if bar is not None and bar.isVisible():

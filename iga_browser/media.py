@@ -88,6 +88,20 @@ STOP_METER_SCRIPT = """(() => {
   delete window.__igaAudioMeter;
 })()"""
 
+VIDEO_FRAME_SCRIPT = """(() => {
+  const videos = Array.from(document.querySelectorAll('video'));
+  const video = videos.find(v => !v.paused && !v.ended && v.videoWidth && v.videoHeight)
+    || videos.find(v => v.currentSrc && v.videoWidth && v.videoHeight);
+  if (!video || video.readyState < 2) return {status:'unavailable'};
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = 32; canvas.height = 32;
+    const side = Math.min(video.videoWidth, video.videoHeight);
+    canvas.getContext('2d').drawImage(video, (video.videoWidth-side)/2, (video.videoHeight-side)/2, side, side, 0, 0, 32, 32);
+    return {status:'ready', data:canvas.toDataURL('image/png')};
+  } catch (_) { return {status:'protected'}; }
+})()"""
+
 ARTWORK_SCRIPT = """(() => {
   const source = navigator.mediaSession?.metadata?.artwork?.[0]?.src;
   if (!source) return {status:'unavailable'};

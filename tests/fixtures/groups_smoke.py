@@ -61,7 +61,8 @@ with tempfile.TemporaryDirectory(prefix='iga-groups-fixture-', ignore_cleanup_er
                     print('Tab widths', tabs.width(), tabs.sizeHint().width(),
                           [tabs.tabRect(i).width() for i in range(tabs.count())], flush=True)
                     window.grab().save(str(Path(__file__).with_name('group-top.png')))
-                handle = tabs.tabButton(0, QTabBar.ButtonPosition.LeftSide)
+                slot = tabs.tabButton(0, QTabBar.ButtonPosition.LeftSide)
+                handle = slot.findChild(QPushButton) if slot else None
                 assert handle is not None and handle.accessibleName() == 'Drag group Reading'
                 press = QMouseEvent(QEvent.Type.MouseButtonPress, QPointF(1, 1), Qt.MouseButton.LeftButton,
                                     Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)

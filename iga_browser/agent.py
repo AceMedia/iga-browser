@@ -102,9 +102,7 @@ def attach(window, menu, browser):
     class SessionMenuFilter(QObject):
         def eventFilter(self, watched, event):
             if token and (
-                event.type() == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton
-                or event.type() == QEvent.Type.KeyPress and event.key() in
-                (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space)
+                event.type() == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.RightButton
             ):
                 session_menu.popup(globe.mapToGlobal(globe.rect().bottomLeft()))
                 return True
@@ -218,8 +216,8 @@ def attach(window, menu, browser):
     def show_idle():
         window.iga_agent_active = False
         border.hide()
-        globe.setAccessibleName("IGA · agent access enabled" if token else "IGA")
-        globe.setToolTip(f"{agent_label} · access enabled; waiting for commands" if token else "")
+        globe.setAccessibleName("Settings · agent access enabled" if token else "Settings")
+        globe.setToolTip(f"Settings · {agent_label} access enabled; right-click for agent controls" if token else "Settings")
         window.refresh_caption()
 
     def begin_activity(client):
@@ -312,9 +310,6 @@ def attach(window, menu, browser):
         active_requests = 0
         agent_label = ""
         show_idle()
-        globe.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        globe.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        globe.unsetCursor()
         window.refresh_caption()
         start_action.setEnabled(True)
         stop_action.setEnabled(False)
@@ -336,9 +331,6 @@ def attach(window, menu, browser):
             return
         token = secrets.token_urlsafe(24)
         agent_label = label
-        globe.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
-        globe.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        globe.setCursor(Qt.CursorShape.PointingHandCursor)
         session_status.setText(f"{label} · waiting for commands")
         show_idle()
         start_action.setEnabled(False)

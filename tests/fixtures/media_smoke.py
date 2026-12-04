@@ -41,7 +41,7 @@ with ThreadingHTTPServer(('127.0.0.1',0),Site) as server, tempfile.TemporaryDire
      if phase[0]=='waiting' and state:
       if state.get('playback')=='playing' and max(state.get('bands') or (0,))>0:seen_signal[0]=True
       art=page.caption_media_art()
-      tabs=window.caption_tabs;container=tabs.tabButton(index,QTabBar.ButtonPosition.RightSide);button=container.findChild(QToolButton,'igaMediaButton') if container else None
+      tabs=window.caption_tabs;container=tabs.tabButton(index,QTabBar.ButtonPosition.RightSide);leading=tabs.tabButton(index,QTabBar.ButtonPosition.LeftSide);button=leading.cover if leading else None
       if seen_signal[0] and art and art[index] is not None and button:
        if isolation[0] is None:
         if not isolation_pending[0]:
@@ -50,6 +50,7 @@ with ThreadingHTTPServer(('127.0.0.1',0),Site) as server, tempfile.TemporaryDire
        elif not isolation[0]:raise AssertionError('media internals visible to the site')
        else:
         assert tabs.tabRect(index).width()>=195 and button.accessibleName().startswith('Pause')
+        assert button.geometry().left()==tabs.tabRect(index).left() and button.height()==tabs.tabRect(index).height()
         close=container.findChild(QToolButton,'igaTabClose');assert close and (close.width(),close.height())==(16,16)
         position=close.mapTo(tabs,QPoint(0,0));rect=tabs.tabRect(index)
         assert rect.right()-(position.x()+close.width()-1)==10 and position.y()-rect.top()==10
@@ -59,7 +60,7 @@ with ThreadingHTTPServer(('127.0.0.1',0),Site) as server, tempfile.TemporaryDire
         assert group_handle and group_handle.accessibleName()=='Drag group Audio'
         window.set_tab_location('left');app.processEvents()
         side=window.findChild(QListWidget,'igaSideTabs');row=side.itemWidget(side.item(index))
-        control=row.findChild(QToolButton,'igaMediaButton');assert control and control.accessibleName().startswith('Pause')
+        control=row.findChild(QToolButton,'igaMediaCover');assert control and control.accessibleName().startswith('Pause')
         phase[0]='pause';control.click()
      elif phase[0]=='pause' and state and state.get('playback')=='paused':
       assert not state.get('bands');phase[0]='navigate';page.agent_navigate('http://127.0.0.1:%d/blank'%server.server_port)

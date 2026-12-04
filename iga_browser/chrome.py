@@ -326,6 +326,9 @@ def build_menu_bar(window, browser_view):
             button.setMenu(menu)
             self.row.addWidget(button)
             self.buttons.append((button, name))
+            if name == "Settings":
+                window.settings_menu = menu
+                button.hide()
             return menu
 
         def recolour(self, accent):
@@ -335,14 +338,67 @@ def build_menu_bar(window, browser_view):
 
     menu = MenuStrip(header)
     class Globe(QLabel):
+        def __init__(self, parent):
+            super().__init__(parent)
+            self.progress = 0.0
+            self.hovering = False
+            self.animation = QTimer(self)
+            self.animation.setInterval(16)
+            self.animation.timeout.connect(self.animate)
+            self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.setToolTip("Settings")
+
+        def animate(self):
+            target = 1.0 if self.hovering else 0.0
+            self.progress = target if getattr(window, "reduce_motion", False) else max(0.0, min(1.0, self.progress + (0.2 if self.hovering else -0.2)))
+            self.update()
+            if self.progress == target:
+                self.animation.stop()
+
+        def enterEvent(self, event):
+            self.hovering = True
+            self.animation.start()
+            super().enterEvent(event)
+
+        def leaveEvent(self, event):
+            self.hovering = False
+            self.animation.start()
+            super().leaveEvent(event)
+
         def paintEvent(self, event):
-            super().paintEvent(event)
             painter = QPainter(self)
+            pixmap = self.pixmap()
+            if pixmap is not None and not pixmap.isNull():
+                painter.setOpacity(1.0 - self.progress)
+                painter.drawPixmap((self.width() - pixmap.width()) // 2, (self.height() - pixmap.height()) // 2, pixmap)
+            painter.setOpacity(self.progress)
+            gear = QPixmap.fromImage(bitmap_image(MENU_GLYPHS["Settings"], QColor(window.caption_accent)))
+            painter.drawPixmap((self.width() - gear.width()) // 2, (self.height() - gear.height()) // 2, gear)
+            painter.setOpacity(1.0)
             painter.fillRect(self.width() - 1, 0, 1, self.height(), QColor(window.caption_divider))
 
+        def open_settings(self):
+            target = getattr(window, "settings_menu", None)
+            if target is not None:
+                target.popup(self.mapToGlobal(self.rect().bottomLeft()))
+
+        def mouseReleaseEvent(self, event):
+            if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+                self.open_settings()
+                event.accept()
+            else:
+                super().mouseReleaseEvent(event)
+
+        def keyPressEvent(self, event):
+            if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+                self.open_settings()
+                event.accept()
+            else:
+                super().keyPressEvent(event)
+
     title = Globe(header)
-    title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-    title.setAccessibleName("IGA")
+    title.setAccessibleName("Settings")
     title.setObjectName("igaCaptionTitle")
     title.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
@@ -605,27 +661,76 @@ def build_menu_bar(window, browser_view):
             layout.addWidget(self.close)
             self.setFixedSize(25, 16)
 
-    class MediaActions(QWidget):
+    class MediaCover(QToolButton):
         def __init__(self, parent):
             super().__init__(parent)
-            self.setObjectName("igaMediaActions")
+            self.setObjectName("igaMediaCover")
+            self.setFixedSize(ROW_HEIGHT, ROW_HEIGHT)
+            self.art = QIcon()
+            self.playing = False
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        def paintEvent(self, event):
+            painter = QPainter(self)
+            if not self.art.isNull():
+                painter.drawPixmap(self.rect(), self.art.pixmap(ROW_HEIGHT, ROW_HEIGHT))
+            else:
+                painter.fillRect(self.rect(), QColor(window.caption_divider))
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(0, 0, 0, 175))
+            painter.drawEllipse((self.width() - 22) // 2, (self.height() - 22) // 2, 22, 22)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+            icon = bitmap_icon(MEDIA_PAUSE if self.playing else MEDIA_PLAY, QColor("white"), scale=2)
+            painter.drawPixmap((self.width() - 16) // 2, (self.height() - 16) // 2, icon.pixmap(16, 16))
+
+    class LeadingSlot(QWidget):
+        def __init__(self, parent, group, cover):
+            super().__init__(parent)
+            self.group_key = group.key if group else None
+            self.group_name = group.name if group else None
+            self.cover = MediaCover(tabs) if cover else None
             layout = QHBoxLayout(self)
-            layout.setContentsMargins(0, 0, 9, 0)
-            layout.setSpacing(2)
-            self.play = QToolButton(self)
-            self.play.setObjectName("igaMediaButton")
-            self.play.setFixedSize(20, 20)
-            self.play.setIconSize(QSize(16, 16))
-            self.play.clicked.connect(lambda: toggle_media(self))
-            self.close = make_close(self)
-            layout.addWidget(self.play)
-            layout.addWidget(self.close)
-            self.setFixedSize(47, 20)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(0)
+            if self.cover is not None:
+                layout.addSpacing(ROW_HEIGHT)
+                self.cover.clicked.connect(lambda: toggle_leading_media(self))
+                self.destroyed.connect(self.cover.deleteLater)
+            group_width = 0
+            if group is not None:
+                group_handle = GroupHandle(group, self)
+                layout.addWidget(group_handle)
+                group_width = group_handle.sizeHint().width()
+                self.setAccessibleName(group_handle.accessibleName())
+            self.setFixedHeight(ROW_HEIGHT)
+            self.setFixedWidth((ROW_HEIGHT if cover else 0) + group_width)
+
+    def toggle_leading_media(control):
+        for index in range(tabs.count()):
+            if tabs.tabButton(index, QTabBar.ButtonPosition.LeftSide) is control:
+                browser_view.toggle_caption_media(index)
+                return
+
+    def position_media_covers():
+        for index in range(tabs.count()):
+            control = tabs.tabButton(index, QTabBar.ButtonPosition.LeftSide)
+            if not isinstance(control, LeadingSlot) or control.cover is None:
+                continue
+            rect = tabs.tabRect(index)
+            control.cover.setGeometry(rect.x(), rect.y(), ROW_HEIGHT, rect.height())
+            control.cover.setVisible(tabs.isVisible() and rect.left() >= 0 and rect.right() < tabs.width())
+            control.cover.raise_()
+
+    media_position_timer = QTimer(tabs)
+    media_position_timer.setInterval(150)
+    media_position_timer.timeout.connect(position_media_covers)
+    media_position_timer.start()
 
     web_titles, web_index = (), 0
 
     class SideTabRow(QWidget):
-        def __init__(self, item, title_text, icon, ink, tip, media_info=None, group=None, first_group=False):
+        def __init__(self, item, title_text, icon, ink, tip, media_info=None, group=None, first_group=False, art=None):
             super().__init__(side_tabs)
             self.group = group
             self.item = item
@@ -633,7 +738,8 @@ def build_menu_bar(window, browser_view):
             self.dragging = False
             self.setToolTip(tip)
             layout = QHBoxLayout(self)
-            layout.setContentsMargins(10, 0, 10, 0)
+            has_media = bool(media_info and media_info.get("can_control"))
+            layout.setContentsMargins(0 if has_media else 10, 0, 10, 0)
             layout.setSpacing(6)
             symbol = QLabel(self)
             symbol.setFixedSize(16, 16)
@@ -652,21 +758,18 @@ def build_menu_bar(window, browser_view):
             close.setAccessibleName(f"Close {title_text}")
             close.setToolTip(f"Close {title_text}")
             close.clicked.connect(lambda: close_index(side_tabs.row(self.item)))
+            if has_media:
+                cover = MediaCover(self)
+                cover.art = art or QIcon()
+                cover.playing = media_info.get("playback") == "playing"
+                cover.setAccessibleName(("Pause " if cover.playing else "Play ") + title_text)
+                cover.setToolTip(cover.accessibleName())
+                cover.clicked.connect(lambda: browser_view.toggle_caption_media(side_tabs.row(self.item)))
+                layout.addWidget(cover)
             if first_group:
                 layout.addWidget(GroupHandle(group, self))
             layout.addWidget(symbol)
             layout.addWidget(label, 1)
-            if media_info and media_info.get("can_control"):
-                play = QToolButton(self)
-                play.setObjectName("igaMediaButton")
-                play.setFixedSize(20, 20)
-                playing = media_info.get("playback") == "playing"
-                play.setIcon(bitmap_icon(MEDIA_PAUSE if playing else MEDIA_PLAY, QColor(progress_colour), scale=2))
-                play.setIconSize(QSize(16, 16))
-                play.setAccessibleName(("Pause " if playing else "Play ") + title_text)
-                play.setToolTip(play.accessibleName())
-                play.clicked.connect(lambda: browser_view.toggle_caption_media(side_tabs.row(self.item)))
-                layout.addWidget(play)
             layout.addWidget(close)
 
         def paintEvent(self, event):
@@ -724,12 +827,6 @@ def build_menu_bar(window, browser_view):
         else:
             window.close_terminal(index - len(web_titles))
 
-    def toggle_media(control):
-        for index in range(tabs.count()):
-            if tabs.tabButton(index, close_side) is control:
-                browser_view.toggle_caption_media(index)
-                return
-
     def refresh_tabs():
         terminals = window.terminal_tabs
         active = window.active_terminal()
@@ -755,35 +852,36 @@ def build_menu_bar(window, browser_view):
                 elif tabs.tabText(index) != title:
                     tabs.setTabText(index, title)
                 left_side = QTabBar.ButtonPosition.LeftSide
+                needs_media = bool(media_info and media_info.get("can_control"))
+                leading_group = group if first_group else None
                 handle = tabs.tabButton(index, left_side)
-                if handle is not None and (not first_group or not isinstance(handle, GroupHandle) or
-                                           handle.group_key != group.key or handle.text() != group.name):
+                wanted_key = leading_group.key if leading_group else None
+                wanted_name = leading_group.name if leading_group else None
+                if handle is not None and (not isinstance(handle, LeadingSlot) or handle.group_key != wanted_key or
+                                           handle.group_name != wanted_name or bool(handle.cover) != needs_media):
                     tabs.setTabButton(index, left_side, None)
                     handle.deleteLater()
                     handle = None
-                if first_group and handle is None:
-                    tabs.setTabButton(index, left_side, GroupHandle(group, tabs))
-                control = tabs.tabButton(index, close_side)
-                needs_media = bool(media_info and media_info.get("can_control"))
-                if needs_media and not isinstance(control, MediaActions):
-                    control = MediaActions(tabs)
-                    tabs.setTabButton(index, close_side, control)
-                elif not needs_media and isinstance(control, MediaActions):
-                    control = CloseSlot(tabs)
-                    tabs.setTabButton(index, close_side, control)
+                if (needs_media or leading_group) and handle is None:
+                    handle = LeadingSlot(tabs, leading_group, needs_media)
+                    tabs.setTabButton(index, left_side, handle)
                 if needs_media:
                     playing = media_info.get("playback") == "playing"
-                    control.play.setIcon(bitmap_icon(MEDIA_PAUSE if playing else MEDIA_PLAY, QColor(progress_colour), scale=2))
-                    control.play.setAccessibleName(("Pause " if playing else "Play ") + title)
-                    control.play.setToolTip(control.play.accessibleName())
-                close = control.close if isinstance(control, (MediaActions, CloseSlot)) else control
+                    handle.cover.art = media_art[index] if index < len(media_art) and media_art[index] else QIcon()
+                    handle.cover.playing = playing
+                    handle.cover.setAccessibleName(("Pause " if playing else "Play ") + title)
+                    handle.cover.setToolTip(handle.cover.accessibleName())
+                    handle.cover.update()
+                control = tabs.tabButton(index, close_side)
+                if not isinstance(control, CloseSlot):
+                    control = CloseSlot(tabs)
+                    tabs.setTabButton(index, close_side, control)
+                close = control.close if isinstance(control, CloseSlot) else control
                 close.setAccessibleName(f"Close {title}")
                 close.setToolTip(f"Close {title}")
                 icon, private_tab = details[index] if index < len(details) else (None, False)
                 if index >= len(web_titles):
                     icon = bitmap_icon(TERMINAL_GLYPH, QColor(progress_colour))
-                if media_info and index < len(media_art) and media_art[index] is not None:
-                    icon = media_art[index]
                 icon = icon or QIcon()
                 if private_tab:
                     badge = QPixmap(15, 15)
@@ -814,9 +912,10 @@ def build_menu_bar(window, browser_view):
                 item.setForeground(ink)
                 item.setSizeHint(QSize(0, ROW_HEIGHT))
                 side_tabs.addItem(item)
-                side_tabs.setItemWidget(item, SideTabRow(item, title, icon, ink, tab_tip, media_info, group, first_group))
+                side_tabs.setItemWidget(item, SideTabRow(item, title, icon, ink, tab_tip, media_info, group, first_group, media_art[index] if index < len(media_art) else None))
             tabs.setCurrentIndex(selected)
             side_tabs.setCurrentRow(selected)
+        position_media_covers()
         if hasattr(window, "refresh_private_border"):
             window.refresh_private_border()
 
@@ -932,6 +1031,21 @@ def build_menu_bar(window, browser_view):
             if widget is not None:
                 widget.update()
     browser_view.media_levels_changed.connect(refresh_media_levels)
+    def refresh_media_frames():
+        artwork = browser_view.caption_media_art()
+        for index in range(min(tabs.count(), len(artwork))):
+            icon = artwork[index] or QIcon()
+            slot = tabs.tabButton(index, QTabBar.ButtonPosition.LeftSide)
+            if isinstance(slot, LeadingSlot) and slot.cover is not None:
+                slot.cover.art = icon
+                slot.cover.update()
+            if index < side_tabs.count():
+                row = side_tabs.itemWidget(side_tabs.item(index))
+                cover = row.findChild(QToolButton, "igaMediaCover") if row is not None else None
+                if cover is not None:
+                    cover.art = icon
+                    cover.update()
+    browser_view.media_frames_changed.connect(refresh_media_frames)
     tabs.currentChanged.connect(select_tab)
     def recolour_caption(accent):
         nonlocal progress_colour

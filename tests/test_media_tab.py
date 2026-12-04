@@ -18,3 +18,15 @@ class MediaTabTests(unittest.TestCase):
 
     def test_private_media_tab(self):
         self.check_media_tab(private=True)
+
+    def test_video_thumbnail_fallback(self):
+        if importlib.util.find_spec('PyQt6') is None:
+            self.skipTest('PyQt6 unavailable')
+        env = os.environ.copy()
+        env['QT_QPA_PLATFORM'] = 'offscreen'
+        if sys.platform.startswith('linux'):
+            env['QTWEBENGINE_DISABLE_SANDBOX'] = '1'
+        fixture = Path(__file__).parent / 'fixtures' / 'video_thumbnail.py'
+        run = subprocess.run([sys.executable, str(fixture)], env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn('PASS video frame fallback', run.stdout)
