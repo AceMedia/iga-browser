@@ -43,7 +43,7 @@ def main():
             raise AssertionError('The verified update was not retained for retry')
         installed = subprocess.check_output([str(install / 'runtime' / 'python.exe'), '-c',
             'from iga_browser.updates import CURRENT; print(CURRENT)'], text=True).strip()
-        if installed != 'v0.1.0-preview.25':
+        if installed != 'v0.1.0-preview.26':
             raise AssertionError('The blocked update changed the installed browser')
         report.unlink()
     finally:

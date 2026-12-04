@@ -146,6 +146,8 @@ def to_url(text, search=None):
         host, port = m.group("host"), m.group("port")
         if port is not None and not 0 < int(port) < 65536:
             return "refuse", "That port number is out of range."
+        if unquote(host).lower().rstrip(".").endswith(".onion"):
+            return "url", f"http://{text}"
         if host.lower() == "localhost" or _ip(host) is not None or _is_hostname(host):
             scheme = "http" if private_host(host) or host.lower().endswith(".onion") else "https"
             return "url", f"{scheme}://{text}"

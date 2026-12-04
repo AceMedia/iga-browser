@@ -27,6 +27,7 @@ with tempfile.TemporaryDirectory(prefix='iga-onion-',ignore_cleanup_errors=True)
     assert not browser.is_onion_address('https://onion.example/')
     assert browser.to_url('example.onion') == ('url','http://example.onion')
     assert browser.to_url('example.onion.', browser.GOOGLE) == ('url','http://example.onion.')
+    assert browser.to_url('example.onion.:8080', browser.GOOGLE) == ('url','http://example.onion.:8080')
     assert browser.to_url('example.onion%2e', browser.GOOGLE) == ('url','http://example.onion%2e')
     assert browser.to_url('onion', browser.GOOGLE)[0] == 'search'
     onion='https://example.onion/'
