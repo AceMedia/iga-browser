@@ -33,8 +33,8 @@ def receive_commands(stream, commands, done):
 
 def run(folder=None):
     """Run using inherited pipes only. The normal browser process receives pixels and navigation status."""
-    from PyQt6.QtCore import QByteArray, QBuffer, QEvent, QIODevice, QPointF, QTimer, Qt
-    from PyQt6.QtGui import QKeyEvent, QMouseEvent
+    from PyQt6.QtCore import QByteArray, QBuffer, QEvent, QIODevice, QPoint, QPointF, QTimer, Qt
+    from PyQt6.QtGui import QImage, QKeyEvent, QMouseEvent, QWheelEvent
     from PyQt6.QtWidgets import QApplication
     from . import browser, desktop
 
@@ -68,6 +68,7 @@ def run(folder=None):
         mouse_down = False
         initialized = False
         last_status = None
+        last_image = QImage()
 
         def report_navigation(ok=None):
             nonlocal last_status
@@ -87,7 +88,7 @@ def run(folder=None):
                 last_status = status
 
         def capture():
-            nonlocal frame_outstanding
+            nonlocal frame_outstanding, last_image
             view = container.agent_view()
             if not visible or frame_outstanding or view is None or messages.full():
                 return
@@ -104,10 +105,13 @@ def run(folder=None):
                 image = image.scaled(width, height, Qt.AspectRatioMode.IgnoreAspectRatio,
                                      Qt.TransformationMode.SmoothTransformation)
                 image.setDevicePixelRatio(1)
+            if image == last_image:
+                return
             data = QByteArray()
             buffer = QBuffer(data)
             buffer.open(QIODevice.OpenModeFlag.WriteOnly)
             if image.save(buffer, "PNG") and data.size() <= MAX_FRAME:
+                last_image = image
                 frame_outstanding = True
                 messages.put_nowait({"type": "frame", "width": width, "height": height,
                                       "png": base64.b64encode(bytes(data)).decode("ascii")})
@@ -170,6 +174,19 @@ def run(folder=None):
                     global_position = QPointF(view.mapToGlobal(position.toPoint()))
                     QApplication.sendEvent(target, QMouseEvent(action, mapped, global_position, button, buttons,
                                                               Qt.KeyboardModifier.NoModifier))
+                elif kind == "wheel":
+                    x, y, delta_x, delta_y = (event.get(key) for key in ("x", "y", "delta_x", "delta_y"))
+                    if not (all(type(number) is int for number in (x, y, delta_x, delta_y))
+                            and 0 <= x < view.width() and 0 <= y < view.height()
+                            and abs(delta_x) <= 960 and abs(delta_y) <= 960):
+                        continue
+                    target = view.focusProxy() or view
+                    point = QPoint(x, y)
+                    QApplication.sendEvent(target, QWheelEvent(
+                        QPointF(target.mapFrom(view, point)), QPointF(view.mapToGlobal(point)),
+                        QPoint(), QPoint(delta_x, delta_y), Qt.MouseButton.NoButton,
+                        Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False,
+                    ))
                 elif kind in ("key-press", "key-release"):
                     key, text, bits = (event.get(field) for field in ("key", "text", "modifiers"))
                     mask = (Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier |

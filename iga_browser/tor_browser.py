@@ -61,7 +61,7 @@ def start_daemon(folder, cancelled, timeout=90, executable=None, progress=None):
         port = reserved.getsockname()[1]
     command = [executable, "-f", str(config), "--DataDirectory", str(data),
                "--SocksPort", f"127.0.0.1:{port}", "--SafeSocks", "1",
-               "--Log", "notice stdout"]
+               "--Log", "notice stdout", "--__OwningControllerProcess", str(os.getpid())]
     kwargs = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                errors="replace", env=environment, **kwargs)

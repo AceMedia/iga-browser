@@ -11,7 +11,7 @@ from threading import Event, Thread
 
 from PyQt6.QtCore import QBuffer, QIODevice, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QImage, QImageReader, QPainter
-from PyQt6.QtWidgets import QLabel, QLineEdit, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QToolButton, QVBoxLayout, QWidget
 
 from . import browser
 from .tor_tab_worker import MAX_COMMAND, MAX_FRAME, MAX_SIDE
@@ -58,6 +58,7 @@ class Canvas(QWidget):
         self.send = send
         self.image = QImage()
         self.position = None
+        self.left_pressed = False
         self.setAccessibleName("Tor page")
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.resize_timer = QTimer(self, interval=80, singleShot=True)
@@ -100,13 +101,31 @@ class Canvas(QWidget):
         position = self.coordinates(event)
         if position is not None and event.button() == Qt.MouseButton.LeftButton:
             self.setFocus()
+            self.left_pressed = True
             self.send("press", **position)
 
     def mouseReleaseEvent(self, event):
         position = self.coordinates(event)
-        if position is not None and event.button() == Qt.MouseButton.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton and self.left_pressed:
+            self.left_pressed = False
             self.send_pointer()
-            self.send("release", **position)
+            if position is None and not self.image.isNull():
+                position = {
+                    "x": min(self.image.width() - 1, max(0, int(event.position().x() * self.image.width() / self.width()))),
+                    "y": min(self.image.height() - 1, max(0, int(event.position().y() * self.image.height() / self.height()))),
+                }
+            if position is not None:
+                self.send("release", **position)
+
+    def wheelEvent(self, event):
+        position = self.coordinates(event)
+        if position is not None:
+            delta = event.angleDelta()
+            if delta.isNull():
+                delta = event.pixelDelta()
+            self.send("wheel", **position, delta_x=max(-960, min(960, delta.x())),
+                      delta_y=max(-960, min(960, delta.y())))
+            event.accept()
 
     def keyPressEvent(self, event):
         self.send("key-press", key=event.key(), text=event.text()[:32], modifiers=event.modifiers().value)
@@ -126,12 +145,23 @@ class TorTab(QWidget):
         self.address = QLineEdit(self)
         self.address.setAccessibleName("Tor address")
         self.address.setPlaceholderText("Enter an address for Tor")
-        self.address.returnPressed.connect(lambda: self.navigate(self.address.text()))
+        self.address.returnPressed.connect(self.submit_address)
         self.canvas = Canvas(self.send, self)
+        toolbar = QHBoxLayout()
+        toolbar.setContentsMargins(0, 0, 0, 0)
+        for label, name, command in (("‹", "Tor back", "back"), ("›", "Tor forward", "forward"),
+                                      ("↻", "Reload Tor page", "reload")):
+            button = QToolButton(self)
+            button.setText(label)
+            button.setAccessibleName(name)
+            button.setToolTip(name)
+            button.clicked.connect(lambda _checked=False, value=command: self.send(value))
+            toolbar.addWidget(button)
+        toolbar.addWidget(self.address, 1)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.status)
-        layout.addWidget(self.address)
+        layout.addLayout(toolbar)
         layout.addWidget(self.canvas, 1)
         self.closed = Event()
         self.outgoing = Queue(48)
@@ -180,6 +210,11 @@ class TorTab(QWidget):
             self.closed.set()
         finally:
             self.process.stdin.close()
+            try:
+                self.process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
 
     def send(self, kind, **fields):
         if self.closed.is_set():
@@ -190,6 +225,10 @@ class TorTab(QWidget):
                 self.outgoing.put_nowait(payload)
             except Full:
                 self.closed.set()
+
+    def submit_address(self):
+        self.navigate(self.address.text())
+        self.canvas.setFocus()
 
     def navigate(self, value):
         result = browser.to_url(value)
