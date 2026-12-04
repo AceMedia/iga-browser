@@ -310,7 +310,7 @@ def add_settings(window, settings, preferences, folder):
         status_timer = QTimer(dialog)
         def refresh_connection():
             states = window.tor_session_states()
-            connection.setText("\n".join(states) if states else "No Tor window is open.")
+            connection.setText("\n".join(states) if states else "No Tor session is open.")
 
         status_timer.timeout.connect(refresh_connection)
         status_timer.start(400)

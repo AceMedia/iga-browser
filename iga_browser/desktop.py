@@ -190,6 +190,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
                 del tor_sessions[process]
             else:
                 states.append(tor_browser.connection_status(status.name))
+        states.extend(pane.connection_status() for pane in auxiliary_tabs if getattr(pane, "is_tor_tab", False))
         return states
     window.tor_session_states = tor_session_states
     tor_status_timer = QTimer(window)

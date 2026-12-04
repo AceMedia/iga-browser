@@ -7,13 +7,14 @@ from pathlib import Path
 from queue import Empty, Full, Queue
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from threading import Event, Thread
 
 from PyQt6.QtCore import QBuffer, QIODevice, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QImage, QImageReader, QPainter
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QToolButton, QVBoxLayout, QWidget
 
-from . import browser
+from . import browser, tor_browser
 from .tor_tab_worker import MAX_COMMAND, MAX_FRAME, MAX_SIDE
 
 MAX_MESSAGE = 4 * ((MAX_FRAME + 2) // 3) + 4096
@@ -169,13 +170,18 @@ class TorTab(QWidget):
         self.initial_address = initial_address
         self.ready = False
 
+        self.status_directory = TemporaryDirectory(prefix="iga-tor-tab-status-")
         env = os.environ.copy()
-        for name in ("IGA_UPDATE_RESTART_TAG", "IGA_TOR_STATUS_DIR"):
-            env.pop(name, None)
-        self.process = subprocess.Popen(
-            worker_command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            env=env, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-        )
+        env.pop("IGA_UPDATE_RESTART_TAG", None)
+        env["IGA_TOR_STATUS_DIR"] = self.status_directory.name
+        try:
+            self.process = subprocess.Popen(
+                worker_command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                env=env, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            )
+        except OSError:
+            self.status_directory.cleanup()
+            raise
         Thread(target=self.read_worker, daemon=True).start()
         Thread(target=self.write_worker, daemon=True).start()
         self.poll = QTimer(self, interval=25)
@@ -215,6 +221,14 @@ class TorTab(QWidget):
             except subprocess.TimeoutExpired:
                 self.process.kill()
                 self.process.wait()
+            self.status_directory.cleanup()
+
+    def connection_status(self):
+        if self.closed.is_set():
+            return "Tor is disconnected." if self.ready else "Tor could not connect."
+        if self.ready:
+            return "Tor is connected."
+        return tor_browser.connection_status(self.status_directory.name)
 
     def send(self, kind, **fields):
         if self.closed.is_set():
@@ -236,6 +250,8 @@ class TorTab(QWidget):
             self.send("navigate", address=result[1])
 
     def poll_worker(self):
+        if not self.ready:
+            self.status.setText(self.connection_status())
         while not self.incoming.empty():
             message = self.incoming.get_nowait()
             kind = message.get("type")
