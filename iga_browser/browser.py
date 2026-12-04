@@ -2628,6 +2628,11 @@ def build(win, host, initial_url=None, restore_urls=()):
 
         def choose(pid):
             previous = st.get("previous_active")
+            if previous is not None and previous != pid:
+                completer.popup().hide()
+                suggestion_model.setStringList([])
+                if st["editing"]:
+                    collapse()
             if previous in st["info"]:
                 info(previous)["active_at"] = time.monotonic()
             pages.select(pid)

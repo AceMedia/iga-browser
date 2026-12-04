@@ -48,6 +48,8 @@ with tempfile.TemporaryDirectory(prefix='iga-suggest-', ignore_cleanup_errors=Tr
                     QTest.qWait(50)
                 assert view.agent_view().url().toString().startswith('https://example.com/first'), (view.agent_view().url().toString()[:100], field.isVisible(), comp.popup().isVisible())
                 view.open_private_tab()
+                app.processEvents()
+                assert not comp.popup().isVisible() and comp.model().stringList() == []
                 view.key_act('address')
                 field.clear()
                 QTest.keyClicks(field, 'example')
