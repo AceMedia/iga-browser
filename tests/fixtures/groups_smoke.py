@@ -44,6 +44,15 @@ with tempfile.TemporaryDirectory(prefix='iga-groups-fixture-', ignore_cleanup_er
                 assert any(any(action.text() == 'Remove tab from group' for action in menu.actions()) for menu in menus)
                 for menu in menus:
                     menu.close()
+                QTest.qWait(80)
+                start, end = tabs.tabRect(2).center(), tabs.tabRect(1).center()
+                QTest.mousePress(tabs, Qt.MouseButton.LeftButton, pos=start)
+                QTest.mouseMove(tabs, end, delay=80)
+                QTest.mouseRelease(tabs, Qt.MouseButton.LeftButton, pos=end)
+                QTest.qWait(80)
+                assert [item.key if item else None for item in page.caption_groups()] == [group, group, group]
+                page.assign_caption_group(tabs.currentIndex(), None)
+                assert [item.key if item else None for item in page.caption_groups()] == [group, group, None]
                 page.rename_caption_group(group, 'Reading')
                 assert 'Reading' in tabs.tabToolTip(0)
                 QTest.qWait(80)
@@ -94,7 +103,12 @@ with tempfile.TemporaryDirectory(prefix='iga-groups-fixture-', ignore_cleanup_er
                 side_event.acceptProposedAction.assert_called_once()
                 assert [item.key if item else None for item in page.caption_groups()] == [group, group, None]
                 window.set_tab_location('top')
-                page.move_caption_tab(1, 2)
+                QTest.qWait(80)
+                start, end = tabs.tabRect(1).center(), tabs.tabRect(2).center()
+                QTest.mousePress(tabs, Qt.MouseButton.LeftButton, pos=start)
+                QTest.mouseMove(tabs, end, delay=80)
+                QTest.mouseRelease(tabs, Qt.MouseButton.LeftButton, pos=end)
+                QTest.qWait(80)
                 assert [item.key if item else None for item in page.caption_groups()] == [group, None, None]
                 page.select_caption_tab(0)
                 page.open_private_tab()
@@ -113,6 +127,8 @@ with tempfile.TemporaryDirectory(prefix='iga-groups-fixture-', ignore_cleanup_er
                 assert all(item is None for item in page.caption_groups())
                 outcome.append('PASS: group, reorder, ungroup and private-tab lifecycle')
             except Exception as error:
+                import traceback
+                traceback.print_exc()
                 outcome.append('FAIL: ' + repr(error))
             finally:
                 window.close()

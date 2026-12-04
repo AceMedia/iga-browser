@@ -410,8 +410,15 @@ def build_menu_bar(window, browser_view):
                     paint_media_bands(painter, rect, media[index].get("bands", ()))
 
         def mousePressEvent(self, event):
-            if self.tabAt(event.position().toPoint()) >= 0 or not caption_press(event):
+            index = self.tabAt(event.position().toPoint())
+            ids = browser_view.caption_tab_ids()
+            self.drag_tab_id = ids[index] if 0 <= index < len(ids) else None
+            if index >= 0 or not caption_press(event):
                 super().mousePressEvent(event)
+
+        def mouseReleaseEvent(self, event):
+            super().mouseReleaseEvent(event)
+            self.drag_tab_id = None
 
         def mouseDoubleClickEvent(self, event):
             if self.tabAt(event.position().toPoint()) >= 0 or not caption_double_click(event):
@@ -807,6 +814,12 @@ def build_menu_bar(window, browser_view):
     window.web_caption_state = lambda: (web_titles, web_index)
 
     def move_caption(source, destination):
+        pressed = getattr(tabs, "drag_tab_id", None)
+        ids = browser_view.caption_tab_ids()
+        if pressed in ids:
+            actual_source = ids.index(pressed)
+            if source != actual_source and destination == actual_source:
+                source, destination = actual_source, source
         if (source >= len(web_titles) or destination >= len(web_titles)
                 or not browser_view.move_caption_tab(source, destination)):
             with QSignalBlocker(tabs):

@@ -1125,6 +1125,7 @@ def build(win, host, initial_url=None, restore_urls=()):
     page.select_caption_tab = lambda _index: None
     page.close_caption_tab = lambda _index: None
     page.move_caption_tab = lambda _source, _destination: False
+    page.caption_tab_ids = lambda: ()
     page.caption_tab_actions = lambda _index: ()
     page.agent_view = lambda: None
     outer = QVBoxLayout(page)
@@ -2583,6 +2584,7 @@ def build(win, host, initial_url=None, restore_urls=()):
             return True
 
         page.move_caption_tab = move_caption_tab
+        page.caption_tab_ids = lambda: tuple(pages.order)
 
         def caption_groups():
             return tuple(groups.groups.get(groups.membership.get(pid)) for pid in pages.order)
