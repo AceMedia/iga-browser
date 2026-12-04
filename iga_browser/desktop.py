@@ -2,11 +2,48 @@
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 from . import agent, browser, chrome, passwords, pixelicon, terminal, tor_browser, tour, updates, wsl
+
+
+def process_has_visible_window(pid):
+    """On Windows, detect visible windows without reading their titles or contents."""
+    if sys.platform != "win32":
+        return True
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        user32.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+        user32.IsWindowVisible.argtypes = (wintypes.HWND,)
+        user32.EnumWindows.argtypes = (callback_type, wintypes.LPARAM)
+        found = [False]
+
+        @callback_type
+        def inspect(handle, _context):
+            owner = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(handle, ctypes.byref(owner))
+            if owner.value == pid and user32.IsWindowVisible(handle):
+                found[0] = True
+                return False
+            return True
+
+        complete = user32.EnumWindows(inspect, 0)
+        return found[0] if complete or found[0] else True  # Fail closed if enumeration itself failed.
+    except (OSError, AttributeError):
+        return True
+
+
+def session_blocks_update(process, started, now=None):
+    if process is None or process.poll() is not None:
+        return False
+    elapsed = (time.monotonic() if now is None else now) - started
+    return not (sys.platform == "win32" and elapsed >= 120 and not process_has_visible_window(process.pid))
 
 
 def main(argv=None, folder=None, on_ready=None):
@@ -116,12 +153,13 @@ def main(argv=None, folder=None, on_ready=None):
     window.tor_mode = tor_mode
     window.setWindowTitle("IGA Browser · Tor" if tor_mode else "IGA Browser · Private" if private_mode else "IGA Browser")
     private_process = None
+    private_process_started = 0.0
 
     def private_window_open():
-        return private_process is not None and private_process.poll() is None
+        return session_blocks_update(private_process, private_process_started)
 
     def toggle_private(mode="--private"):
-        nonlocal private_process
+        nonlocal private_process, private_process_started
         if private_mode:
             window.close()
             return
@@ -138,6 +176,7 @@ def main(argv=None, folder=None, on_ready=None):
             command = [str(executable), "-m", "iga_browser"]
         try:
             private_process = subprocess.Popen([*command, mode])
+            private_process_started = time.monotonic()
         except OSError:
             window.say("Could not open a private window.")
 
