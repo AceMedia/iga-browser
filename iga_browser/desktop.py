@@ -212,7 +212,7 @@ def main(argv=None, folder=None, on_ready=None):
                 background: $panel;
             }
             QPushButton:focus, QLineEdit:focus { border: 1px solid $accent; }
-            QLineEdit#tabfield, QLineEdit#tabfield:focus { border: none; }
+            QLineEdit#tabfield, QLineEdit#tabfield:focus { border: none; padding: 0; background: transparent; }
             QWidget#igaBookmarkBar { background: $panel; border-bottom: 1px solid $border; }
             QLabel#igaTransferLabel { color: $accent; font-size: 11px; border-left: 1px solid $border; }
             QPushButton#igaPrivateButton { background: $bg; border: none; border-right: 1px solid $border; padding: 0; }

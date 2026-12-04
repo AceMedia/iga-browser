@@ -67,6 +67,9 @@ class DesktopChromeTests(unittest.TestCase):
                     self.assertTrue(editor.isVisible() and editor.hasFocus())
                     address_text = page.findChild(QLabel, "igaAddressText")
                     self.assertEqual(editor.font().pixelSize(), address_text.font().pixelSize())
+                    self.assertEqual(editor.selectedText(), "")
+                    self.assertEqual(editor.pos(), address_text.mapTo(address, QPoint(0, 0)))
+                    self.assertEqual(editor.size(), address_text.size())
                     editor.selectAll()
                     QTest.keyClicks(editor, "https://https")
                     self.assertEqual(editor.text(), "https://https")
@@ -124,6 +127,16 @@ class DesktopChromeTests(unittest.TestCase):
                     globe = window.caption_globe.grab().toImage()
                     divider = globe.pixelColor(globe.width() - 1, 2)
                     self.assertNotEqual(divider, globe.pixelColor(globe.width() - 1 - math.ceil(globe.devicePixelRatio()), 2))
+                    maximise = next((button for button in window.findChildren(QPushButton)
+                                     if button.accessibleName() == "Maximise or restore"), None)
+                    if maximise is not None:
+                        self.assertEqual(maximise.text(), "")
+                        icon_image = maximise.grab().toImage()
+                        icon_scale = icon_image.devicePixelRatio()
+                        x = (maximise.width() - 10) // 2
+                        y = (maximise.height() - 10) // 2
+                        self.assertNotEqual(icon_image.pixelColor(round(x * icon_scale), round(y * icon_scale)),
+                                            icon_image.pixelColor(round(x * icon_scale), round((y - 2) * icon_scale)))
                     minimise = window.findChild(QPushButton, "igaMinimiseButton")
                     if minimise is not None:
                         image = minimise.grab().toImage()
