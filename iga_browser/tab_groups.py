@@ -134,7 +134,7 @@ class TabStrip:
 
     def transfer_tab(self, tab, destination, index, group=None):
         self._require_tab(tab)
-        if destination is self or tab in destination.tabs:
+        if destination is self or tab in destination.tabs or type(index) is not int:
             raise ValueError('Invalid tab transfer')
         if group is not None and group not in destination.groups:
             raise ValueError('Unknown destination group')

@@ -37,6 +37,7 @@ class Groups(unittest.TestCase):
         self.assertIs(target.tabs[0], a)
         self.assertEqual(target.membership[b], group)
         with self.assertRaises(ValueError): target.transfer_tab(a, source, 0, 'missing')
+        with self.assertRaises(ValueError): target.transfer_tab(a, source, None)
         self.assertEqual(target.tabs, [a, b, c])
         target.transfer_tab(a, source, 0)
         self.assertIs(source.tabs[0], a)
