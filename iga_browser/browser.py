@@ -757,13 +757,14 @@ def elide_address(lead, host, rest, fits):
     return "", "…", ""
 
 
-def address_label(lead, host, rest, colours):
+def address_label(lead, host, rest, colours, mute_rest=True):
     """The address as one line: the site in the app's text colour, the rest in its muted colour, all escaped."""
     c = page_colours(colours)
     lead_colour = c['muted'] if lead.lower() == "https://" else c['text']
+    rest_colour = c['muted'] if mute_rest else c['text']
     return (f"<span style=\"color:{lead_colour}\">{html.escape(lead)}</span>"
             f"<span style=\"color:{c['text']}\">{html.escape(host)}</span>"
-            f"<span style=\"color:{c['muted']}\">{html.escape(rest)}</span>")
+            f"<span style=\"color:{rest_colour}\">{html.escape(rest)}</span>")
 
 
 def mark_icon(url, own=False):
@@ -1444,8 +1445,17 @@ def build(win, host, initial_url=None, restore_urls=()):
                 caret = self.cursorRect()
                 start = caret.x() + caret.width() // 2 - metrics.horizontalAdvance(text[:self.cursorPosition()])
                 width = metrics.horizontalAdvance(text[:8])
-                overlay = QColor(colours()["card"]) if caption_tabs else self.palette().base().color()
-                overlay.setAlpha(120)
+                palette = colours()
+                overlay = QColor(palette["card"]) if caption_tabs else self.palette().base().color()
+                if caption_tabs:
+                    foreground, muted = QColor(palette["text"]), QColor(palette["muted"])
+                    pairs = zip(foreground.getRgb()[:3], muted.getRgb()[:3], overlay.getRgb()[:3])
+                    ratios = [(text - quiet) / (text - background) for text, quiet, background in pairs
+                              if text != background]
+                    alpha = round(255 * sum(ratios) / len(ratios)) if ratios else 120
+                    overlay.setAlpha(max(0, min(alpha, 255)))
+                else:
+                    overlay.setAlpha(120)
                 painter = QPainter(self)
                 painter.setClipRect(self.contentsRect())
                 painter.fillRect(start, 0, width, self.height(), overlay)
@@ -1705,7 +1715,7 @@ def build(win, host, initial_url=None, restore_urls=()):
                 if st["editing"]:
                     text_lab.hide()
                     if caption_tabs:
-                        field.setGeometry(address.x() + x, y, w, h)
+                        field.setGeometry(address.x() + x - 2, y, w + 2, h)
                     else:
                         fx, fy, fw, fh = editor_box(r.width(), first, last)
                         field.setGeometry(r.x() + bar.inset() + fx, fy, fw, fh)
@@ -1720,7 +1730,7 @@ def build(win, host, initial_url=None, restore_urls=()):
                     else:
                         runs = address_runs(url)
                     runs = elide_address(*runs, lambda s: metrics.horizontalAdvance(s) <= w)
-                    text_lab.setText(address_label(*runs, colours()))
+                    text_lab.setText(address_label(*runs, colours(), mute_rest=not caption_tabs))
                     text_lab.show()
                 address.show()
                 address.raise_()
