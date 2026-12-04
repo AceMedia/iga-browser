@@ -469,7 +469,7 @@ def build_menu_bar(window, browser_view):
             groups = getattr(browser_view, "caption_groups", lambda: ())()
             for index in range(self.count()):
                 rect = self.tabRect(index)
-                if window.tor_mode:
+                if window.tor_mode or self.tabData(index) == "tor":
                     painter.fillRect(rect.x(), rect.y(), rect.width(), 1, QColor("#a775df"))
                 if not window.tor_mode and index < len(groups) and groups[index] is not None:
                     painter.fillRect(rect.x(), rect.y(), rect.width(), 1, QColor(groups[index].colour))
@@ -532,7 +532,7 @@ def build_menu_bar(window, browser_view):
     new_tab.setAccessibleName("New tab")
     new_tab.setToolTip("New tab (Ctrl+T)")
     def open_web_tab():
-        window.select_terminal(-1)
+        window.select_auxiliary(-1)
         browser_view.key_act("new")
 
     new_tab.clicked.connect(open_web_tab)
@@ -823,13 +823,13 @@ def build_menu_bar(window, browser_view):
         if 0 <= index < len(web_titles):
             browser_view.close_caption_tab(index)
         else:
-            window.close_terminal(index - len(web_titles))
+            window.close_auxiliary(index - len(web_titles))
 
     def refresh_tabs():
-        terminals = window.terminal_tabs
-        active = window.active_terminal()
+        auxiliary = window.auxiliary_details()
+        active = window.active_auxiliary()
         selected = web_index if active < 0 else len(web_titles) + active
-        titles = web_titles + tuple(title for title, _pane in terminals)
+        titles = web_titles + tuple(title for title, _is_tor in auxiliary)
         details = browser_view.caption_details()
         groups = getattr(browser_view, "caption_groups", lambda: ())()
         media = browser_view.caption_media()
@@ -878,7 +878,9 @@ def build_menu_bar(window, browser_view):
                 close.setAccessibleName(f"Close {title}")
                 close.setToolTip(f"Close {title}")
                 icon, private_tab = details[index] if index < len(details) else (None, False)
-                if index >= len(web_titles):
+                tor_tab = index >= len(web_titles) and auxiliary[index - len(web_titles)][1]
+                tabs.setTabData(index, "tor" if tor_tab else None)
+                if index >= len(web_titles) and not tor_tab:
                     icon = bitmap_icon(TERMINAL_GLYPH, QColor(progress_colour))
                 icon = icon or QIcon()
                 if private_tab:
@@ -891,9 +893,9 @@ def build_menu_bar(window, browser_view):
                     painter.end()
                     icon = QIcon(badge)
                 tabs.setTabIcon(index, icon)
-                ink = QColor("#b38bff") if private_tab else QColor(window.caption_text)
+                ink = QColor("#a775df") if tor_tab else QColor("#b38bff") if private_tab else QColor(window.caption_text)
                 tabs.setTabTextColor(index, ink)
-                tab_tip = (f"Tor tab · {title}" if window.tor_mode else
+                tab_tip = (f"Tor tab · {title}" if window.tor_mode or tor_tab else
                            f"Private tab · {title}" if private_tab else title)
                 if group is not None:
                     tab_tip += f" · Group: {group.name}"
@@ -905,7 +907,7 @@ def build_menu_bar(window, browser_view):
                 tabs.setTabToolTip(index, tab_tip)
                 tabs.setAccessibleTabName(index, tab_tip)
                 item = QListWidgetItem()
-                item.setData(Qt.ItemDataRole.AccessibleTextRole, title)
+                item.setData(Qt.ItemDataRole.AccessibleTextRole, tab_tip)
                 item.setToolTip(tab_tip)
                 item.setForeground(ink)
                 item.setSizeHint(QSize(0, ROW_HEIGHT))
@@ -922,7 +924,7 @@ def build_menu_bar(window, browser_view):
         previous = web_titles
         web_titles, web_index = titles, selected
         if titles == previous:
-            active = window.active_terminal()
+            active = window.active_auxiliary()
             index = web_index if active < 0 else len(web_titles) + active
             with QSignalBlocker(tabs), QSignalBlocker(side_tabs):
                 tabs.setCurrentIndex(index)
@@ -932,10 +934,10 @@ def build_menu_bar(window, browser_view):
 
     def select_tab(index):
         if 0 <= index < len(web_titles):
-            window.select_terminal(-1)
+            window.select_auxiliary(-1)
             browser_view.select_caption_tab(index)
         elif index >= len(web_titles):
-            window.select_terminal(index - len(web_titles))
+            window.select_auxiliary(index - len(web_titles))
 
     window.refresh_caption_tabs = refresh_tabs
     window.web_caption_state = lambda: (web_titles, web_index)
@@ -1081,7 +1083,7 @@ def build_menu_bar(window, browser_view):
     private_border.hide()
     window.installEventFilter(private_border)
     def refresh_private_border():
-        active = (window.private_mode or browser_view.agent_is_private()) and getattr(window, "active_terminal", lambda: -1)() < 0
+        active = (window.private_mode or browser_view.agent_is_private()) and getattr(window, "active_auxiliary", lambda: -1)() < 0
         private_border.setVisible(active)
         if active:
             private_border.setGeometry(window.rect())

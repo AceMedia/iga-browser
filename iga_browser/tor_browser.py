@@ -329,11 +329,14 @@ def add_menu(window, menu, preferences):
     private.setEnabled(not window.private_mode)
     settings = privacy.addAction("Tor settings…", window.show_tor_settings)
     settings.setEnabled(not window.private_mode)
+    open_tab = privacy.addAction("New Tor tab", window.open_tor_tab) if hasattr(window, "open_tor_tab") else None
     open_window = privacy.addAction("Open Tor window", window.open_tor_window)
 
     def refresh():
-        open_window.setEnabled(not window.private_mode and
-                               preferences.value("tor_windows", False, type=bool))
+        enabled = not window.private_mode and preferences.value("tor_windows", False, type=bool)
+        if open_tab is not None:
+            open_tab.setEnabled(enabled)
+        open_window.setEnabled(enabled)
 
     privacy.aboutToShow.connect(refresh)
     refresh()

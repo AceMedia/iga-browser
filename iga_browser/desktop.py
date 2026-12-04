@@ -146,12 +146,17 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
                 return
             for _title, pane in terminal_tabs:
                 pane.disconnect()
+            for pane in auxiliary_tabs:
+                if getattr(pane, 'is_tor_tab', False):
+                    pane.stop()
             terminal_cleanup.wait(5)
             save_session()
             view.stop()
             super().closeEvent(event)
 
     terminal_tabs = []
+    auxiliary_tabs = []
+    tor_tab_workers = []
     terminal_appearance = {
         "font": regular_preferences.value("terminal_font", "", type=str),
         "size": max(8, min(28, regular_preferences.value("terminal_size", 11, type=int))),
@@ -193,7 +198,9 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
 
     def private_window_open():
         private_sessions[:] = [(process, started) for process, started in private_sessions if process.poll() is None]
-        return any(session_blocks_update(process, started) for process, started in private_sessions)
+        tor_tab_workers[:] = [process for process in tor_tab_workers if process.poll() is None]
+        return bool(tor_tab_workers) or any(session_blocks_update(process, started)
+                                            for process, started in private_sessions)
 
     def toggle_private(mode="--private", address=None):
         if private_mode and address is None:
@@ -223,15 +230,18 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             window.say("Could not open a private window.")
 
     window.toggle_private = toggle_private
-    window.open_tor_window = lambda: toggle_private("--tor")
+    window.open_tor_window = lambda address=None: toggle_private("--tor", address)
     def open_onion(address):
         if not browser.is_onion_address(address) or browser.external_address(address) is None:
             return
         if not regular_preferences.value("tor_windows", False, type=bool):
             QMessageBox.information(window, "Tor required", "This address requires Tor. Open Settings → Tor to enable Tor and install the daemon.")
             return
-        window.say("Opening this .onion address in an isolated Tor window.")
-        toggle_private("--tor", address)
+        if private_mode:
+            window.say("Opening this .onion address in an isolated Tor window.")
+            window.open_tor_window(address)
+        else:
+            window.open_tor_tab(address)
     window.open_onion = open_onion
     window.private_window_open = private_window_open
     window.settings = load_settings()
@@ -473,18 +483,18 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
     window.set_tab_location = set_tab_location
     window.toggle_bookmark_bar = toggle_bookmark_bar
     window.place_tabs(preferences.value("tab_location", "top"))
-    def active_terminal():
-        if terminal_stack is None:
-            return -1
-        return next((index for index, (_title, pane) in enumerate(terminal_tabs)
-                     if terminal_stack.currentWidget() is pane), -1)
+    def active_auxiliary():
+        return auxiliary_tabs.index(terminal_stack.currentWidget()) if (
+            terminal_stack is not None and terminal_stack.currentWidget() in auxiliary_tabs
+        ) else -1
 
-    def select_terminal(index):
+    def select_auxiliary(index):
         if terminal_stack is None:
             return
-        pane = terminal_tabs[index][1] if 0 <= index < len(terminal_tabs) else view
+        pane = auxiliary_tabs[index] if 0 <= index < len(auxiliary_tabs) else view
         terminal_stack.setCurrentWidget(pane)
-        window.setProperty("terminalVisible", pane is not view and window.terminal_glass)
+        terminal_visible = pane is not view and not getattr(pane, "is_tor_tab", False)
+        window.setProperty("terminalVisible", terminal_visible and window.terminal_glass)
         window.style().unpolish(window)
         window.style().polish(window)
         window.update()
@@ -492,24 +502,72 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
         if pane is not view:
             pane.setFocus()
 
-    def close_terminal(index):
-        if not 0 <= index < len(terminal_tabs):
+    def auxiliary_details():
+        terminal_names = {pane: title for title, pane in terminal_tabs}
+        return [(pane.tab_title if getattr(pane, "is_tor_tab", False) else terminal_names[pane],
+                 getattr(pane, "is_tor_tab", False)) for pane in auxiliary_tabs]
+
+    def close_auxiliary(index):
+        if not 0 <= index < len(auxiliary_tabs):
             return
-        _title, pane = terminal_tabs[index]
-        if pane.connected and QMessageBox.question(
+        pane = auxiliary_tabs[index]
+        is_tor = getattr(pane, "is_tor_tab", False)
+        if not is_tor and pane.connected and QMessageBox.question(
             window, "Close terminal?", "Close this terminal and end its session?"
         ) != QMessageBox.StandardButton.Yes:
             return
-        if active_terminal() == index:
-            select_terminal(-1)
-        terminal_tabs.pop(index)
-        pane.disconnect()
+        if active_auxiliary() == index:
+            select_auxiliary(-1)
+        auxiliary_tabs.pop(index)
+        if is_tor:
+            pane.stop()
+        else:
+            terminal_tabs[:] = [(title, item) for title, item in terminal_tabs if item is not pane]
+            pane.disconnect()
         terminal_stack.removeWidget(pane)
         pane.deleteLater()
         window.refresh_caption_tabs()
 
-    def new_terminal(remote=False):
+    def add_auxiliary(pane):
         nonlocal terminal_stack
+        if terminal_stack is None:
+            window.takeCentralWidget()
+            terminal_stack = QStackedWidget(window)
+            terminal_stack.addWidget(view)
+            window.setCentralWidget(terminal_stack)
+        auxiliary_tabs.append(pane)
+        terminal_stack.addWidget(pane)
+        select_auxiliary(len(auxiliary_tabs) - 1)
+        window.refresh_caption_tabs()
+
+    def new_tor_tab(address=None):
+        from shutil import which
+        from .tor_tab import TorTab
+
+        if not regular_preferences.value("tor_windows", False, type=bool):
+            window.show_tor_settings()
+            return
+        if tor_browser.tor_install.installed(regular_folder / "tor-bundles") is None and not which("tor"):
+            QMessageBox.information(window, "Tor is not installed", "Install the Tor daemon in Settings → Tor.")
+            window.show_tor_settings()
+            return
+        if sum(getattr(pane, "is_tor_tab", False) for pane in auxiliary_tabs) >= 4:
+            window.say("Close a Tor tab before opening another.")
+            return
+        try:
+            pane = TorTab(window, address)
+        except OSError:
+            window.say("Could not start the Tor tab.")
+            return
+        tor_tab_workers.append(pane.process)
+        pane.tab_title = "Tor"
+        def update_title(title):
+            pane.tab_title = title or "Tor"
+            window.refresh_caption_tabs()
+        pane.title_changed.connect(update_title)
+        add_auxiliary(pane)
+
+    def new_terminal(remote=False):
         if len(terminal_tabs) >= 4:
             window.say("Close a terminal tab before opening another.")
             return
@@ -527,15 +585,8 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
         except (ImportError, ValueError, OSError) as error:
             QMessageBox.warning(window, "Could not open terminal", str(error))
             return
-        if terminal_stack is None:
-            window.takeCentralWidget()
-            terminal_stack = QStackedWidget(window)
-            terminal_stack.addWidget(view)
-            window.setCentralWidget(terminal_stack)
         terminal_tabs.append((title, pane))
-        terminal_stack.addWidget(pane)
-        select_terminal(len(terminal_tabs) - 1)
-        window.refresh_caption_tabs()
+        add_auxiliary(pane)
 
     def change_terminal_appearance():
         chosen = terminal.appearance_dialog(window, terminal_appearance)
@@ -548,10 +599,12 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
                 pane.apply_appearance(terminal_appearance)
 
     window.terminal_tabs = terminal_tabs
-    window.active_terminal = active_terminal
-    window.select_terminal = select_terminal
-    window.close_terminal = close_terminal
+    window.active_auxiliary = active_auxiliary
+    window.select_auxiliary = select_auxiliary
+    window.close_auxiliary = close_auxiliary
+    window.auxiliary_details = auxiliary_details
     if not private_mode:
+        window.open_tor_tab = new_tor_tab
         window.open_terminal = new_terminal
         window.open_ssh_terminal = lambda: new_terminal(remote=True)
     settings = menu.addMenu("Settings")

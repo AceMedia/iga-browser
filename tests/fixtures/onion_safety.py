@@ -35,11 +35,14 @@ with tempfile.TemporaryDirectory(prefix='iga-onion-',ignore_cleanup_errors=True)
      window.open_onion(onion);notice.assert_called_once()
     prefs=QSettings(str(Path(folder)/'settings.ini'),QSettings.Format.IniFormat)
     prefs.setValue('tor_windows',True);prefs.sync()
+    with patch.object(window,'open_tor_tab') as open_tab:
+     window.open_onion(onion)
+     open_tab.assert_called_once_with(onion)
     with patch('subprocess.Popen') as start:
      first=MagicMock();first.poll.return_value=None
      second=MagicMock();second.poll.return_value=None
      start.side_effect=[first,second]
-     window.open_onion(onion);window.open_onion(onion)
+     window.open_tor_window(onion);window.open_tor_window(onion)
      assert start.call_count==2
      dirs=[call.kwargs['env']['IGA_TOR_STATUS_DIR'] for call in start.call_args_list]
      assert dirs[0]!=dirs[1]

@@ -113,7 +113,7 @@ def attach(window, menu, browser):
 
     def dispatch(name, args, finish):
         args = checked_arguments(name, args)
-        if window.active_terminal() >= 0 or browser.agent_is_private():
+        if window.active_auxiliary() >= 0 or browser.agent_is_private():
             raise ValueError("Select a web tab to use browser tools.")
         web_titles, web_index = window.web_caption_state()
         details = browser.caption_details()

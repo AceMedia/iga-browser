@@ -1,0 +1,246 @@
+"""Display and interact with an isolated Tor renderer."""
+
+import base64
+import json
+import os
+from pathlib import Path
+from queue import Empty, Full, Queue
+import subprocess
+import sys
+from threading import Event, Thread
+
+from PyQt6.QtCore import QBuffer, QIODevice, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QImage, QImageReader, QPainter
+from PyQt6.QtWidgets import QLabel, QLineEdit, QVBoxLayout, QWidget
+
+from . import browser
+from .tor_tab_worker import MAX_COMMAND, MAX_FRAME, MAX_SIDE
+
+MAX_MESSAGE = 4 * ((MAX_FRAME + 2) // 3) + 4096
+
+
+def worker_command():
+    executable = Path(sys.executable)
+    if sys.platform == "win32" and (executable.parent.parent / "IGA.exe").is_file():
+        return [str(executable.with_name("python.exe")), str(executable.parent / "launcher.py"), "--tor-tab-worker"]
+    if getattr(sys, "frozen", False):
+        return [str(executable), "--tor-tab-worker"]
+    return [str(executable), "-m", "iga_browser", "--tor-tab-worker"]
+
+
+def decode_frame(message):
+    """Limit dimensions before handing compressed data to the image decoder."""
+    width, height = message.get("width"), message.get("height")
+    if not all(type(value) is int and 1 <= value <= MAX_SIDE for value in (width, height)):
+        raise ValueError("Invalid image dimensions")
+    encoded = message.get("png")
+    if not isinstance(encoded, str) or len(encoded) > 4 * ((MAX_FRAME + 2) // 3):
+        raise ValueError("Invalid frame payload")
+    pixels = base64.b64decode(encoded, validate=True)
+    if len(pixels) > MAX_FRAME:
+        raise ValueError("Frame is too large")
+    buffer = QBuffer()
+    buffer.setData(pixels)
+    buffer.open(QIODevice.OpenModeFlag.ReadOnly)
+    reader = QImageReader(buffer, b"png")
+    dimensions = reader.size()
+    if dimensions.width() != width or dimensions.height() != height:
+        raise ValueError("Image does not match its frame dimensions")
+    image = reader.read()
+    if image.isNull():
+        raise ValueError("Image could not be decoded")
+    return image
+
+
+class Canvas(QWidget):
+    def __init__(self, send, parent):
+        super().__init__(parent)
+        self.send = send
+        self.image = QImage()
+        self.position = None
+        self.setAccessibleName("Tor page")
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.resize_timer = QTimer(self, interval=80, singleShot=True)
+        self.resize_timer.timeout.connect(self.send_size)
+        self.pointer_timer = QTimer(self, interval=20, singleShot=True)
+        self.pointer_timer.timeout.connect(self.send_pointer)
+
+    def send_size(self):
+        self.send("resize", width=min(MAX_SIDE, self.width()), height=min(MAX_SIDE, self.height()))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.resize_timer.start()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), self.palette().base())
+        if not self.image.isNull():
+            painter.drawImage(self.rect(), self.image)
+
+    def coordinates(self, event):
+        if self.image.isNull() or not self.rect().contains(event.position().toPoint()):
+            return None
+        return {
+            "x": int(event.position().x() * self.image.width() / self.width()),
+            "y": int(event.position().y() * self.image.height() / self.height()),
+        }
+
+    def send_pointer(self):
+        if self.position is not None:
+            self.send("move", **self.position)
+            self.position = None
+
+    def mouseMoveEvent(self, event):
+        self.position = self.coordinates(event)
+        if not self.pointer_timer.isActive():
+            self.pointer_timer.start()
+
+    def mousePressEvent(self, event):
+        position = self.coordinates(event)
+        if position is not None and event.button() == Qt.MouseButton.LeftButton:
+            self.setFocus()
+            self.send("press", **position)
+
+    def mouseReleaseEvent(self, event):
+        position = self.coordinates(event)
+        if position is not None and event.button() == Qt.MouseButton.LeftButton:
+            self.send_pointer()
+            self.send("release", **position)
+
+    def keyPressEvent(self, event):
+        self.send("key-press", key=event.key(), text=event.text()[:32], modifiers=event.modifiers().value)
+
+    def keyReleaseEvent(self, event):
+        self.send("key-release", key=event.key(), text=event.text()[:32], modifiers=event.modifiers().value)
+
+
+class TorTab(QWidget):
+    is_tor_tab = True
+    title_changed = pyqtSignal(str)
+
+    def __init__(self, parent, initial_address=None):
+        super().__init__(parent)
+        self.setAccessibleName("Tor tab")
+        self.status = QLabel("Connecting to Tor…", self)
+        self.address = QLineEdit(self)
+        self.address.setAccessibleName("Tor address")
+        self.address.setPlaceholderText("Enter an address for Tor")
+        self.address.returnPressed.connect(lambda: self.navigate(self.address.text()))
+        self.canvas = Canvas(self.send, self)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.status)
+        layout.addWidget(self.address)
+        layout.addWidget(self.canvas, 1)
+        self.closed = Event()
+        self.outgoing = Queue(48)
+        self.incoming = Queue(16)
+        self.initial_address = initial_address
+        self.ready = False
+
+        env = os.environ.copy()
+        for name in ("IGA_UPDATE_RESTART_TAG", "IGA_TOR_STATUS_DIR"):
+            env.pop(name, None)
+        self.process = subprocess.Popen(
+            worker_command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            env=env, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+        Thread(target=self.read_worker, daemon=True).start()
+        Thread(target=self.write_worker, daemon=True).start()
+        self.poll = QTimer(self, interval=25)
+        self.poll.timeout.connect(self.poll_worker)
+        self.poll.start()
+
+    def read_worker(self):
+        try:
+            while not self.closed.is_set():
+                line = self.process.stdout.readline(MAX_MESSAGE + 1)
+                if not line or len(line) > MAX_MESSAGE or not line.endswith(b"\n"):
+                    break
+                message = json.loads(line)
+                if not isinstance(message, dict):
+                    break
+                self.incoming.put_nowait(message)
+        except (OSError, ValueError, Full):
+            pass
+        finally:
+            self.closed.set()
+
+    def write_worker(self):
+        try:
+            while not self.closed.is_set():
+                try:
+                    message = self.outgoing.get(timeout=0.1)
+                except Empty:
+                    continue
+                self.process.stdin.write(message)
+                self.process.stdin.flush()
+        except OSError:
+            self.closed.set()
+        finally:
+            self.process.stdin.close()
+
+    def send(self, kind, **fields):
+        if self.closed.is_set():
+            return
+        payload = json.dumps({"type": kind, **fields}, ensure_ascii=True).encode("ascii") + b"\n"
+        if len(payload) <= MAX_COMMAND:
+            try:
+                self.outgoing.put_nowait(payload)
+            except Full:
+                self.closed.set()
+
+    def navigate(self, value):
+        result = browser.to_url(value)
+        if result is not None and result[0] in ("url", "search"):
+            self.send("navigate", address=result[1])
+
+    def poll_worker(self):
+        while not self.incoming.empty():
+            message = self.incoming.get_nowait()
+            kind = message.get("type")
+            if kind == "ready":
+                self.ready = True
+                self.status.setText("Connected through Tor")
+                self.send("visible", value=self.isVisible())
+                self.canvas.send_size()
+                if self.initial_address:
+                    self.navigate(self.initial_address)
+                    self.initial_address = None
+            elif kind == "navigation":
+                address, title = message.get("address"), message.get("title")
+                if isinstance(address, str) and not self.address.hasFocus():
+                    self.address.setText(address[:4096])
+                if isinstance(title, str):
+                    self.title_changed.emit(title[:128])
+                if message.get("ok") is False:
+                    self.status.setText("Tor could not load this page")
+                elif message.get("ok") is True:
+                    self.status.setText("Connected through Tor")
+            elif kind == "frame":
+                try:
+                    self.canvas.image = decode_frame(message)
+                except ValueError:
+                    self.closed.set()
+                    break
+                self.canvas.update()
+                self.send("ack-frame")
+        if self.closed.is_set():
+            self.poll.stop()
+            self.canvas.image = QImage()
+            self.canvas.update()
+            self.address.setEnabled(False)
+            self.status.setText("Tor disconnected" if self.ready else "Tor could not connect")
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.send("visible", value=True)
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self.send("visible", value=False)
+
+    def stop(self):
+        self.closed.set()
+        self.poll.stop()
