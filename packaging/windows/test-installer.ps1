@@ -10,9 +10,9 @@ function Stop-TestBrowser {
         Stop-Process
 }
 $setup = (Resolve-Path "dist/IGA-Setup-windows-x64.exe").Path
-$previousSetup = Join-Path $env:RUNNER_TEMP "IGA-Preview-17.exe"
-$previousRelease = "https://github.com/AceMedia/iga-browser/releases/download/v0.1.0-preview.17"
-$previousDigest = "910acdf1caa26600790a1dd0d215728654ffe7a9727ac503699d85534702ba4f"
+$previousSetup = Join-Path $env:RUNNER_TEMP "IGA-Preview-18.exe"
+$previousRelease = "https://github.com/AceMedia/iga-browser/releases/download/v0.1.0-preview.18"
+$previousDigest = "06494578c97370662e0009284297adf2800279ec3cb89d3ebb54f2f428e2594c"
 $expectedVersion = python -c "from iga_browser.updates import CURRENT; print(CURRENT.removeprefix('v'))"
 if ($LASTEXITCODE -ne 0) { throw "Could not read the candidate version." }
 $setupArguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$destination`""
@@ -42,6 +42,10 @@ try {
     Run-Checked "$destination/IGA.exe" "--smoke-test"
     $staging = if ($browserProfile) { $browserProfile } else { Join-Path $env:RUNNER_TEMP "IGA Staged Update" }
     New-Item -ItemType Directory -Path $staging -Force | Out-Null
+    python packaging/windows/test-update-orphan.py $staging $destination "$env:SystemRoot\System32\where.exe"
+    if ($LASTEXITCODE -ne 0) { throw "The stale session update regression test failed." }
+    python packaging/windows/test-update-blocker.py $staging $destination $setup
+    if ($LASTEXITCODE -ne 0) { throw "The blocked update regression test failed." }
     $probe = @'
 import hashlib
 import shutil

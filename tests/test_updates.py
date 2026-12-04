@@ -80,6 +80,24 @@ class UpdatesTests(unittest.TestCase):
             (folder / updates.WINDOWS_SETUP).write_bytes(b"MZ")
             self.assertIsNone(updates.pending_update(folder))
 
+    def test_hidden_old_session_does_not_claim_a_window_is_open(self):
+        from iga_browser import desktop
+        process = Mock(pid=123)
+        process.poll.return_value = None
+        with patch.object(desktop.sys, "platform", "win32"), patch.object(desktop, "process_has_visible_window", return_value=False):
+            self.assertTrue(desktop.session_blocks_update(process, 0, now=119))
+            self.assertFalse(desktop.session_blocks_update(process, 0, now=121))
+        with patch.object(desktop.sys, "platform", "win32"), patch.object(desktop, "process_has_visible_window", return_value=True):
+            self.assertTrue(desktop.session_blocks_update(process, 0, now=121))
+        process.poll.return_value = 0
+        self.assertFalse(desktop.session_blocks_update(process, 0, now=121))
+
+    def test_failure_messages_do_not_expose_arbitrary_exception_text(self):
+        self.assertIn("another iga", updates.update_failure_message({"detail": "IGA_OTHER_INSTANCES"}).lower())
+        self.assertIn("checksum", updates.update_failure_message({"detail": "IGA_INVALID_HASH"}).lower())
+        self.assertIn("code 5", updates.update_failure_message({"detail": "IGA_SETUP_EXIT_5"}))
+        self.assertNotIn("sensitive-path", updates.update_failure_message({"detail": "sensitive-path"}))
+
     def test_install_result_opens_release_notes_once(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
