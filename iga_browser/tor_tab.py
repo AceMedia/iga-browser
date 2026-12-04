@@ -121,11 +121,14 @@ class Canvas(QWidget):
     def wheelEvent(self, event):
         position = self.coordinates(event)
         if position is not None:
-            delta = event.angleDelta()
-            if delta.isNull():
-                delta = event.pixelDelta()
-            self.send("wheel", **position, delta_x=max(-960, min(960, delta.x())),
-                      delta_y=max(-960, min(960, delta.y())))
+            pixels = event.pixelDelta()
+            if pixels.isNull():
+                angle = event.angleDelta()
+                dx, dy = round(angle.x() * 0.6), round(angle.y() * 0.6)
+            else:
+                dx, dy = pixels.x(), pixels.y()
+            self.send("wheel", **position, delta_x=max(-960, min(960, -dx)),
+                      delta_y=max(-960, min(960, -dy)))
             event.accept()
 
     def keyPressEvent(self, event):

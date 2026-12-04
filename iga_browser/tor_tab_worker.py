@@ -14,6 +14,22 @@ MAX_SIDE = 1800
 MAX_PENDING = 48
 
 
+SCROLL_VIEWPORT = """((x, y, dx, dy) => {
+    for (let node = document.elementFromPoint(x, y); node && node !== document.body;
+         node = node.parentElement || node.getRootNode().host) {
+        const style = getComputedStyle(node);
+        const scrollable = value => value === "auto" || value === "scroll" || value === "overlay";
+        const canScroll = (delta, position, limit) => delta < 0 ? position > 0 : delta > 0 && position < limit;
+        if ((scrollable(style.overflowY) && canScroll(dy, node.scrollTop, node.scrollHeight - node.clientHeight)) ||
+            (scrollable(style.overflowX) && canScroll(dx, node.scrollLeft, node.scrollWidth - node.clientWidth))) {
+            node.scrollBy({left: dx, top: dy, behavior: "instant"});
+            return;
+        }
+    }
+    window.scrollBy({left: dx, top: dy, behavior: "instant"});
+})"""
+
+
 def receive_commands(stream, commands, done):
     """Read a bounded command stream. Closing the parent pipe ends the session."""
     try:
@@ -33,8 +49,8 @@ def receive_commands(stream, commands, done):
 
 def run(folder=None):
     """Run using inherited pipes only. The normal browser process receives pixels and navigation status."""
-    from PyQt6.QtCore import QByteArray, QBuffer, QEvent, QIODevice, QPoint, QPointF, QTimer, Qt
-    from PyQt6.QtGui import QImage, QKeyEvent, QMouseEvent, QWheelEvent
+    from PyQt6.QtCore import QByteArray, QBuffer, QEvent, QIODevice, QPointF, QTimer, Qt
+    from PyQt6.QtGui import QImage, QKeyEvent, QMouseEvent
     from PyQt6.QtWidgets import QApplication
     from . import browser, desktop
 
@@ -180,13 +196,8 @@ def run(folder=None):
                             and 0 <= x < view.width() and 0 <= y < view.height()
                             and abs(delta_x) <= 960 and abs(delta_y) <= 960):
                         continue
-                    target = view.focusProxy() or view
-                    point = QPoint(x, y)
-                    QApplication.sendEvent(target, QWheelEvent(
-                        QPointF(target.mapFrom(view, point)), QPointF(view.mapToGlobal(point)),
-                        QPoint(), QPoint(delta_x, delta_y), Qt.MouseButton.NoButton,
-                        Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False,
-                    ))
+                    # A hidden native window has no platform wheel focus. Scroll its DOM in the isolated world.
+                    view.page().runJavaScript(SCROLL_VIEWPORT + f"({x},{y},{delta_x},{delta_y})", 1)
                 elif kind in ("key-press", "key-release"):
                     key, text, bits = (event.get(field) for field in ("key", "text", "modifiers"))
                     mask = (Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier |
