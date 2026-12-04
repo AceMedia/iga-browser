@@ -10,18 +10,18 @@ MENU_GLYPHS = {
                  "...###....###...", "..###......###..", "####........####", "####........####",
                  "####........####", "####........####", "..###......###..", "...###....###...",
                  "..############..", "..###.####.###..", "......####......", "......####......"),
-    "Developer": ("................", ".........##.....", "....##...###....", "...###...####...",
-                  "..###...##.###..", ".###....##..###.", "###.....##...###", "###....##....###",
-                  ".###...##...###.", "..###..##..###..", "...#####..###...", "....####..##....",
-                  "......##........", "................", "................", "................"),
-    "WSL": ("########","#......#","#.#....#","#..#...#","#.#.##.#","########"),
+    "Developer": (".........##.....", "....##...###....", "...###...####...", "...##...##.##...",
+                  "..##....##..##..", ".##.....##...##.", "###.....##...###", "###....###...###",
+                  ".##....##....##.", ".###...##...###.", "..###..##..###..", "...##..##..##...",
+                  "...#####..###...", "....####..##....", "......##........", "................"),
+    "WSL": ("........", ".#......", "..#.....", "...#....", "..#.....", ".#..###.", "....###.", "........"),
     "Privacy": ("########","##....##","##....##",".##..##.","..####..","...##..."),
     "Help": (".####.","##..##","...##.","..##..","......","..##.."),
 }
 
 TERMINAL_GLYPH = (
-    "########", "#......#", "#.#....#", "#..#...#",
-    "#.#.##.#", "#......#", "########",
+    "........", ".#......", "..#.....", "...#....",
+    "..#.....", ".#..###.", "....###.", "........",
 )
 
 PLUS_GLYPH = (
@@ -147,7 +147,7 @@ def apply_native_frame(window):
 
 
 def build_menu_bar(window, browser_view):
-    from PyQt6.QtCore import QMimeData, QPoint, QSignalBlocker, QSize, Qt, QTimer
+    from PyQt6.QtCore import QEvent, QMimeData, QPoint, QSignalBlocker, QSize, Qt, QTimer
     from PyQt6.QtGui import QColor, QDrag, QIcon, QPainter, QPixmap
     from PyQt6.QtWidgets import (QApplication, QDockWidget, QFrame, QHBoxLayout, QInputDialog, QLabel, QListWidget, QListWidgetItem,
                                  QMenu, QPushButton, QSizePolicy, QTabBar, QToolButton, QVBoxLayout, QWidget)
@@ -178,10 +178,14 @@ def build_menu_bar(window, browser_view):
         event.accept()
         return True
 
+    highlight = None
     class Caption(QFrame):
         def resizeEvent(self, event):
             super().resizeEvent(event)
             line.setGeometry(0, self.height() - 1, self.width(), 1)
+            if highlight is not None:
+                highlight.setGeometry(0, 0, self.width(), 2)
+                highlight.raise_()
 
         def mousePressEvent(self, event):
             if not caption_press(event):
@@ -210,7 +214,7 @@ def build_menu_bar(window, browser_view):
                 painter.fillRect(0, 0, round(self.width() * min(1, received / total)), 1, progress_colour)
             else:
                 width = max(1, self.width() // 5)
-                x = (pulse * 9) % (self.width() + width) - width
+                x = 0 if getattr(window, "reduce_motion", False) else (pulse * 9) % (self.width() + width) - width
                 painter.fillRect(x, 0, width, 1, progress_colour)
 
     header = Caption(window)
@@ -222,6 +226,19 @@ def build_menu_bar(window, browser_view):
     line.setObjectName("igaTransferProgress")
     line.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
     line.hide()
+    class HeaderHighlight(QWidget):
+        def paintEvent(self, event):
+            painter = QPainter(self)
+            painter.fillRect(0, 0, self.width(), 1, QColor(255, 255, 255, 30))
+            painter.fillRect(0, 1, self.width(), 1, QColor(255, 255, 255, 12))
+
+    highlight = HeaderHighlight(header)
+    highlight.setObjectName("igaHeaderHighlight")
+    highlight.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    highlight.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+    highlight.setGeometry(0, 0, header.width(), 2)
+    highlight.show()
+    highlight.raise_()
     phase = QTimer(header)
     phase.setInterval(45)
 
@@ -252,13 +269,23 @@ def build_menu_bar(window, browser_view):
                 transfer_label.setText(f"{got / 1e6:.1f} MB · size unknown")
             transfer_label.setToolTip("Combined update and active file downloads")
         transfer_label.setVisible(current is not None)
-        if current is not None and current[1] <= 0:
+        if current is not None and current[1] <= 0 and not getattr(window, "reduce_motion", False):
             if not phase.isActive():
                 phase.start()
         else:
             phase.stop()
         line.update()
 
+    def set_reduce_motion(reduced):
+        window.reduce_motion = reduced
+        current = current_transfer()
+        if not reduced and current is not None and current[1] <= 0:
+            phase.start()
+        else:
+            phase.stop()
+        line.update()
+
+    window.set_reduce_motion = set_reduce_motion
     window.set_transfer_progress = set_transfer
 
     def complete_transfer(source):
@@ -790,6 +817,8 @@ def build_menu_bar(window, browser_view):
                 side_tabs.setItemWidget(item, SideTabRow(item, title, icon, ink, tab_tip, media_info, group, first_group))
             tabs.setCurrentIndex(selected)
             side_tabs.setCurrentRow(selected)
+        if hasattr(window, "refresh_private_border"):
+            window.refresh_private_border()
 
     def sync_tabs(titles, selected):
         nonlocal web_titles, web_index
@@ -906,6 +935,7 @@ def build_menu_bar(window, browser_view):
     tabs.currentChanged.connect(select_tab)
     def recolour_caption(accent):
         nonlocal progress_colour
+        highlight.raise_()
         progress_colour = QColor(accent)
         line.update()
         transfer_label.update()
@@ -913,7 +943,7 @@ def build_menu_bar(window, browser_view):
         new_tab.setIcon(bitmap_icon(PLUS_GLYPH, QColor(accent), scale=2))
         private.setIcon(bitmap_icon(MENU_GLYPHS["Privacy"], QColor(accent), scale=2))
         refresh_tabs()
-        if title.accessibleName() == "IGA":
+        if not getattr(window, "iga_agent_active", False):
             image = bitmap_image(GLOBE, QColor(accent))
             for y, marks in enumerate(GLOBE):
                 for x, mark in enumerate(marks):
@@ -921,14 +951,41 @@ def build_menu_bar(window, browser_view):
                         image.setPixelColor(x, y, QColor("#58a9c5"))
             title.setPixmap(QPixmap.fromImage(image))
 
+    class PrivateBorder(QWidget):
+        def paintEvent(self, event):
+            painter = QPainter(self)
+            painter.setPen(QColor(getattr(window, "caption_accent", "#ff799e")))
+            painter.drawRect(self.rect().adjusted(0, 0, -1, -1))
+
+        def eventFilter(self, watched, event):
+            if event.type() == QEvent.Type.Resize:
+                self.setGeometry(window.rect())
+            return False
+
+    private_border = PrivateBorder(window)
+    private_border.setObjectName("igaPrivateBorder")
+    private_border.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    private_border.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+    private_border.hide()
+    window.installEventFilter(private_border)
+    def refresh_private_border():
+        active = (window.private_mode or browser_view.agent_is_private()) and getattr(window, "active_terminal", lambda: -1)() < 0
+        private_border.setVisible(active)
+        if active:
+            private_border.setGeometry(window.rect())
+            private_border.raise_()
+            private_border.update()
+    window.refresh_private_border = refresh_private_border
+    browser_view.caption_details_changed.connect(refresh_private_border)
+    browser_view.caption_tabs_changed.connect(lambda *_: refresh_private_border())
     window.recolour_caption = recolour_caption
     window.caption_globe = title
     window.caption_tabs = tabs
     window_glyphs = {
-        "Minimise": ("........", "........", "........", "........", "........", ".######.", ".######.", "........"),
-        "Maximise or restore": (".######.", ".######.", ".##..##.", ".##..##.", ".##..##.", ".######.", ".######.", "........"),
-        "Restore": ("..#####.", "..#####.", "..##.##.", ".#####..", ".##.##..", ".##.##..", ".#####..", "........"),
-        "Close": ("##....##", "###..###", ".######.", "..####..", "..####..", ".######.", "###..###", "##....##"),
+        "Minimise": ("........", "........", "........", "........", "........", ".######.", "........", "........"),
+        "Maximise or restore": ("........", ".######.", ".#....#.", ".#....#.", ".#....#.", ".#....#.", ".######.", "........"),
+        "Restore": ("..#####.", "..#...#.", ".#####..", ".#...#..", ".#...#..", ".#...#..", ".#####..", "........"),
+        "Close": ("........", ".#....#.", "..#..#..", "...##...", "...##...", "..#..#..", ".#....#.", "........"),
     }
 
     class WindowGlyphButton(QPushButton):

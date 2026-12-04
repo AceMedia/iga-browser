@@ -48,7 +48,7 @@ def session_blocks_update(process, started, now=None):
 
 def main(argv=None, folder=None, on_ready=None):
     from PyQt6.QtCore import QLockFile, QSettings, QSize, QStandardPaths, Qt, QTimer
-    from PyQt6.QtGui import QAction, QActionGroup, QFont, QFontDatabase, QIcon, QKeySequence, QPalette, QShortcut
+    from PyQt6.QtGui import QAction, QActionGroup, QColor, QFont, QFontDatabase, QIcon, QKeySequence, QPalette, QShortcut
     from PyQt6.QtWidgets import QApplication, QMainWindow, QMessageBox, QStackedWidget, QTabBar, QToolTip
 
     args = list(sys.argv[1:] if argv is None else argv)
@@ -74,6 +74,7 @@ def main(argv=None, folder=None, on_ready=None):
     if folder is None:
         folder = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
     folder = Path(folder)
+    first_launch = not folder.exists()
     regular_folder = folder
     temporary = TemporaryDirectory(prefix="iga-private-") if private_mode else None
     if temporary is not None:
@@ -218,16 +219,21 @@ def main(argv=None, folder=None, on_ready=None):
             hints.setColorScheme(schemes[choice])
         dark = choice == "dark" or (choice == "system" and hints.colorScheme() != Qt.ColorScheme.Light)
         palette.update(palettes["dark" if dark else "light"])
+        high_contrast = regular_preferences.value("high_contrast", False, type=bool)
+        if high_contrast:
+            palette.update({"bg": "#000000", "card": "#101010", "text": "#ffffff", "muted": "#eeeeee", "border": "#ffffff"}
+                           if dark else {"bg": "#ffffff", "card": "#ffffff", "text": "#000000", "muted": "#222222", "border": "#222222"})
         window.terminal_dark = dark
         accent = regular_preferences.value("accent", "rose")
         if accent == "system":
-            palette["accent"] = app.palette().color(QPalette.ColorRole.Highlight).name()
+            palette["accent"] = ("#ffdd00" if dark else "#7a0030") if high_contrast else app.palette().color(QPalette.ColorRole.Highlight).name()
         elif accent in ("amber", "cyan"):
             palette["accent"] = {"amber": ("#ffc37b", "#8d4800"),
                                  "cyan": ("#75dfeb", "#006a79")}[accent][0 if dark else 1]
         icon = pixelicon.themed_app_icon(Path(__file__).resolve().parent / "art" / "iga-icon.png", palette["accent"])
         app.setWindowIcon(icon)
         window.setWindowIcon(icon)
+        window.caption_accent = palette["accent"]
         window.caption_divider = palette["border"]
         window.caption_text = palette["text"]
         if hasattr(window, "recolour_caption"):
@@ -237,8 +243,14 @@ def main(argv=None, folder=None, on_ready=None):
                 background: $bg; color: $text;
             }
             QMainWindow[terminalVisible="true"] { background: transparent; }
-            QMenu { border: 1px solid $border; padding: 4px; }
-            QMenu::item { padding: 6px 22px 6px 12px; }
+            QMenu, QToolTip { background: $panel; color: $text; border: 1px solid $border; padding: 5px; }
+            QMenu { border-top: 2px solid $menuHighlight; }
+            QFrame#igaTourCard { background: $panel; color: $text; border: 1px solid $accent; }
+            QLabel#igaTourCounter { color: $muted; }
+            QLabel#igaTourHeading { color: $text; font-weight: bold; font-size: 15px; }
+            QScrollArea#igaTourScroll { background: transparent; border: none; }
+            QScrollArea#igaTourScroll QLabel { background: $panel; color: $text; }
+            QMenu::item { padding: 7px 22px 7px 12px; border-radius: 3px; }
             QMenu::separator { height: 1px; background: $border; margin: 4px 8px; }
             QMenu::item:selected, QMenuBar::item:selected { background: $panel; color: $accent; }
             QWizard QLabel, QDialog QLabel { color: $text; }
@@ -276,7 +288,9 @@ def main(argv=None, folder=None, on_ready=None):
             }
             QPushButton:focus, QLineEdit:focus { border: 1px solid $accent; }
             QLineEdit#tabfield, QLineEdit#tabfield:focus { border: none; padding: 0; background: transparent; }
-            QWidget#igaBookmarkBar { background: $panel; border-bottom: 1px solid $border; }
+            QWidget#igaBookmarkBar { background: $bg; border-bottom: 1px solid $border; }
+            QPushButton#igaBookmarkTab { background: $bg; color: $text; border: none; border-right: 1px solid $border; padding: 0 10px; }
+            QPushButton#igaBookmarkTab:hover, QPushButton#igaBookmarkTab:focus { background: $panel; color: $accent; }
             QWidget#igaSideContent { background: $bg; border: none; margin: 0; padding: 0; }
             QDockWidget#igaTabSidebar, QListWidget#igaSideTabs {
                 border: none; border-radius: 0; margin: 0; padding: 0;
@@ -303,7 +317,8 @@ def main(argv=None, folder=None, on_ready=None):
             QLineEdit, QListWidget { background: $bg; color: $text; }
         """.replace("$bg", palette["bg"]).replace("$text", palette["text"])
             .replace("$panel", palette["card"]).replace("$border", palette["border"])
-            .replace("$accent", palette["accent"]).replace("$muted", palette["muted"]))
+            .replace("$accent", palette["accent"]).replace("$muted", palette["muted"])
+            .replace("$menuHighlight", "#5a525f" if dark else "#ffffff"))
         for _label, pane in terminal_tabs:
             pane.apply_appearance(terminal_appearance)
         if window.isVisible() and hasattr(window, "refresh_caption_tabs"):
@@ -586,6 +601,29 @@ def main(argv=None, folder=None, on_ready=None):
     appearance_option(themes.addMenu("Accent colour"), "accent",
                       (("system", "Follow system"), ("rose", "Ace pink"), ("amber", "Amber"), ("cyan", "Cyan")),
                       preferences.value("accent", "rose"))
+    accessibility = settings.addMenu("Accessibility")
+    contrast_action = accessibility.addAction("High contrast interface")
+    contrast_action.setCheckable(True)
+    contrast_action.setChecked(regular_preferences.value("high_contrast", False, type=bool))
+    def set_high_contrast(enabled):
+        regular_preferences.setValue("high_contrast", enabled)
+        regular_preferences.sync()
+        apply_theme(regular_preferences.value("theme", choice))
+        view.recolour()
+    contrast_action.toggled.connect(set_high_contrast)
+    motion_action = accessibility.addAction("Reduce motion")
+    motion_action.setCheckable(True)
+    motion_action.setChecked(regular_preferences.value("reduce_motion", False, type=bool))
+    def set_reduced_motion(enabled):
+        regular_preferences.setValue("reduce_motion", enabled)
+        regular_preferences.sync()
+        window.reduce_motion = enabled
+        if hasattr(window, "set_reduce_motion"):
+            window.set_reduce_motion(enabled)
+        if hasattr(view, "set_reduce_motion"):
+            view.set_reduce_motion(enabled)
+    motion_action.toggled.connect(set_reduced_motion)
+    set_reduced_motion(motion_action.isChecked())
     tools_menu = menu.addMenu("Developer")
     if not private_mode:
         tools_menu.addAction("New terminal tab", lambda: new_terminal())
@@ -657,6 +695,8 @@ def main(argv=None, folder=None, on_ready=None):
     window.resize(880, 620)
     window.show()
     QTimer.singleShot(0, lambda: chrome.apply_native_frame(window))
+    if first_launch and on_ready is None and not private_mode and address is None:
+        QTimer.singleShot(1800, lambda: tour.open_tour(window) if QApplication.activeModalWidget() is None else None)
     if on_ready:
         on_ready(app, window)
     result = app.exec()

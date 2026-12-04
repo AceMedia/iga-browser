@@ -77,7 +77,7 @@ class DesktopChromeTests(unittest.TestCase):
                     self.assertEqual(editor.font().pixelSize(), address_text.font().pixelSize())
                     self.assertEqual(editor.selectedText(), "")
                     label_position = address_text.mapTo(address, QPoint(0, 0))
-                    self.assertEqual(editor.pos(), label_position - QPoint(2, 0))
+                    self.assertEqual(editor.pos(), label_position - QPoint(2, 1))
                     self.assertEqual(editor.height(), address_text.height())
                     self.assertEqual(editor.width(), address_text.width() + 2)
                     editor.selectAll()

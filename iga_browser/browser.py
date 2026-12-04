@@ -800,9 +800,9 @@ _BODY = ["..############", "..############", "..#####..#####", "..#####..#####",
 ICONS = {
     "back": _BACK,
     "forward": [r[::-1] for r in _BACK],
-    "reload": _art(["", "", "....######..##", "...########.##", "..##......####", "..##.....#####", "..##",
-                    "..##", "..##........##", "..##........##", "...##......##", "...##......##", "....########",
-                    ".....######"]),
+    "reload": _art(["", ".....######..##", "...########..##", "..##......#####", ".##.......#####",
+                    ".##.........###", ".##..........##", ".##..........##", ".##..........##",
+                    "..##........##", "...##......##", "....########", ".....######"]),
     "stop": _art(["", "", "..##........##", "..###......###", "...###....###", "....###..###", ".....######",
                   "......####", "......####", ".....######", "....###..###", "...###....###", "..###......###",
                   "..##........##"]),
@@ -1063,9 +1063,13 @@ def build(win, host, initial_url=None, restore_urls=()):
     def pixel_icon(name, scale=1):
         t = colours()
         ink = host.chrome_ink() if getattr(win, "uses_caption_tabs", False) else t["text"]
-        key = name, scale, ink, t["muted"]
+        background = QColor(t["bg"])
+        foreground = QColor(ink)
+        disabled = QColor(*(round(background.getRgb()[i] * 0.68 + foreground.getRgb()[i] * 0.32)
+                            for i in range(3)))
+        key = name, scale, ink, disabled.name()
         if key not in chrome_icons:
-            chrome_icons[key] = host.bitmap_icon(ICONS[name], QColor(ink), scale, QColor(t["muted"]))
+            chrome_icons[key] = host.bitmap_icon(ICONS[name], foreground, scale, disabled)
         return chrome_icons[key]
 
     class Page(QWidget):
@@ -1143,6 +1147,7 @@ def build(win, host, initial_url=None, restore_urls=()):
     page.caption_details = lambda: ()
     page.refresh_bookmark_bar = lambda: None
     page.agent_is_private = lambda: False
+    page.set_reduce_motion = lambda _enabled: None
 
     def start():
         try:
@@ -1386,6 +1391,8 @@ def build(win, host, initial_url=None, restore_urls=()):
                 view.page().runJavaScript(media.SNAPSHOT_SCRIPT, 1, received)
 
         def poll_media_levels():
+            if getattr(win, "reduce_motion", False):
+                return
             for pid, view in tuple(st["views"].items()):
                 state = st["info"].get(pid)
                 info_media = state.get("media") if state else None
@@ -1418,6 +1425,21 @@ def build(win, host, initial_url=None, restore_urls=()):
                 view.page().runJavaScript(media.TOGGLE_SCRIPT, 1)
                 QTimer.singleShot(200, poll_media)
 
+        def set_reduce_motion(enabled):
+            if not enabled:
+                return
+            changed = False
+            for pid, view in tuple(st["views"].items()):
+                state = st["info"].get(pid, {})
+                info_media = state.get("media")
+                if info_media and info_media.get("bands"):
+                    info_media["bands"] = ()
+                    changed = True
+                view.page().runJavaScript(media.STOP_METER_SCRIPT, 1)
+            if changed:
+                page.media_levels_changed.emit()
+
+        page.set_reduce_motion = set_reduce_motion
         page.toggle_caption_media = toggle_caption_media
         if caption_tabs:
             media_timer = QTimer(page)
@@ -1516,7 +1538,9 @@ def build(win, host, initial_url=None, restore_urls=()):
         bookmark_bar.setObjectName("igaBookmarkBar")
         bookmark_layout = QHBoxLayout(bookmark_bar)
         bookmark_layout.setContentsMargins(0, 0, 0, 1)
-        bookmark_layout.setSpacing(1)
+        bookmark_layout.setSpacing(0 if caption_tabs else 1)
+        if caption_tabs:
+            bookmark_bar.setFixedHeight(30)
         bookmark_bar.hide()
         outer.addWidget(bookmark_bar)
         outer.addWidget(stack, 1)
@@ -1562,6 +1586,17 @@ def build(win, host, initial_url=None, restore_urls=()):
         rl.addWidget(right_box, 0, bottom)
 
         # inside the current page's tab: the mark, the favicon and the address, or the typing box
+        class AddressInset(QWidget):
+            def paintEvent(self, event):
+                painter = QPainter(self)
+                painter.fillRect(0, 0, self.width(), 1, QColor(0, 0, 0, 45))
+                painter.fillRect(0, 1, self.width(), 1, QColor(0, 0, 0, 18))
+
+        address_inset = AddressInset(bar)
+        address_inset.setObjectName("igaAddressInset")
+        address_inset.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        address_inset.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        address_inset.hide()
         address = QWidget(bar)
         address.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)   # a click is the tab's
         mark_lab = QToolButton(bar)
@@ -1662,12 +1697,18 @@ def build(win, host, initial_url=None, restore_urls=()):
             for mark in load_bookmarks(folder)[:7]:
                 label = mark["title"]
                 button = QPushButton(label if len(label) <= 20 else label[:19] + "…")
-                button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-                button.setMaximumWidth(120)
+                button.setObjectName("igaBookmarkTab")
+                button.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+                button.setMaximumWidth(160)
+                if caption_tabs:
+                    button.setFixedHeight(29)
                 button.setToolTip(mark["url"])
                 button.clicked.connect(lambda _checked=False, url=mark["url"]: go(url))
-                bookmark_layout.addWidget(button, 1)
+                bookmark_layout.addWidget(button)
             more = QPushButton("Bookmarks…")
+            more.setObjectName("igaBookmarkTab")
+            if caption_tabs:
+                more.setFixedHeight(29)
             more.clicked.connect(manage_bookmarks)
             bookmark_layout.addWidget(more)
             bookmark_layout.addStretch()
@@ -1822,12 +1863,14 @@ def build(win, host, initial_url=None, restore_urls=()):
             try:
                 if not pages.order or pages.current not in pages.order or not bar.isVisible():
                     address.hide()
+                    address_inset.hide()
                     mark_lab.hide()
                     return
                 i = pages.index(pages.current)
                 r = bar.tabRect(i)
                 if r.width() <= 0:
                     address.hide()
+                    address_inset.hide()
                     mark_lab.hide()
                     return
                 pid = pages.current
@@ -1860,7 +1903,7 @@ def build(win, host, initial_url=None, restore_urls=()):
                 if st["editing"]:
                     text_lab.hide()
                     if caption_tabs:
-                        field.setGeometry(address.x() + x - 2, y, w + 2, h)
+                        field.setGeometry(address.x() + x - 2, y - 1, w + 2, h)
                     else:
                         fx, fy, fw, fh = editor_box(r.width(), first, last)
                         field.setGeometry(r.x() + bar.inset() + fx, fy, fw, fh)
@@ -1881,6 +1924,10 @@ def build(win, host, initial_url=None, restore_urls=()):
                 address.raise_()
                 mark_lab.setVisible(bool(kind))
                 mark_lab.raise_()
+                if caption_tabs:
+                    address_inset.setGeometry(r.x() + bar.inset(), 0, r.width(), 2)
+                    address_inset.show()
+                    address_inset.raise_()
             except Exception:                     # never let the row's drawing take the tab down
                 address.hide()
                 mark_lab.hide()

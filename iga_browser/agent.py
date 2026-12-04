@@ -9,7 +9,7 @@ from pathlib import Path
 from .browser import external_address
 
 LIMIT = 65536
-IDLE_TIMEOUT_MS = 15 * 60 * 1000
+ACTIVITY_HOLD_MS = 2000
 TOOLS = {
     "browser_state": ("List tabs and read the current page title, address and visible text.", {}),
     "browser_elements": ("Find visible controls and their CSS selectors on the current page.", {}),
@@ -86,10 +86,12 @@ def attach(window, menu, browser):
     server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
     clients = set()
     token = ""
+    agent_label = ""
+    active_requests = 0
     globe = window.caption_globe
-    expiry = QTimer(window)
-    expiry.setSingleShot(True)
-    expiry.setInterval(IDLE_TIMEOUT_MS)
+    activity_timer = QTimer(window)
+    activity_timer.setSingleShot(True)
+    activity_timer.setInterval(ACTIVITY_HOLD_MS)
     session_menu = QMenu(globe)
     session_status = session_menu.addAction("")
     session_status.setEnabled(False)
@@ -213,6 +215,42 @@ def attach(window, menu, browser):
             script %= json.dumps(args["selector"]), operation
         view.page().runJavaScript(script, finish)
 
+    def show_idle():
+        window.iga_agent_active = False
+        border.hide()
+        globe.setAccessibleName("IGA · agent access enabled" if token else "IGA")
+        globe.setToolTip(f"{agent_label} · access enabled; waiting for commands" if token else "")
+        window.refresh_caption()
+
+    def begin_activity(client):
+        nonlocal active_requests
+        activity_timer.stop()
+        if not client.property("iga_active"):
+            client.setProperty("iga_active", True)
+            active_requests += 1
+        window.iga_agent_active = True
+        icon = bitmap_image(marks[agent_label], QColor("white"))
+        for y, row in enumerate(marks[agent_label]):
+            for x, cell in enumerate(row):
+                if cell == "#":
+                    icon.setPixelColor(x, y, QColor(colours[(x + y) % len(colours)]))
+        globe.setPixmap(QPixmap.fromImage(icon).scaled(16, 16, transformMode=Qt.TransformationMode.FastTransformation))
+        globe.setAccessibleName(f"Agent active · {agent_label}")
+        globe.setToolTip(f"{agent_label} · using IGA")
+        border.setGeometry(window.rect())
+        border.show()
+        border.raise_()
+
+    def end_activity(client):
+        nonlocal active_requests
+        if client.property("iga_active"):
+            client.setProperty("iga_active", False)
+            active_requests = max(0, active_requests - 1)
+            if active_requests == 0:
+                activity_timer.start()
+
+    activity_timer.timeout.connect(show_idle)
+
     def accept():
         while server.hasPendingConnections():
             connection = server.nextPendingConnection()
@@ -220,6 +258,7 @@ def attach(window, menu, browser):
             clients.add(connection)
 
             def disconnected(client=connection):
+                end_activity(client)
                 clients.discard(client)
                 client.deleteLater()
 
@@ -234,6 +273,7 @@ def attach(window, menu, browser):
                 def reply(value=None, error=None):
                     if client not in clients:
                         return
+                    end_activity(client)
                     result = {"error": error} if error else {"value": value}
                     client.write(json.dumps(result).encode() + b"\n")
                     client.disconnectFromServer()
@@ -245,7 +285,7 @@ def attach(window, menu, browser):
                         raise ValueError("Agent access is off or the session token is invalid.")
                     name = message.get("name")
                     arguments = checked_arguments(name, message.get("arguments", {}))
-                    expiry.start()
+                    begin_activity(client)
                     session_status.setText("Last action · " + TOOLS[name][0].rstrip("."))
                     dispatch(name, arguments, reply)
                 except (ValueError, TypeError, AttributeError, OverflowError) as error:
@@ -258,19 +298,20 @@ def attach(window, menu, browser):
     server.newConnection.connect(accept)
 
     def stop():
-        nonlocal token
+        nonlocal token, active_requests, agent_label
         clipboard = QApplication.clipboard()
         if token and clipboard.text() == token:
             clipboard.clear()
         token = ""
-        expiry.stop()
+        activity_timer.stop()
         session_menu.hide()
         server.close()
         for client in tuple(clients):
+            client.setProperty("iga_active", False)
             client.abort()
-        border.hide()
-        globe.setAccessibleName("IGA")
-        globe.setToolTip("")
+        active_requests = 0
+        agent_label = ""
+        show_idle()
         globe.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         globe.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         globe.unsetCursor()
@@ -279,7 +320,7 @@ def attach(window, menu, browser):
         stop_action.setEnabled(False)
 
     def start():
-        nonlocal token
+        nonlocal token, agent_label
         label, selected = QInputDialog.getItem(window, "Agent access", "Agent controlling this browser:",
                                                tuple(marks), editable=False)
         if not selected:
@@ -287,29 +328,19 @@ def attach(window, menu, browser):
         answer = QMessageBox.question(
             window, "Allow browser control?",
             "The agent can read and interact with signed-in pages in this window. "
-            "Only share the temporary token with a client you trust. Stop access at any time from Developer.")
+            "Only share the temporary token with a client you trust. Access stays enabled until you stop it or close IGA.")
         if answer != QMessageBox.StandardButton.Yes:
             return
         if not server.listen(socket_name()):
             QMessageBox.warning(window, "Agent access", "Could not open the local agent connection.")
             return
         token = secrets.token_urlsafe(24)
-        icon = bitmap_image(marks[label], QColor("white"))
-        for y, row in enumerate(marks[label]):
-            for x, cell in enumerate(row):
-                if cell == "#":
-                    icon.setPixelColor(x, y, QColor(colours[(x + y) % len(colours)]))
-        globe.setPixmap(QPixmap.fromImage(icon).scaled(16, 16, transformMode=Qt.TransformationMode.FastTransformation))
-        globe.setAccessibleName(f"Agent access enabled · {label}")
-        globe.setToolTip(f"{label} · click for agent controls")
+        agent_label = label
         globe.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
         globe.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         globe.setCursor(Qt.CursorShape.PointingHandCursor)
         session_status.setText(f"{label} · waiting for commands")
-        expiry.start()
-        border.setGeometry(window.rect())
-        border.show()
-        border.raise_()
+        show_idle()
         start_action.setEnabled(False)
         stop_action.setEnabled(True)
         QApplication.clipboard().setText(token)
@@ -318,7 +349,6 @@ def attach(window, menu, browser):
     start_action = menu.addAction("Enable local agent access…", start)
     stop_action = menu.addAction("Stop local agent access", stop)
     stop_action.setEnabled(False)
-    expiry.timeout.connect(stop)
     QApplication.instance().aboutToQuit.connect(stop)
 
 

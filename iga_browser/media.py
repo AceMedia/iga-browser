@@ -80,6 +80,14 @@ METER_SCRIPT = """(() => {
 })()
 """
 
+STOP_METER_SCRIPT = """(() => {
+  const meter = window.__igaAudioMeter;
+  if (!meter) return;
+  try { meter.stream.getTracks().forEach(track => track.stop()); } catch (_) {}
+  try { meter.context.close(); } catch (_) {}
+  delete window.__igaAudioMeter;
+})()"""
+
 ARTWORK_SCRIPT = """(() => {
   const source = navigator.mediaSession?.metadata?.artwork?.[0]?.src;
   if (!source) return {status:'unavailable'};
