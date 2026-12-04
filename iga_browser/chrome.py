@@ -10,7 +10,10 @@ MENU_GLYPHS = {
                  "...###....###...", "..###......###..", "####........####", "####........####",
                  "####........####", "####........####", "..###......###..", "...###....###...",
                  "..############..", "..###.####.###..", "......####......", "......####......"),
-    "Developer": ("..#..#..", ".#..#.#.", "#...#..#", ".#.#..#.", "..#..#.."),
+    "Developer": ("................", ".........##.....", "....##...###....", "...###...####...",
+                  "..###...##.###..", ".###....##..###.", "###.....##...###", "###....##....###",
+                  ".###...##...###.", "..###..##..###..", "...#####..###...", "....####..##....",
+                  "......##........", "................", "................", "................"),
     "WSL": ("########","#......#","#.#....#","#..#...#","#.#.##.#","########"),
     "Privacy": ("########","##....##","##....##",".##..##.","..####..","...##..."),
     "Help": (".####.","##..##","...##.","..##..","......","..##.."),
@@ -460,7 +463,11 @@ def build_menu_bar(window, browser_view):
     private.setCheckable(window.private_mode)
     private.setChecked(window.private_mode)
     private.setAccessibleName("Return to regular window" if window.private_mode else "New private tab")
-    private.setToolTip("Return to the regular window" if window.private_mode else "New private tab")
+    private.setToolTip("Return to the regular window" if window.private_mode else
+                       "New private tab · right-click for privacy and Tor options")
+    window.privacy_menu = QMenu("Privacy", private)
+    private.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+    private.customContextMenuRequested.connect(lambda pos: window.privacy_menu.popup(private.mapToGlobal(pos)))
     private.clicked.connect(lambda: window.toggle_private() if window.private_mode else
                             getattr(browser_view, "open_private_tab", lambda: window.say("IGA is still starting."))())
     tab_controls = QWidget(header)
@@ -917,25 +924,31 @@ def build_menu_bar(window, browser_view):
     window.recolour_caption = recolour_caption
     window.caption_globe = title
     window.caption_tabs = tabs
-    class MaximiseButton(QPushButton):
+    window_glyphs = {
+        "Minimise": ("........", "........", "........", "........", "........", ".######.", ".######.", "........"),
+        "Maximise or restore": (".######.", ".######.", ".##..##.", ".##..##.", ".##..##.", ".######.", ".######.", "........"),
+        "Restore": ("..#####.", "..#####.", "..##.##.", ".#####..", ".##.##..", ".##.##..", ".#####..", "........"),
+        "Close": ("##....##", "###..###", ".######.", "..####..", "..####..", ".######.", "###..###", "##....##"),
+    }
+
+    class WindowGlyphButton(QPushButton):
+        def __init__(self, name, parent):
+            super().__init__(parent)
+            self.glyph_name = name
+
         def paintEvent(self, event):
             super().paintEvent(event)
+            name = "Restore" if self.glyph_name == "Maximise or restore" and window.isMaximized() else self.glyph_name
+            image = bitmap_image(window_glyphs[name], progress_colour, scale=2)
             painter = QPainter(self)
-            painter.setPen(self.palette().buttonText().color())
-            x, y = (self.width() - 10) // 2, (self.height() - 10) // 2
-            if window.isMaximized():
-                painter.drawRect(x + 2, y, 7, 7)
-                painter.fillRect(x, y + 2, 8, 8, self.palette().button().color())
-                painter.drawRect(x, y + 2, 7, 7)
-            else:
-                painter.drawRect(x, y, 9, 9)
+            painter.drawImage((self.width() - image.width()) // 2, (self.height() - image.height()) // 2, image)
 
-    for label, name, action in (("−", "Minimise", window.showMinimized),
-                                ("□", "Maximise or restore", toggle_maximised),
-                                ("×", "Close", window.close)):
+    for name, action in (("Minimise", window.showMinimized),
+                         ("Maximise or restore", toggle_maximised),
+                         ("Close", window.close)):
         if not custom_frame:
             break
-        button = MaximiseButton(header) if name == "Maximise or restore" else QPushButton(label, header)
+        button = WindowGlyphButton(name, header)
         button.setObjectName("igaMinimiseButton" if name == "Minimise" else "igaWindowButton")
         button.setFixedSize(*CHROME_CONTROL_SIZE)
         button.setAccessibleName(name)

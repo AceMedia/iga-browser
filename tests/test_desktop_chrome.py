@@ -139,16 +139,32 @@ class DesktopChromeTests(unittest.TestCase):
                     globe = window.caption_globe.grab().toImage()
                     divider = globe.pixelColor(globe.width() - 1, 2)
                     self.assertNotEqual(divider, globe.pixelColor(globe.width() - 1 - math.ceil(globe.devicePixelRatio()), 2))
-                    maximise = next((button for button in window.findChildren(QPushButton)
-                                     if button.accessibleName() == "Maximise or restore"), None)
+                    menus = [button.accessibleName() for button in window.findChildren(QToolButton, "igaMenuButton")]
+                    self.assertNotIn("Privacy", menus)
+                    self.assertIn("Help", menus)
+                    self.assertTrue(any(action.text() == "Open private window" for action in window.privacy_menu.actions()))
+                    self.assertTrue(any(action.text() == "Enable Tor windows" for action in window.privacy_menu.actions()))
+                    for title in ("Minimise", "Maximise or restore", "Close"):
+                        button = next((item for item in window.findChildren(QPushButton)
+                                       if item.accessibleName() == title), None)
+                        if button is not None:
+                            self.assertEqual(button.text(), "")
+                            icon = button.grab().toImage()
+                            background = icon.pixelColor(2, 2)
+                            self.assertTrue(any(icon.pixelColor(x, y) != background
+                                                for x in range(icon.width() // 3, icon.width() * 2 // 3)
+                                                for y in range(icon.height() // 3, icon.height() * 2 // 3)))
+                    maximise = next((item for item in window.findChildren(QPushButton)
+                                     if item.accessibleName() == "Maximise or restore"), None)
                     if maximise is not None:
-                        self.assertEqual(maximise.text(), "")
-                        icon_image = maximise.grab().toImage()
-                        icon_scale = icon_image.devicePixelRatio()
-                        x = (maximise.width() - 10) // 2
-                        y = (maximise.height() - 10) // 2
-                        self.assertNotEqual(icon_image.pixelColor(round(x * icon_scale), round(y * icon_scale)),
-                                            icon_image.pixelColor(round(x * icon_scale), round((y - 2) * icon_scale)))
+                        before = maximise.grab().toImage()
+                        maximise.click()
+                        app.processEvents()
+                        self.assertTrue(window.isMaximized())
+                        self.assertNotEqual(before, maximise.grab().toImage())
+                        maximise.click()
+                        app.processEvents()
+                        self.assertFalse(window.isMaximized())
                     minimise = window.findChild(QPushButton, "igaMinimiseButton")
                     if minimise is not None:
                         image = minimise.grab().toImage()

@@ -121,7 +121,7 @@ def bootstrap(window, folder):
 def add_menu(window, menu, preferences):
     from PyQt6.QtWidgets import QMessageBox
 
-    privacy = menu.addMenu("Privacy")
+    privacy = getattr(window, "privacy_menu", None) or menu.addMenu("Privacy")
     private = privacy.addAction("Open private window", lambda: window.toggle_private())
     private.setEnabled(not window.private_mode)
     enabled = privacy.addAction("Enable Tor windows")

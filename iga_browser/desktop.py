@@ -604,6 +604,7 @@ def main(argv=None, folder=None, on_ready=None):
     if not tor_mode:
         wsl.add_menu(window, menu)
     tor_browser.add_menu(window, menu, regular_preferences)
+    settings.addMenu(window.privacy_menu)
     help_menu = updates.add_menu(window, menu, preferences, folder, enabled=on_ready is None and not private_mode)
     if on_ready is None and not private_mode:
         notice = updates.release_notice(preferences, folder)
