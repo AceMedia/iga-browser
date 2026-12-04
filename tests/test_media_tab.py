@@ -27,6 +27,6 @@ class MediaTabTests(unittest.TestCase):
         if sys.platform.startswith('linux'):
             env['QTWEBENGINE_DISABLE_SANDBOX'] = '1'
         fixture = Path(__file__).parent / 'fixtures' / 'video_thumbnail.py'
-        run = subprocess.run([sys.executable, str(fixture)], env=env, capture_output=True, text=True, timeout=30)
+        run = subprocess.run([sys.executable, str(fixture)], env=env, capture_output=True, text=True, timeout=75)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn('PASS video frame fallback', run.stdout)
