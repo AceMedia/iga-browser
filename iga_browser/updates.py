@@ -171,6 +171,22 @@ try {{
     $launchers = @(Get-Process -Name IGA -ErrorAction SilentlyContinue |
         Where-Object {{ $_.Path -eq $launcher }})
     if ($launchers.Count) {{ $launchers | Wait-Process -Timeout 20 }}
+    Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class IgaWindowsPaths {{
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern uint GetLongPathName(string path, StringBuilder result, uint length);
+}}
+"@
+    function Get-LongPath($path) {{
+        if (!$path) {{ return $null }}
+        $buffer = New-Object System.Text.StringBuilder 32768
+        $length = [IgaWindowsPaths]::GetLongPathName($path, $buffer, $buffer.Capacity)
+        if ($length -gt 0 -and $length -lt $buffer.Capacity) {{ return $buffer.ToString() }}
+        return $path
+    }}
     $runtime = Join-Path (Split-Path -Parent $launcher) 'runtime'
     $qtHelper = Join-Path $runtime 'packages\\PyQt6\\Qt6\\bin\\QtWebEngineProcess.exe'
     $runtimePaths = @((Join-Path $runtime 'pythonw.exe'), (Join-Path $runtime 'python.exe'), $qtHelper)
@@ -178,12 +194,12 @@ try {{
     # Qt's renderer can take a moment to exit after the browser closes.
     for ($attempt = 0; $attempt -lt 10; $attempt++) {{
         $qtInstances = @(Get-CimInstance Win32_Process -Filter "Name = 'QtWebEngineProcess.exe'" |
-            Where-Object {{ $_.ExecutablePath -eq $qtHelper }})
+            Where-Object {{ (Get-LongPath $_.ExecutablePath) -eq $qtHelper }})
         if (!$qtInstances.Count) {{ break }}
         Start-Sleep -Milliseconds 500
     }}
     $instances = @(Get-CimInstance Win32_Process -Filter $processFilter |
-        Where-Object {{ $_.ExecutablePath -in $runtimePaths -and $_.ProcessId -ne {os.getpid()} }})
+        Where-Object {{ (Get-LongPath $_.ExecutablePath) -in $runtimePaths -and $_.ProcessId -ne {os.getpid()} }})
     foreach ($instance in $instances) {{
         $candidateProcess = Get-Process -Id $instance.ProcessId -ErrorAction SilentlyContinue
         $parentProcess = Get-Process -Id $instance.ParentProcessId -ErrorAction SilentlyContinue
@@ -191,7 +207,7 @@ try {{
         $age = ([DateTime]::UtcNow - $instance.CreationDate.ToUniversalTime()).TotalSeconds
         if ($candidateProcess -and !$parentProcess -and $candidateProcess.MainWindowHandle -eq [IntPtr]::Zero -and
             $children.Count -eq 0 -and $age -ge 120 -and
-            ($instance.ExecutablePath -eq $qtHelper -or
+            ((Get-LongPath $instance.ExecutablePath) -eq $qtHelper -or
              $instance.CommandLine -match '(?:^|\\s)--(?:private|tor)(?:\\s|$)')) {{
             $current = Get-CimInstance Win32_Process -Filter ("ProcessId = " + $instance.ProcessId)
             $currentParent = Get-Process -Id $instance.ParentProcessId -ErrorAction SilentlyContinue
@@ -204,7 +220,7 @@ try {{
         }}
     }}
     $remaining = @(Get-CimInstance Win32_Process -Filter $processFilter |
-        Where-Object {{ $_.ExecutablePath -in $runtimePaths -and $_.ProcessId -ne {os.getpid()} }})
+        Where-Object {{ (Get-LongPath $_.ExecutablePath) -in $runtimePaths -and $_.ProcessId -ne {os.getpid()} }})
     if ($remaining.Count) {{ throw 'IGA_OTHER_INSTANCES' }}
     $hash = [System.Security.Cryptography.SHA256]::Create()
     $file = [System.IO.File]::OpenRead($installer)
