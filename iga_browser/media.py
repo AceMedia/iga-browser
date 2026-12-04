@@ -1,11 +1,125 @@
 """Local, per-page media data for the browser chrome. No media leaves the page."""
 from urllib.parse import urlsplit
 
-SNAPSHOT_SCRIPT = "(() => {\n  const media = Array.from(document.querySelectorAll('audio,video'));\n  const active = media.find(item => !item.paused && !item.ended) || media.find(item => item.currentSrc) || null;\n  const session = navigator.mediaSession;\n  const metadata = session && session.metadata;\n  const state = session && session.playbackState;\n  const playback = active ? (!active.paused && !active.ended ? 'playing' : 'paused')\n    : (state === 'playing' || state === 'paused' ? state : 'none');\n  const artwork = metadata && Array.isArray(metadata.artwork)\n    ? metadata.artwork.map(item => ({src: String(item.src || ''), sizes: String(item.sizes || ''), type: String(item.type || '')}))\n    : [];\n  return {playback, title: String(metadata?.title || ''), artist: String(metadata?.artist || ''),\n          album: String(metadata?.album || ''), artwork, canControl: !!active};\n})()\n"
+SNAPSHOT_SCRIPT = """(() => {
+  const media = Array.from(document.querySelectorAll('audio,video'));
+  const active = media.find(item => !item.paused && !item.ended) || media.find(item => item.currentSrc) || null;
+  const session = navigator.mediaSession;
+  const metadata = session && session.metadata;
+  const state = session && session.playbackState;
+  const playback = active ? (!active.paused && !active.ended ? 'playing' : 'paused')
+    : (state === 'playing' || state === 'paused' ? state : 'none');
+  const artwork = metadata && Array.isArray(metadata.artwork)
+    ? metadata.artwork.map(item => ({src: String(item.src || ''), sizes: String(item.sizes || ''), type: String(item.type || '')}))
+    : [];
+  return {playback, title: String(metadata?.title || ''), artist: String(metadata?.artist || ''),
+          album: String(metadata?.album || ''), artwork, canControl: !!active};
+})()
+"""
 
-TOGGLE_SCRIPT = "(async () => {\n  const media = Array.from(document.querySelectorAll('audio,video'));\n  const active = media.find(item => !item.paused && !item.ended) || media.find(item => item.currentSrc);\n  if (!active) return {ok: false, reason: 'no controllable media element'};\n  try {\n    if (!active.paused && !active.ended) active.pause();\n    else await active.play();\n    return {ok: true};\n  } catch (_) { return {ok: false, reason: 'playback was not permitted'}; }\n})()\n"
+TOGGLE_SCRIPT = """(async () => {
+  const media = Array.from(document.querySelectorAll('audio,video'));
+  const active = media.find(item => !item.paused && !item.ended) || media.find(item => item.currentSrc);
+  if (!active) return {ok: false, reason: 'no controllable media element'};
+  try {
+    if (!active.paused && !active.ended) active.pause();
+    else await active.play();
+    return {ok: true};
+  } catch (_) { return {ok: false, reason: 'playback was not permitted'}; }
+})()
+"""
 
-METER_SCRIPT = "(() => {\n  const key = '__igaAudioMeter';\n  const elements = Array.from(document.querySelectorAll('audio,video'));\n  const media = elements.find(el => !el.paused && !el.ended);\n  let meter = window[key];\n  const release = () => {\n    if (!meter) return;\n    try { meter.stream.getTracks().forEach(track => track.stop()); } catch (_) {}\n    try { meter.context.close(); } catch (_) {}\n    delete window[key];\n    meter = null;\n  };\n  if (!media) { release(); return {status:'inactive', bands:[]}; }\n  if (meter && meter.element !== media) release();\n  if (!meter) {\n    let pendingStream = null, pendingContext = null;\n    try {\n      if (typeof media.captureStream !== 'function') return {status:'unavailable', bands:[]};\n      const stream = pendingStream = media.captureStream();\n      const tracks = stream.getAudioTracks();\n      if (!tracks.length) { stream.getTracks().forEach(track => track.stop()); return {status:'unavailable',bands:[]}; }\n      const context = pendingContext = new AudioContext();\n      const source = context.createMediaStreamSource(new MediaStream(tracks));\n      const analyser = context.createAnalyser();\n      analyser.fftSize = 256;\n      analyser.smoothingTimeConstant = 0;\n      const gain = context.createGain();\n      gain.gain.value = 0;\n      source.connect(analyser); analyser.connect(gain); gain.connect(context.destination);\n      meter = window[key] = {element:media, stream, context, analyser};\n      context.resume().catch(() => {});\n    } catch (_) {\n      try { pendingStream?.getTracks().forEach(track => track.stop()); } catch (_) {}\n      try { pendingContext?.close(); } catch (_) {}\n      release(); return {status:'unavailable',bands:[]};\n    }\n  }\n  const tracks = meter.stream.getAudioTracks();\n  if (!tracks.length || tracks.every(track => track.muted || track.readyState !== 'live') || meter.context.state !== 'running')\n    return {status:'unavailable',bands:[]};\n  const data = new Uint8Array(meter.analyser.frequencyBinCount);\n  meter.analyser.getByteFrequencyData(data);\n  const bands = Array.from({length:8}, (_, i) => {\n    const start = Math.floor(i * data.length / 8), end = Math.floor((i + 1) * data.length / 8);\n    return Math.max(...data.slice(start,end));\n  });\n  return {status:'active',bands};\n})()\n"
+METER_SCRIPT = """(() => {
+  const key = '__igaAudioMeter';
+  const elements = Array.from(document.querySelectorAll('audio,video'));
+  const media = elements.find(el => !el.paused && !el.ended);
+  let meter = window[key];
+  const release = () => {
+    if (!meter) return;
+    try { meter.stream.getTracks().forEach(track => track.stop()); } catch (_) {}
+    try { meter.context.close(); } catch (_) {}
+    delete window[key];
+    meter = null;
+  };
+  if (!media) { release(); return {status:'inactive', bands:[]}; }
+  if (meter && meter.element !== media) release();
+  if (!meter) {
+    let pendingStream = null, pendingContext = null;
+    try {
+      if (typeof media.captureStream !== 'function') return {status:'unavailable', bands:[]};
+      const stream = pendingStream = media.captureStream();
+      stream.getVideoTracks().forEach(track => track.stop());
+      const tracks = stream.getAudioTracks();
+      if (!tracks.length) { stream.getTracks().forEach(track => track.stop()); return {status:'unavailable',bands:[]}; }
+      const context = pendingContext = new AudioContext();
+      const source = context.createMediaStreamSource(new MediaStream(tracks));
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0;
+      const gain = context.createGain();
+      gain.gain.value = 0;
+      source.connect(analyser); analyser.connect(gain); gain.connect(context.destination);
+      meter = window[key] = {element:media, stream, context, analyser};
+      context.resume().catch(() => {});
+    } catch (_) {
+      try { pendingStream?.getTracks().forEach(track => track.stop()); } catch (_) {}
+      try { pendingContext?.close(); } catch (_) {}
+      release(); return {status:'unavailable',bands:[]};
+    }
+  }
+  const tracks = meter.stream.getAudioTracks();
+  if (!tracks.length || tracks.every(track => track.muted || track.readyState !== 'live') || meter.context.state !== 'running')
+    return {status:'unavailable',bands:[]};
+  const data = new Uint8Array(meter.analyser.frequencyBinCount);
+  meter.analyser.getByteFrequencyData(data);
+  const bands = Array.from({length:8}, (_, i) => {
+    const start = Math.floor(i * data.length / 8), end = Math.floor((i + 1) * data.length / 8);
+    return Math.max(...data.slice(start,end));
+  });
+  return {status:'active',bands};
+})()
+"""
+
+ARTWORK_SCRIPT = """(() => {
+  const source = navigator.mediaSession?.metadata?.artwork?.[0]?.src;
+  if (!source) return {status:'unavailable'};
+  let url;
+  try { url = new URL(source, location.href); } catch (_) { return {status:'unavailable'}; }
+  if (!['http:','https:'].includes(url.protocol) || url.username || url.password) return {status:'unavailable'};
+  const key = '__igaAlbumArt';
+  let item = window[key];
+  if (!item || item.url !== url.href) {
+    item = window[key] = {url:url.href,status:'loading',delivered:false};
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    fetch(item.url,{mode:'cors',credentials:'same-origin',referrerPolicy:'no-referrer',signal:controller.signal}).then(async response => {
+      const type = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (!response.ok || !response.body || !['image/png','image/jpeg','image/webp'].includes(type) ||
+          Number(response.headers.get('content-length') || 0) > 262144) throw Error('unavailable');
+      const reader = response.body.getReader(), chunks = [];
+      let size = 0;
+      while (true) {
+        const part = await reader.read();
+        if (part.done) break;
+        size += part.value.length;
+        if (size > 262144) { await reader.cancel(); throw Error('unavailable'); }
+        chunks.push(part.value);
+      }
+      return new Blob(chunks,{type});
+    }).then(blob => {
+      const reader = new FileReader();
+      reader.onload = () => { if (window[key] === item) { item.data = reader.result; item.status = 'ready'; } };
+      reader.onerror = () => { item.status='unavailable'; };
+      reader.readAsDataURL(blob);
+    }).catch(() => { item.status='unavailable'; }).finally(() => clearTimeout(timeout));
+  }
+  if (item.status === 'ready' && !item.delivered) {
+    item.delivered = true;
+    return {status:'ready',url:item.url,data:item.data};
+  }
+  return {status:item.status,url:item.url};
+})()
+"""
 
 def clean_snapshot(value):
     """Bound untrusted page data before presenting it in native browser controls."""

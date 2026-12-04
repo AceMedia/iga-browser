@@ -1050,6 +1050,7 @@ def build(win, host, initial_url=None, restore_urls=()):
     and fonts; only the web page itself is styled by the site. Every decision is a plain function above."""
     import shutil
     import time
+    from . import media
     from PyQt6.QtCore import QCoreApplication, QEvent, QSignalBlocker, QSize, Qt, QTimer, QUrl, pyqtSignal
     from PyQt6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QPainter, QShortcut
     from PyQt6.QtWidgets import (QApplication, QDialog, QDockWidget, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMessageBox,
@@ -1085,6 +1086,8 @@ def build(win, host, initial_url=None, restore_urls=()):
         session_restored = pyqtSignal(int)
         session_changed = pyqtSignal()
         caption_details_changed = pyqtSignal()
+        media_details_changed = pyqtSignal()
+        media_levels_changed = pyqtSignal()
 
         def keyPressEvent(self, event):
             """A key with Ctrl or Alt that no child used comes up to here: if it is one of IGA's, do it."""
@@ -1111,6 +1114,9 @@ def build(win, host, initial_url=None, restore_urls=()):
                 QTimer.singleShot(0, st["relayout"])
 
     page = Page()
+    page.caption_media = lambda: ()
+    page.caption_media_art = lambda: ()
+    page.toggle_caption_media = lambda _index: None
     page.open_devtools = lambda: None
     page.place_devtools = lambda _placement: None
     page.open_graphics = lambda: None
@@ -1300,6 +1306,140 @@ def build(win, host, initial_url=None, restore_urls=()):
         page.caption_details = lambda: tuple((st["info"].get(pid, {}).get("icon"),
                                                bool(st["info"].get(pid, {}).get("private")))
                                               for pid in pages.order)
+
+        def caption_media():
+            return tuple(st["info"].get(pid, {}).get("media") for pid in pages.order)
+
+        page.caption_media = caption_media
+        page.caption_media_art = lambda: tuple(st["info"].get(pid, {}).get("media_art_icon") for pid in pages.order)
+
+        def poll_artwork(pid, view):
+            state = st["info"].get(pid)
+            info_media = state.get("media") if state else None
+            artwork = info_media.get("artwork", ()) if info_media else ()
+            if not artwork or state.get("art_pending") or state.get("media_art_for") == artwork[0] or state.get("art_failed_for") == artwork[0]:
+                return
+            source = artwork[0]
+            generation = state.get("media_generation", 0)
+            state["art_pending"] = True
+
+            def received(value):
+                state = st["info"].get(pid)
+                if state is None or st["views"].get(pid) is not view or state.get("media_generation", 0) != generation:
+                    return
+                state["art_pending"] = False
+                current = state.get("media") or {}
+                if not current.get("artwork") or current["artwork"][0] != source or not isinstance(value, dict):
+                    return
+                if value.get("status") == "unavailable":
+                    state["art_failed_for"] = source
+                    return
+                data = value.get("data")
+                if value.get("status") != "ready" or not isinstance(data, str) or len(data) > 350000:
+                    return
+                try:
+                    import base64
+                    from PyQt6.QtCore import QBuffer, QByteArray, QIODevice
+                    from PyQt6.QtGui import QImageReader, QPixmap
+                    head, encoded = data.split(",", 1)
+                    if head not in ("data:image/png;base64", "data:image/jpeg;base64", "data:image/webp;base64"):
+                        raise ValueError("Unsupported artwork")
+                    raw = base64.b64decode(encoded, validate=True)
+                    if len(raw) > 262144:
+                        raise ValueError("Artwork too large")
+                    buffer = QBuffer()
+                    buffer.setData(QByteArray(raw))
+                    buffer.open(QIODevice.OpenModeFlag.ReadOnly)
+                    reader = QImageReader(buffer)
+                    size = reader.size()
+                    if not size.isValid() or size.width() * size.height() > 4000000:
+                        raise ValueError("Artwork dimensions are too large")
+                    reader.setScaledSize(QSize(32, 32))
+                    image = reader.read()
+                    if image.isNull():
+                        raise ValueError("Could not decode artwork")
+                    state["media_art_icon"] = QIcon(QPixmap.fromImage(image))
+                    state["media_art_for"] = source
+                    page.media_details_changed.emit()
+                except (ValueError, TypeError):
+                    state["art_failed_for"] = source
+            view.page().runJavaScript(media.ARTWORK_SCRIPT, received)
+
+        def poll_media():
+            for pid, view in tuple(st["views"].items()):
+                state = st["info"].get(pid)
+                if state is None or state.get("own") or state.get("media_pending"):
+                    continue
+                state["media_pending"] = True
+                generation = state.get("media_generation", 0)
+
+                def received(value, key=pid, expected=view, revision=generation):
+                    state = st["info"].get(key)
+                    if state is None or st["views"].get(key) is not expected or state.get("media_generation", 0) != revision:
+                        return
+                    state["media_pending"] = False
+                    snapshot = media.clean_snapshot(value)
+                    previous = state.get("media")
+                    old_meta = {k: v for k, v in previous.items() if k != "bands"} if previous else None
+                    if snapshot != old_meta:
+                        previous_art = previous.get("artwork", ()) if previous else ()
+                        next_art = snapshot.get("artwork", ()) if snapshot else ()
+                        if previous_art != next_art:
+                            for item in ("media_art_icon", "media_art_for", "art_failed_for"):
+                                state.pop(item, None)
+                        if snapshot is None:
+                            state.pop("media", None)
+                        else:
+                            snapshot["bands"] = (previous.get("bands", ()) if previous else ()) if snapshot["playback"] == "playing" else ()
+                            state["media"] = snapshot
+                        if previous and previous.get("playback") == "playing" and (snapshot is None or snapshot["playback"] != "playing"):
+                            expected.page().runJavaScript(media.METER_SCRIPT)
+                        page.media_details_changed.emit()
+                    if snapshot:
+                        poll_artwork(key, expected)
+                view.page().runJavaScript(media.SNAPSHOT_SCRIPT, received)
+
+        def poll_media_levels():
+            for pid, view in tuple(st["views"].items()):
+                state = st["info"].get(pid)
+                info_media = state.get("media") if state else None
+                if not info_media or info_media["playback"] != "playing" or state.get("meter_pending"):
+                    continue
+                state["meter_pending"] = True
+                generation = state.get("media_generation", 0)
+
+                def received(value, key=pid, expected=view, revision=generation):
+                    state = st["info"].get(key)
+                    if state is None or st["views"].get(key) is not expected or state.get("media_generation", 0) != revision:
+                        return
+                    state["meter_pending"] = False
+                    info_media = state.get("media")
+                    if not info_media or info_media["playback"] != "playing":
+                        return
+                    bands = media.clean_bands(value)
+                    if bands != info_media.get("bands", ()):
+                        info_media["bands"] = bands
+                        page.media_levels_changed.emit()
+                view.page().runJavaScript(media.METER_SCRIPT, received)
+
+        def toggle_caption_media(index):
+            if not 0 <= index < len(pages.order):
+                return
+            pid = pages.order[index]
+            state = st["info"].get(pid, {}).get("media")
+            view = st["views"].get(pid)
+            if view is not None and state and state.get("can_control"):
+                view.page().runJavaScript(media.TOGGLE_SCRIPT)
+                QTimer.singleShot(200, poll_media)
+
+        page.toggle_caption_media = toggle_caption_media
+        if caption_tabs:
+            media_timer = QTimer(page)
+            media_timer.timeout.connect(poll_media)
+            media_timer.start(1000)
+            meter_timer = QTimer(page)
+            meter_timer.timeout.connect(poll_media_levels)
+            meter_timer.start(200)
 
         def open_requested_window(request, private=False):
             if not request.isUserInitiated():
@@ -2103,6 +2243,12 @@ def build(win, host, initial_url=None, restore_urls=()):
 
         def url_changed(pid, url):
             i = st["info"].setdefault(pid, {})
+            i["media_generation"] = i.get("media_generation", 0) + 1
+            previous_media = i.pop("media", None)
+            for item in ("media_pending", "meter_pending", "art_pending", "media_art_icon", "media_art_for", "art_failed_for"):
+                i.pop(item, None)
+            if previous_media:
+                page.media_details_changed.emit()
             if url.scheme() in ("http", "https"):
                 i["was_own"], i["own"] = i.get("own") or i.get("was_own"), None
                 i["session_url"] = external_address(url.toString())

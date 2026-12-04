@@ -221,6 +221,8 @@ def main(argv=None, folder=None, on_ready=None):
             QTabBar#igaCaptionTabs::tab { padding: 0 8px; height: 36px; min-width: 38px; max-width: 105px; }
             QTabBar#igaCaptionTabs::tab:selected, QTabBar#igaAddressTabs::tab:selected { background: $panel; }
             QTabBar#igaCaptionTabs::tab:hover { color: $accent; }
+            QToolButton#igaMediaButton { background: transparent; border: none; padding: 0; }
+            QToolButton#igaMediaButton:hover, QToolButton#igaMediaButton:focus { background: $border; }
             QToolButton#igaTabClose { background: #777980; color: #ffffff; border: none; border-radius: 9px; }
             QToolButton#igaTabClose:hover { background: #d84550; color: #ffffff; }
             QToolButton#igaTabClose:pressed { background: #ac2938; }
