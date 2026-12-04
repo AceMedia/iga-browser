@@ -41,8 +41,12 @@ with tempfile.TemporaryDirectory(prefix='iga-suggest-', ignore_cleanup_errors=Tr
                     QTest.keyClick(comp.popup(), Qt.Key.Key_Return)
                 else:
                     QTest.mouseClick(comp.popup().viewport(), Qt.MouseButton.LeftButton, pos=comp.popup().visualRect(index).center())
-                QTest.qWait(100)
-                assert view.agent_view().url().toString().startswith('https://example.com/first'), view.agent_view().url().toString()
+                # WebEngine navigation is asynchronous and can take longer on a busy runner.
+                for _ in range(100):
+                    if view.agent_view().url().toString().startswith('https://example.com/first'):
+                        break
+                    QTest.qWait(50)
+                assert view.agent_view().url().toString().startswith('https://example.com/first'), (view.agent_view().url().toString()[:100], field.isVisible(), comp.popup().isVisible())
                 view.open_private_tab()
                 view.key_act('address')
                 field.clear()
