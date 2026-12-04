@@ -35,6 +35,19 @@ jobs:
         run: python -m pip install ".[bundle]" "asyncssh>=2.22,<3"
       - name: Run shared tests
         run: python -m unittest discover -s tests -v
+      - name: Verify the managed Tor daemon loads its bundled libraries
+        if: runner.os == 'Linux'
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import subprocess
+          from iga_browser import tor_browser, tor_install
+
+          version, executable = tor_install.stage(Path(os.environ["RUNNER_TEMP"]) / "iga-managed-tor")
+          subprocess.run([executable, "--version"], env=tor_browser.daemon_environment(executable), check=True)
+          print(f"Verified and launched the Tor Project expert bundle {version}.")
+          PY
       - name: Build and test package
         shell: bash
         run: |

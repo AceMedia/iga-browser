@@ -7,6 +7,7 @@ import re
 from shutil import which
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -29,7 +30,25 @@ def tor_environment(port):
     return " ".join(f'"{flag}"' if " " in flag else flag for flag in proxy_flags(port))
 
 
+def daemon_environment(managed_executable=None):
+    if not sys.platform.startswith("linux"):
+        return None
+    environment = os.environ.copy()
+    if managed_executable is not None:
+        # The Tor Project Linux bundle places its shared libraries beside the daemon.
+        environment["LD_LIBRARY_PATH"] = str(Path(managed_executable).resolve().parent)
+    elif getattr(sys, "frozen", False):
+        # PyInstaller prepends its own library directory, which is for IGA only.
+        original = environment.get("LD_LIBRARY_PATH_ORIG")
+        if original is None:
+            environment.pop("LD_LIBRARY_PATH", None)
+        else:
+            environment["LD_LIBRARY_PATH"] = original
+    return environment
+
+
 def start_daemon(folder, cancelled, timeout=90, executable=None, progress=None):
+    environment = daemon_environment(executable)
     executable = executable or which("tor")
     if not executable:
         raise OSError("IGA needs the Tor daemon installed and available on PATH.")
@@ -45,7 +64,7 @@ def start_daemon(folder, cancelled, timeout=90, executable=None, progress=None):
                "--Log", "notice stdout"]
     kwargs = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                               errors="replace", **kwargs)
+                               errors="replace", env=environment, **kwargs)
     events = queue.Queue()
 
     def read_status():
