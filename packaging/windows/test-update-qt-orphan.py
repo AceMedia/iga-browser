@@ -71,6 +71,14 @@ def main():
                 time.sleep(0.2)
             result = json.loads(report.read_text(encoding='utf-8-sig'))
             if kernel.WaitForSingleObject(handle, 0) != 0:
+                subprocess.run(['powershell', '-NoProfile', '-Command',
+                    f"$p = Get-CimInstance Win32_Process -Filter 'ProcessId = {pid}'; "
+                    "$parent = if ($p) { Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $p.ParentProcessId) }; "
+                    "$children = if ($p) { @(Get-CimInstance Win32_Process -Filter ('ParentProcessId = ' + $p.ProcessId)) }; "
+                    "$gui = if ($p) { Get-Process -Id $p.ProcessId -ErrorAction SilentlyContinue }; "
+                    "$p | Select-Object ProcessId,ParentProcessId,CreationDate,ExecutablePath,CommandLine | Format-List; "
+                    "$parent | Select-Object ProcessId,CreationDate,ExecutablePath | Format-List; "
+                    "'Children: ' + @($children).Count; 'Window: ' + $gui.MainWindowHandle"], check=False)
                 raise AssertionError('The verified stale Qt helper was not closed: ' + repr(result))
             if unrelated.poll() is not None:
                 raise AssertionError('An unrelated Qt helper was terminated')
