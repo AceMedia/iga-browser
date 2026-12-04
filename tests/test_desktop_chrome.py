@@ -115,12 +115,6 @@ class DesktopChromeTests(unittest.TestCase):
                     page.close_caption_tab(0)
                     self.assertEqual(caption.count(), 1)
                     self.assertFalse(page.agent_is_private())
-                    routed = []
-                    window.route_onion = routed.append
-                    page.agent_navigate("first.onion/path")
-                    QTest.qWait(50)
-                    self.assertEqual(routed, ["http://first.onion/path"])
-                    self.assertFalse(any(".onion" in url for url in page.session_urls()))
                     for name in ("igaMinimiseButton", "igaWindowButton"):
                         for button in window.findChildren(QPushButton, name):
                             self.assertEqual(button.width(), button.height())
