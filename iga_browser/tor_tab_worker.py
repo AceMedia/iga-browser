@@ -87,22 +87,33 @@ def run(folder=None):
         last_image = QImage()
         last_frame_address = ""
 
-        def report_navigation(ok=None):
+        def report_navigation(ok=None, address=None):
             nonlocal last_status
             view = container.agent_view()
             if view is None or messages.full():
                 return
-            address = browser.external_address(view.url().toString()) or ""
+            address = address or browser.external_address(view.url().toString())
+            if not address:
+                # IGA renders local error and start documents through the same view.
+                # Those loads must not replace the status of the requested web page.
+                return
             status = {
                 "type": "navigation",
                 "address": address[:4096],
-                "title": view.title()[:256],
+                "title": view.title()[:256] if ok is not False else "Page unavailable",
                 "loading": view.page().isLoading(),
                 "ok": ok,
             }
             if status != last_status:
                 messages.put_nowait(status)
                 last_status = status
+
+        def report_result(result):
+            address = browser.external_address(result.url().toString())
+            if address and result.status() == result.LoadStatus.LoadFailedStatus:
+                report_navigation(False, address)
+            elif address and result.status() == result.LoadStatus.LoadSucceededStatus:
+                report_navigation(True, address)
 
         def capture():
             nonlocal frame_outstanding, last_image, last_frame_address
@@ -152,7 +163,7 @@ def run(folder=None):
                 view.urlChanged.connect(lambda _url: report_navigation())
                 view.titleChanged.connect(lambda _title: report_navigation())
                 view.loadStarted.connect(report_navigation)
-                view.loadFinished.connect(report_navigation)
+                view.page().loadingChanged.connect(report_result)
             for _ in range(MAX_PENDING):
                 try:
                     event = commands.get_nowait()
