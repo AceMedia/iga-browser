@@ -76,7 +76,8 @@ updates.start_install(folder, (updates.CURRENT, digest, setup.stat().st_size), r
         while ((Get-Date) -lt $deadline) {
             if (Test-Path $logPath) {
                 $log = Get-Content -Raw $logPath
-                if ($log -match "Changelog (loaded|did not load|load timed out)") { break }
+                if ($log -match "Changelog (loaded|did not load|load timed out)" -and
+                    $log -match "Restored 4 regular tabs\.") { break }
             }
             Start-Sleep -Milliseconds 250
         }
