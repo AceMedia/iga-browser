@@ -21,9 +21,10 @@ with tempfile.TemporaryDirectory(prefix='iga-devtools-test-',ignore_cleanup_erro
      page.place_devtools(where);app.processEvents();assert not dock.isFloating() and window.dockWidgetArea(dock)==area
     page.place_devtools('window');app.processEvents();assert dock.isFloating()
     page.place_devtools('bottom');app.processEvents();assert not dock.isFloating()
-    dock.close();page.open_devtools();app.processEvents()
-    dock=page.agent_view().page().devToolsPage().parent().parentWidget()
-    assert dock.objectName()=='igaDevToolsDock'
+    frontend=dock.widget().page()
+    dock.close();assert not dock.isVisible()
+    page.open_devtools();app.processEvents()
+    assert dock.isVisible() and page.agent_view().page().devToolsPage() is frontend
    except Exception as error:result.append('FAIL docking: '+repr(error));window.close();return
    js="(()=>{const s=getComputedStyle(document.body);return {bg:s.backgroundColor,colour:s.color,primary:s.getPropertyValue('--sys-color-primary').trim()}})()"
    deadline=time.monotonic()+40

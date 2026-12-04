@@ -2535,12 +2535,13 @@ def build(win, host, initial_url=None, restore_urls=()):
                     return
                 pid = pages.current
                 class ToolsDock(QDockWidget):
-                    def closeEvent(self, event):
+                    def dispose(self):
                         if docks.get(pid) is self:
                             docks.pop(pid, None)
                         if inspected.devToolsPage() is self.widget().page():
                             inspected.setDevToolsPage(None)
-                        super().closeEvent(event)
+                        self.hide()
+                        self.deleteLater()
 
                 dock = ToolsDock("IGA Developer Tools", win)
                 dock.setObjectName("igaDevToolsDock")
@@ -2549,7 +2550,8 @@ def build(win, host, initial_url=None, restore_urls=()):
                 dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetClosable |
                                  QDockWidget.DockWidgetFeature.DockWidgetMovable |
                                  QDockWidget.DockWidgetFeature.DockWidgetFloatable)
-                dock.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+                # A dismiss/reopen keeps the frontend attached. Disposing it while Chromium is
+                # still resetting the inspector can leave an immediately reopened frontend blank.
                 tools = QWebEngineView(dock)
                 tools.setPage(QWebEnginePage(inspected.profile(), tools))
                 dock.setWidget(tools)
@@ -2697,7 +2699,7 @@ def build(win, host, initial_url=None, restore_urls=()):
             tabs.blockSignals(False)
             dock = st.get("devtools_docks", {}).pop(pid, None)
             if dock is not None:
-                dock.close()
+                dock.dispose()
             else:
                 inspector = view.page().devToolsPage()
                 if inspector is not None and inspector.parent() is not None:
@@ -3330,7 +3332,7 @@ def build(win, host, initial_url=None, restore_urls=()):
 
         def shutdown_engine():
             for dock in tuple(st.get("devtools_docks", {}).values()):
-                dock.close()
+                dock.dispose()
             QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
             # Qt requires the pages, including DevTools, to release the profile before its owner is destroyed.
             for engine_page in page.findChildren(QWebEnginePage):
