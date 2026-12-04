@@ -93,14 +93,15 @@ def run(folder=None):
             if view is None or messages.full():
                 return
             address = address or browser.external_address(view.url().toString())
-            if not address:
-                # IGA renders local error and start documents through the same view.
-                # Those loads must not replace the status of the requested web page.
+            start = not address and view.title() == "Start"
+            if not address and not start:
+                # Local failure documents must not replace the requested address or its error.
                 return
+            title = "Tor" if start else view.title()[:256]
             status = {
                 "type": "navigation",
-                "address": address[:4096],
-                "title": view.title()[:256] if ok is not False else "Page unavailable",
+                "address": (address or "")[:4096],
+                "title": title if ok is not False else "Page unavailable",
                 "loading": view.page().isLoading() if ok is None else False,
                 "back": view.history().canGoBack(),
                 "forward": view.history().canGoForward(),
@@ -114,7 +115,7 @@ def run(folder=None):
             address = browser.external_address(result.url().toString())
             if address and result.status() == result.LoadStatus.LoadFailedStatus:
                 report_navigation(False, address)
-            elif address and result.status() == result.LoadStatus.LoadSucceededStatus:
+            elif result.status() == result.LoadStatus.LoadSucceededStatus:
                 report_navigation(True, address)
 
         def capture():
