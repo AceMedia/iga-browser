@@ -7,6 +7,8 @@ import re
 import shutil
 from urllib.parse import quote_plus, urlsplit
 
+from .tab_groups import TabStrip
+
 TAB = "IGA"
 START = "iga:start"                     # the address bar's name for the app's own start page
 MOST_PAGES = 4
@@ -1261,6 +1263,7 @@ def build(win, host, initial_url=None, restore_urls=()):
         st["profile"] = profile
         pages = Pages(open_first=False, limit=DESKTOP_PAGES if caption_tabs else MOST_PAGES)         # open_page() below makes the first, with its view and its tab
         st["pages"] = pages
+        groups = TabStrip()
 
         def private_profile():
             if "private_profile" not in st:
@@ -2408,10 +2411,17 @@ def build(win, host, initial_url=None, restore_urls=()):
         page.place_devtools = place_devtools
 
         def open_page(blank=False, url=None, on_load=None, release_note=False, private=False):
+            previous = pages.current
             pid, why = pages.open(extra=release_note)
             if pid is None:
                 message(why)
                 return None
+            position = pages.index(pid)
+            inherited_group = groups.membership.get(previous)
+            groups.add(pid, position)
+            if inherited_group is not None:
+                groups.move(pid, position, inherited_group)
+            pages.move(pid, groups.tabs.index(pid))
             make_view(pid, private)
             if release_note:
                 st["info"][pid]["release_note"] = True
@@ -2494,6 +2504,7 @@ def build(win, host, initial_url=None, restore_urls=()):
         def close_page(pid=None):
             pid = pages.current if pid is None else pid
             at = pages.index(pid)
+            groups.remove(pid)
             fresh = pages.close(pid)
             view = st["views"].pop(pid)
             closed = st["info"].pop(pid, {})
@@ -2519,6 +2530,7 @@ def build(win, host, initial_url=None, restore_urls=()):
             if holder is not None:
                 holder.deleteLater()
             if fresh is not None:
+                groups.add(fresh, pages.index(fresh))
                 make_view(fresh)
                 show_own(fresh, "start")
             choose(pages.current)
@@ -2541,27 +2553,69 @@ def build(win, host, initial_url=None, restore_urls=()):
 
         page.close_caption_tab = close_caption_tab
 
+        def sync_group_order():
+            current_holder = st["holders"][pages.current]
+            with QSignalBlocker(bar), QSignalBlocker(stack):
+                for destination, pid in enumerate(groups.tabs):
+                    source = pages.index(pid)
+                    if source == destination:
+                        continue
+                    holder = st["holders"][pid]
+                    pages.move(pid, destination)
+                    bar.moveTab(source, destination)
+                    stack.removeWidget(holder)
+                    stack.insertWidget(destination, holder)
+                stack.setCurrentWidget(current_holder)
+                bar.setCurrentIndex(pages.index(pages.current))
+            relayout()
+            page.caption_details_changed.emit()
+            page.session_changed.emit()
+
         def move_caption_tab(source, destination):
             if not (0 <= source < len(pages.order) and 0 <= destination < len(pages.order)):
                 return False
             if source == destination:
                 return True
             pid = pages.order[source]
-            holder = st["holders"][pid]
-            current_holder = st["holders"][pages.current]
-            pages.move(pid, destination)
-            with QSignalBlocker(bar), QSignalBlocker(stack):
-                bar.moveTab(source, destination)
-                stack.removeWidget(holder)
-                stack.insertWidget(destination, holder)
-                stack.setCurrentWidget(current_holder)
-                bar.setCurrentIndex(pages.index(pages.current))
-            relayout()
-            page.caption_details_changed.emit()
-            page.session_changed.emit()
+            destination_group = groups.membership.get(pages.order[destination])
+            groups.move(pid, destination, destination_group)
+            sync_group_order()
             return True
 
         page.move_caption_tab = move_caption_tab
+
+        def caption_groups():
+            return tuple(groups.groups.get(groups.membership.get(pid)) for pid in pages.order)
+
+        def create_caption_group(index, name, colour):
+            if not 0 <= index < len(pages.order):
+                return None
+            key = groups.create_group(pages.order[index], name, colour)
+            sync_group_order()
+            return key
+
+        def assign_caption_group(index, key):
+            if not 0 <= index < len(pages.order):
+                return
+            if key is None:
+                groups.ungroup(pages.order[index])
+            else:
+                groups.assign(pages.order[index], key)
+            sync_group_order()
+
+        def dissolve_caption_group(key):
+            groups.dissolve_group(key)
+            sync_group_order()
+
+        def rename_caption_group(key, name):
+            groups.rename_group(key, name)
+            sync_group_order()
+
+        page.caption_groups = caption_groups
+        page.create_caption_group = create_caption_group
+        page.assign_caption_group = assign_caption_group
+        page.dissolve_caption_group = dissolve_caption_group
+        page.rename_caption_group = rename_caption_group
 
         def caption_tab_actions(index):
             if not 0 <= index < len(pages.order):
