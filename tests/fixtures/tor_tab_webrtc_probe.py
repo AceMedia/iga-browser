@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from PyQt6.QtCore import QPoint, QPointF, QSettings, QTimer, Qt
 from PyQt6.QtGui import QWheelEvent
-from PyQt6.QtWidgets import QApplication, QMainWindow, QToolButton
+from PyQt6.QtWidgets import QApplication, QMainWindow
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from iga_browser import desktop, tor_tab, tor_browser
@@ -137,7 +137,7 @@ with (
                     assert window.caption_tabs.accessibleTabName(1).startswith("Tor tab")
                     assert window.active_auxiliary() == 0
                     assert regular.agent_view().url().host() != HOST
-                    buttons = {button.accessibleName(): button for button in pane.findChildren(QToolButton)}
+                    buttons = pane.navigation_buttons
                 if pane is not None and not pane.canvas.image.isNull():
                     image = pane.canvas.image
                     colour = image.pixelColor(image.width() // 2, image.height() // 2).name()
@@ -161,15 +161,18 @@ with (
                         pane.address.setText(HOME + "second")
                         pane.address.returnPressed.emit()
                         stage = 2
-                    elif stage == 2 and colour == "#2468ac" and pane.address.text() == HOME + "second":
-                        buttons["Tor back"].click()
+                    elif stage == 2 and not pane.loading and colour == "#2468ac" and pane.address.text() == HOME + "second":
+                        assert buttons["back"].isEnabled()
+                        buttons["back"].click()
                         stage = 3
-                    elif stage == 3 and colour in {"#ae4172", "#12ab56"} and pane.address.text() == HOME:
-                        buttons["Tor forward"].click()
+                    elif stage == 3 and not pane.loading and colour in {"#ae4172", "#12ab56"} and pane.address.text() == HOME:
+                        assert buttons["forward"].isEnabled()
+                        buttons["forward"].click()
                         stage = 4
-                    elif stage == 4 and colour == "#2468ac" and pane.address.text() == HOME + "second":
+                    elif stage == 4 and not pane.loading and colour == "#2468ac" and pane.address.text() == HOME + "second":
                         previous_requests = requests.count("/second")
-                        buttons["Reload Tor page"].click()
+                        assert buttons["reload"].isEnabled()
+                        buttons["reload"].click()
                         stage = 5
                     elif stage == 5 and requests.count("/second") > previous_requests:
                         proxy.shutdown()
