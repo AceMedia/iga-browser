@@ -830,7 +830,7 @@ def build_menu_bar(window, browser_view):
                 if accepted and name.strip():
                     colours = ("#ff799e", "#e5ad59", "#72c6e8", "#a68be0", "#7bc992")
                     existing = {item.key for item in group_entries if item is not None}
-                    browser_view.create_caption_group(index, name.strip(), colours[len(existing) % len(colours)])
+                    browser_view.create_caption_group(index, name.strip()[:80], colours[len(existing) % len(colours)])
             group_menu.addAction("New group…", create_group)
             available = {item.key: item for item in group_entries if item is not None}
             for key, item in available.items():
@@ -843,7 +843,7 @@ def build_menu_bar(window, browser_view):
                 def rename_group():
                     name, accepted = QInputDialog.getText(window, "Rename tab group", "Group name:", text=group.name)
                     if accepted and name.strip():
-                        browser_view.rename_caption_group(group.key, name.strip())
+                        browser_view.rename_caption_group(group.key, name.strip()[:80])
                 group_menu.addAction("Rename group…", rename_group)
                 group_menu.addAction("Remove tab from group", lambda: browser_view.assign_caption_group(index, None))
                 group_menu.addAction("Ungroup all tabs", lambda: browser_view.dissolve_caption_group(group.key))
