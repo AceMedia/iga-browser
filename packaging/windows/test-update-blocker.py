@@ -18,6 +18,7 @@ def main():
         updates.start_install(folder, (data['tag'], data['digest'], data['size']), relaunch=False)
         return
     folder, install, source = map(Path, sys.argv[1:4])
+    expected_baseline = sys.argv[4]
     setup = folder / updates.WINDOWS_SETUP
     shutil.copyfile(source, setup)
     with setup.open('rb') as data:
@@ -43,8 +44,8 @@ def main():
             raise AssertionError('The verified update was not retained for retry')
         installed = subprocess.check_output([str(install / 'runtime' / 'python.exe'), '-c',
             'from iga_browser.updates import CURRENT; print(CURRENT)'], text=True).strip()
-        if installed != 'v0.1.0-preview.30':
-            raise AssertionError('The blocked update changed the installed browser')
+        if installed != expected_baseline:
+            raise AssertionError(f'Blocked update expected {expected_baseline}, found {installed}')
         report.unlink()
     finally:
         blocker.terminate()

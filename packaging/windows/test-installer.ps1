@@ -42,7 +42,8 @@ try {
     Run-Checked "$destination/IGA.exe" "--smoke-test"
     $staging = if ($browserProfile) { $browserProfile } else { Join-Path $env:RUNNER_TEMP "IGA Staged Update" }
     New-Item -ItemType Directory -Path $staging -Force | Out-Null
-    python packaging/windows/test-update-blocker.py $staging $destination $setup
+    $previousVersion = $previousRelease.Split("/")[-1]
+    python packaging/windows/test-update-blocker.py $staging $destination $setup $previousVersion
     if ($LASTEXITCODE -ne 0) { throw "The blocked update regression test failed." }
     python packaging/windows/test-update-qt-blocker.py "$destination/runtime"
     if ($LASTEXITCODE -ne 0) { throw "The IGA Qt blocker test failed." }
@@ -77,7 +78,6 @@ sys.executable = str(install / "runtime" / "pythonw.exe")
 updates.start_install(folder, ("v" + sys.argv[5], digest, setup.stat().st_size), relaunch=sys.argv[4] == "true")
 '@
     $relaunch = if ($browserProfile) { "true" } else { "false" }
-    $previousVersion = $previousRelease.Split("/")[-1]
     $probe | & "$destination/runtime/python.exe" - $staging $destination $setup $relaunch $expectedVersion $previousVersion
     if ($LASTEXITCODE -ne 0) { throw "Could not start the staged update." }
     $resultPath = Join-Path $staging "update-result.json"
