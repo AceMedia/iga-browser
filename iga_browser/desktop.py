@@ -302,7 +302,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             QAbstractItemView#igaAddressSuggestions::item:selected { background: $border; color: $accent; }
             QMenu::separator { height: 1px; background: $border; margin: 4px 8px; }
             QMenu::item:selected, QMenuBar::item:selected { background: $panel; color: $accent; }
-            QWizard QLabel, QDialog QLabel { color: $text; }
+            QWizard QLabel, QDialog QLabel, QDialog#igaTorSettings QCheckBox { color: $text; }
             QWizard QPushButton { padding: 5px 13px; border-bottom-width: 3px; }
             QWidget#igatabs, QFrame#igapanel, QTabBar::tab { background: $panel; color: $text; }
             QTabBar::tab:selected, QPushButton:hover { background: $border; }

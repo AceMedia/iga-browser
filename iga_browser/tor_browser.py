@@ -224,8 +224,11 @@ def add_settings(window, settings, preferences, folder):
                     super().closeEvent(event)
 
         dialog = SettingsDialog(window)
+        dialog.setObjectName("igaTorSettings")
         dialog.setWindowTitle("Tor settings")
+        dialog.setMinimumWidth(400)
         layout = QVBoxLayout(dialog)
+        layout.setSpacing(8)
         if address:
             guidance = QLabel("Enable Tor and install its daemon to open the requested onion address.")
             guidance.setWordWrap(True)
