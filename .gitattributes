@@ -1,0 +1,3 @@
+tests/fixtures/tor/checksums -text
+tests/fixtures/tor/checksums.asc -text
+tests/fixtures/tor/tor-key -text
