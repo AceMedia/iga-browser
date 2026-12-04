@@ -18,6 +18,8 @@ class Site(BaseHTTPRequestHandler):
   elif self.path=='/blank':body=b'<title>Blank</title>';kind='text/html'
   else:body=html_template.replace(b'PORT',str(self.server.server_port).encode());kind='text/html'
   self.send_response(200);self.send_header('Content-Type',kind);self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
+private_mode='--private' in sys.argv
+index=1 if private_mode else 0
 result=[]
 with ThreadingHTTPServer(('127.0.0.1',0),Site) as server, tempfile.TemporaryDirectory(prefix='iga-media-test-',ignore_cleanup_errors=True) as folder:
  threading.Thread(target=server.serve_forever,daemon=True).start()
@@ -27,42 +29,49 @@ with ThreadingHTTPServer(('127.0.0.1',0),Site) as server, tempfile.TemporaryDire
   def start():
    page=window.centralWidget();view=page.agent_view()
    if view is None:QTimer.singleShot(100,start);return
+   if private_mode:
+    page.open_private_tab();view=page.agent_view()
+    assert page.agent_is_private() and view.page().profile().isOffTheRecord()
    from PyQt6.QtWebEngineCore import QWebEngineSettings
    view.page().settings().setAttribute(QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture,False)
    view.page().setAudioMuted(True);page.agent_navigate('http://127.0.0.1:%d/'%server.server_port)
    def poll():
     try:
-     values=page.caption_media();state=values[0] if values else None
+     values=page.caption_media();state=values[index] if len(values)>index else None
      if phase[0]=='waiting' and state:
       if state.get('playback')=='playing' and max(state.get('bands') or (0,))>0:seen_signal[0]=True
       art=page.caption_media_art()
-      tabs=window.caption_tabs;container=tabs.tabButton(0,QTabBar.ButtonPosition.RightSide);button=container.findChild(QToolButton,'igaMediaButton') if container else None
-      if seen_signal[0] and art and art[0] is not None and button:
+      tabs=window.caption_tabs;container=tabs.tabButton(index,QTabBar.ButtonPosition.RightSide);button=container.findChild(QToolButton,'igaMediaButton') if container else None
+      if seen_signal[0] and art and art[index] is not None and button:
        if isolation[0] is None:
         if not isolation_pending[0]:
          isolation_pending[0]=True
          view.page().runJavaScript("typeof window.__igaAudioMeter === 'undefined' && typeof window.__igaAlbumArt === 'undefined'",lambda value:isolation.__setitem__(0,bool(value)))
        elif not isolation[0]:raise AssertionError('media internals visible to the site')
        else:
-        assert tabs.tabRect(0).width()>=195 and button.accessibleName().startswith('Pause')
-        group=page.create_caption_group(0,'Audio','#72c6e8');app.processEvents()
-        assert page.agent_view() is view and page.caption_groups()[0].key==group
-        group_handle=tabs.tabButton(0,QTabBar.ButtonPosition.LeftSide)
+        assert tabs.tabRect(index).width()>=195 and button.accessibleName().startswith('Pause')
+        group=page.create_caption_group(index,'Audio','#72c6e8');app.processEvents()
+        assert page.agent_view() is view and page.caption_groups()[index].key==group
+        group_handle=tabs.tabButton(index,QTabBar.ButtonPosition.LeftSide)
         assert group_handle and group_handle.accessibleName()=='Drag group Audio'
         window.set_tab_location('left');app.processEvents()
-        side=window.findChild(QListWidget,'igaSideTabs');row=side.itemWidget(side.item(0))
+        side=window.findChild(QListWidget,'igaSideTabs');row=side.itemWidget(side.item(index))
         control=row.findChild(QToolButton,'igaMediaButton');assert control and control.accessibleName().startswith('Pause')
         phase[0]='pause';control.click()
      elif phase[0]=='pause' and state and state.get('playback')=='paused':
       assert not state.get('bands');phase[0]='navigate';page.agent_navigate('http://127.0.0.1:%d/blank'%server.server_port)
-     elif phase[0]=='navigate' and page.caption_media()==(None,) and page.caption_media_art()==(None,):
+     elif phase[0]=='navigate' and page.caption_media()[index] is None and page.caption_media_art()[index] is None:
       phase[0]='close_wait';page.agent_navigate('http://127.0.0.1:%d/'%server.server_port)
      elif phase[0]=='close_wait' and state and state.get('playback')=='playing':
       window.set_tab_location('top');app.processEvents()
-      control=window.caption_tabs.tabButton(0,QTabBar.ButtonPosition.RightSide)
+      control=window.caption_tabs.tabButton(index,QTabBar.ButtonPosition.RightSide)
       close=control.findChild(QToolButton,'igaTabClose') if control else None
       if close:phase[0]='closed';close.click()
      elif phase[0]=='closed' and page.caption_media()==(None,):
+      if private_mode:
+       assert not any('127.0.0.1' in url for url in page.session_urls())
+       history=Path(folder)/'history.json'
+       assert not history.exists() or '127.0.0.1' not in history.read_text()
       result.append('PASS media tab');window.close();return
      if time.monotonic()>deadline:result.append('FAIL timeout: '+repr((phase[0],state)));window.close();return
      QTimer.singleShot(200,poll)
