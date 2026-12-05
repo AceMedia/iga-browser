@@ -71,7 +71,7 @@ def make_proxy_extension(directory, port):
         "name": "IGA proxy API fixture",
         "version": "1.0",
         "manifest_version": 3,
-        "permissions": ["proxy", "webRequest", "webRequestAuthProvider"],
+        "permissions": ["privacy", "proxy", "webRequest", "webRequestAuthProvider"],
         "host_permissions": ["http://regular.iga.test/*"],
         "action": {"default_popup": "popup.html"},
         "background": {"service_worker": "background.js"},
@@ -83,17 +83,35 @@ def make_proxy_extension(directory, port):
             const state = {{
                 windows: typeof chrome.windows?.getCurrent === "function",
                 proxy: typeof chrome.proxy?.settings?.set === "function",
+                privacy: typeof chrome.privacy?.network?.webRTCIPHandlingPolicy?.set === "function",
                 authListener: typeof chrome.webRequest?.onAuthRequired?.addListener === "function",
             }};
             try {{
                 state.windowType = state.windows ? (await chrome.windows.getCurrent()).type : null;
+                if (state.privacy) {{
+                    const policy = chrome.privacy.network.webRTCIPHandlingPolicy;
+                    await policy.set({{value: "disable_non_proxied_udp", scope: "regular_only"}});
+                    state.privacyPolicy = (await policy.get({{incognito: false}})).value;
+                }}
                 if (state.proxy) {{
+                    const changed = new Promise(resolve => {{
+                        const listener = details => {{
+                            chrome.proxy.settings.onChange.removeListener(listener);
+                            resolve(details.value?.mode ?? null);
+                        }};
+                        chrome.proxy.settings.onChange.addListener(listener);
+                        setTimeout(() => {{
+                            chrome.proxy.settings.onChange.removeListener(listener);
+                            resolve(null);
+                        }}, 1500);
+                    }});
                     const pac = "function FindProxyForURL(url, host) {{ return host === 'regular.iga.test'"
                         + " ? 'PROXY 127.0.0.1:{port}' : 'DIRECT'; }}";
                     await chrome.proxy.settings.set({{value: {{mode: "pac_script",
                         pacScript: {{data: pac, mandatory: true}}}}, scope: "regular_only"}});
                     const settings = await chrome.proxy.settings.get({{incognito: false}});
                     state.control = settings.levelOfControl;
+                    state.proxyChange = await changed;
                 }}
             }} catch (error) {{
                 state.error = String(error);
@@ -255,8 +273,9 @@ def proxy_check(directory):
         url = f"http://regular.iga.test:{port}/enabled"
         api = results.get("proxy_api", {})
         return (
-            api == {"windows": True, "proxy": True, "authListener": True, "windowType": "normal",
-                    "control": "controlled_by_this_extension"}
+            api == {"windows": True, "proxy": True, "privacy": True, "authListener": True,
+                    "windowType": "normal", "privacyPolicy": "disable_non_proxied_udp",
+                    "control": "controlled_by_this_extension", "proxyChange": "pac_script"}
             and results.get("baseline") == results.get("private") == results.get("disabled") == "direct"
             and results.get("enabled") == "proxied"
             and hits == [(url, False), (url, True)]

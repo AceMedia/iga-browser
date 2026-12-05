@@ -369,10 +369,50 @@ index c6e28ce..c5f6fd2 100644
  
      // This member is used to keep authentication dialog controller alive until
 diff --git a/src/core/net/proxy_config_monitor.cpp b/src/core/net/proxy_config_monitor.cpp
-index d564f55..2306ed2 100644
+index d564f55..207a5ac 100644
 --- a/src/core/net/proxy_config_monitor.cpp
 +++ b/src/core/net/proxy_config_monitor.cpp
-@@ -38,6 +38,11 @@ ProxyConfigMonitor::~ProxyConfigMonitor()
+@@ -9,6 +9,16 @@
+ 
+ #include "profile_qt.h"
+ #include "proxy_config_monitor.h"
++
++#include "base/functional/bind.h"
++#include "content/public/browser/browser_context.h"
++#include "extensions/buildflags/buildflags.h"
++
++#if BUILDFLAG(ENABLE_EXTENSIONS)
++#include "base/strings/utf_string_conversions.h"
++#include "chrome/browser/extensions/api/proxy/proxy_api.h"
++#include "qtwebengine/browser/extensions/api/proxy/proxy_settings.h"
++#endif
+ #include "proxy_config_service_qt.h"
+ 
+ #include "content/public/browser/browser_task_traits.h"
+@@ -22,11 +32,20 @@
+ 
+ using content::BrowserThread;
+ 
+-ProxyConfigMonitor::ProxyConfigMonitor(PrefService *prefs)
++ProxyConfigMonitor::ProxyConfigMonitor(PrefService *prefs, content::BrowserContext *context)
++    : m_context(context)
+ {
+     DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+ 
+-    proxy_config_service_.reset(new ProxyConfigServiceQt(prefs, content::GetUIThreadTaskRunner({})));
++    base::RepeatingClosure proxyChanged;
++#if BUILDFLAG(ENABLE_EXTENSIONS)
++    if (m_context) {
++        proxyChanged = base::BindRepeating(&extensions::NotifyQtProxySettingsChanged,
++                                           base::Unretained(m_context.get()));
++    }
++#endif
++    proxy_config_service_.reset(new ProxyConfigServiceQt(
++            prefs, content::GetUIThreadTaskRunner({}), std::move(proxyChanged)));
+ 
+     proxy_config_service_->AddObserver(this);
+ }
+@@ -38,6 +57,11 @@ ProxyConfigMonitor::~ProxyConfigMonitor()
      proxy_config_service_->RemoveObserver(this);
  }
  
@@ -384,23 +424,105 @@ index d564f55..2306ed2 100644
  void ProxyConfigMonitor::AddToNetworkContextParams(
          network::mojom::NetworkContextParams *network_context_params)
  {
+@@ -49,6 +73,11 @@ void ProxyConfigMonitor::AddToNetworkContextParams(
+     poller_receiver_set_.Add(this,
+                              network_context_params->proxy_config_poller_client.InitWithNewPipeAndPassReceiver());
+ 
++#if BUILDFLAG(ENABLE_EXTENSIONS)
++    if (m_context && !m_context->IsOffTheRecord())
++        m_errorReceivers.Add(this, network_context_params->proxy_error_client.InitWithNewPipeAndPassReceiver());
++#endif
++
+     net::ProxyConfigWithAnnotation proxy_config;
+     net::ProxyConfigService::ConfigAvailability availability =
+             proxy_config_service_->GetLatestProxyConfig(&proxy_config);
+@@ -81,3 +110,26 @@ void ProxyConfigMonitor::OnLazyProxyConfigPoll()
+ {
+     proxy_config_service_->OnLazyPoll();
+ }
++
++void ProxyConfigMonitor::OnPACScriptError(int32_t lineNumber, const std::string &details)
++{
++#if BUILDFLAG(ENABLE_EXTENSIONS)
++    if (m_context && !m_context->IsOffTheRecord()) {
++        extensions::ProxyEventRouter::GetInstance()->OnPACScriptError(
++                m_context.get(), lineNumber, base::UTF8ToUTF16(details));
++    }
++#else
++    Q_UNUSED(lineNumber);
++    Q_UNUSED(details);
++#endif
++}
++
++void ProxyConfigMonitor::OnRequestMaybeFailedDueToProxySettings(int32_t netError)
++{
++#if BUILDFLAG(ENABLE_EXTENSIONS)
++    if (m_context && !m_context->IsOffTheRecord())
++        extensions::ProxyEventRouter::GetInstance()->OnProxyError(m_context.get(), netError);
++#else
++    Q_UNUSED(netError);
++#endif
++}
 diff --git a/src/core/net/proxy_config_monitor.h b/src/core/net/proxy_config_monitor.h
-index 514e892..c48950f 100644
+index 514e892..5cd9395 100644
 --- a/src/core/net/proxy_config_monitor.h
 +++ b/src/core/net/proxy_config_monitor.h
-@@ -34,6 +34,7 @@ class ProxyConfigMonitor : public net::ProxyConfigService::Observer,
+@@ -11,7 +11,9 @@
+ #define PROXY_CONFIG_MONITOR_H
+ 
+ #include <memory>
++#include <string>
+ 
++#include "base/memory/raw_ptr.h"
+ #include "mojo/public/cpp/bindings/receiver_set.h"
+ #include "mojo/public/cpp/bindings/remote_set.h"
+ #include "net/proxy_resolution/proxy_config_service.h"
+@@ -25,15 +27,22 @@ class ProxyConfigWithAnnotation;
+ class PrefService;
+ class ProxyConfigServiceQt;
+ 
++namespace content {
++class BrowserContext;
++}
++
+ // Tracks the ProxyConfig to use, and passes any updates to a NetworkContext's
+ // ProxyConfigClient. This also responds to errors related to proxy settings
+ // from the NetworkContext, and forwards them any listening Chrome extensions
+ // associated with the profile.
+ class ProxyConfigMonitor : public net::ProxyConfigService::Observer,
+-                           public network::mojom::ProxyConfigPollerClient
++                           public network::mojom::ProxyConfigPollerClient,
++                           public network::mojom::ProxyErrorClient
  {
  public:
-     explicit ProxyConfigMonitor(PrefService *prefs = nullptr);
+-    explicit ProxyConfigMonitor(PrefService *prefs = nullptr);
++    explicit ProxyConfigMonitor(PrefService *prefs = nullptr,
++                                content::BrowserContext *context = nullptr);
 +    void SetProfilePrefService(PrefService *prefs);
  
      ~ProxyConfigMonitor() override;
  
+@@ -51,9 +60,15 @@ private:
+     // network::mojom::ProxyConfigPollerClient implementation:
+     void OnLazyProxyConfigPoll() override;
+ 
++    // network::mojom::ProxyErrorClient implementation:
++    void OnPACScriptError(int32_t lineNumber, const std::string &details) override;
++    void OnRequestMaybeFailedDueToProxySettings(int32_t netError) override;
++
++    raw_ptr<content::BrowserContext> m_context;
+     std::unique_ptr<ProxyConfigServiceQt> proxy_config_service_;
+ 
+     mojo::ReceiverSet<network::mojom::ProxyConfigPollerClient> poller_receiver_set_;
++    mojo::ReceiverSet<network::mojom::ProxyErrorClient> m_errorReceivers;
+     mojo::RemoteSet<network::mojom::ProxyConfigClient> proxy_config_client_set_;
+ };
+ 
 diff --git a/src/core/net/proxy_config_service_qt.cpp b/src/core/net/proxy_config_service_qt.cpp
-index 9d43467..72c57cf 100644
+index 9d43467..fb653b4 100644
 --- a/src/core/net/proxy_config_service_qt.cpp
 +++ b/src/core/net/proxy_config_service_qt.cpp
-@@ -10,7 +10,9 @@
+@@ -10,9 +10,13 @@
  
  #include "proxy_config_service_qt.h"
  
@@ -409,14 +531,25 @@ index 9d43467..72c57cf 100644
 +#include "components/proxy_config/proxy_config_pref_names.h"
  #include "net/base/proxy_server.h"
  
++#include <utility>
++
  #include <QNetworkProxy>
-@@ -38,11 +40,24 @@ ProxyConfigServiceQt::ProxyConfigServiceQt(PrefService *prefService,
+ 
+ net::ProxyServer ProxyConfigServiceQt::fromQNetworkProxy(const QNetworkProxy &qtProxy)
+@@ -34,15 +38,31 @@ net::ProxyServer ProxyConfigServiceQt::fromQNetworkProxy(const QNetworkProxy &qt
+ }
+ 
+ ProxyConfigServiceQt::ProxyConfigServiceQt(PrefService *prefService,
+-                                           const scoped_refptr<base::SequencedTaskRunner> &taskRunner)
++                                           const scoped_refptr<base::SequencedTaskRunner> &taskRunner,
++                                           base::RepeatingClosure profileProxyChanged)
      : m_baseService(net::ProxyConfigService::CreateSystemProxyConfigService(taskRunner))
      , m_usesSystemConfiguration(false)
      , m_registeredObserver(false)
 -    , m_prefState(prefService
 -                  ? PrefProxyConfigTrackerImpl::ReadPrefConfig(prefService, &m_prefConfig)
 -                  : ProxyPrefs::CONFIG_UNSET)
++    , m_profileProxyChanged(std::move(profileProxyChanged))
  {
      DETACH_FROM_SEQUENCE(m_sequenceChecker);
 +    SetProfilePrefService(prefService);
@@ -431,14 +564,15 @@ index 9d43467..72c57cf 100644
 +        m_prefChangeRegistrar.Add(proxy_config::prefs::kProxy,
 +                base::BindRepeating(&ProxyConfigServiceQt::OnProfileProxyPrefChanged,
 +                                    base::Unretained(this)));
-+        OnProfileProxyPrefChanged();
++        m_prefState = PrefProxyConfigTrackerImpl::ReadPrefConfig(prefService, &m_prefConfig);
++        Update();
 +    } else {
 +        m_prefState = ProxyPrefs::CONFIG_UNSET;
 +    }
  }
  
  ProxyConfigServiceQt::~ProxyConfigServiceQt()
-@@ -68,6 +83,12 @@ net::ProxyConfigService::ConfigAvailability ProxyConfigServiceQt::GetLatestProxy
+@@ -68,6 +88,12 @@ net::ProxyConfigService::ConfigAvailability ProxyConfigServiceQt::GetLatestProxy
  {
      DCHECK_CALLED_ON_VALID_SEQUENCE(m_sequenceChecker);
      m_usesSystemConfiguration = QNetworkProxyFactory::usesSystemConfiguration();
@@ -451,7 +585,7 @@ index 9d43467..72c57cf 100644
      if (m_usesSystemConfiguration) {
          // Use Chromium's base service to retrieve system settings
          net::ProxyConfigWithAnnotation systemConfig;
-@@ -135,6 +156,14 @@ void ProxyConfigServiceQt::OnLazyPoll()
+@@ -135,6 +161,16 @@ void ProxyConfigServiceQt::OnLazyPoll()
      }
  }
  
@@ -461,32 +595,41 @@ index 9d43467..72c57cf 100644
 +    m_prefState = PrefProxyConfigTrackerImpl::ReadPrefConfig(
 +            m_prefChangeRegistrar.prefs(), &m_prefConfig);
 +    Update();
++    if (m_profileProxyChanged)
++        m_profileProxyChanged.Run();
 +}
 +
  // Called when the base service changed
  void ProxyConfigServiceQt::OnProxyConfigChanged(const net::ProxyConfigWithAnnotation &config, ConfigAvailability availability)
  {
 diff --git a/src/core/net/proxy_config_service_qt.h b/src/core/net/proxy_config_service_qt.h
-index b3ec0ca..d07f794 100644
+index b3ec0ca..a1d8395 100644
 --- a/src/core/net/proxy_config_service_qt.h
 +++ b/src/core/net/proxy_config_service_qt.h
-@@ -7,6 +7,7 @@
+@@ -5,8 +5,10 @@
+ #ifndef PROXY_CONFIG_SERVICE_QT_H
+ #define PROXY_CONFIG_SERVICE_QT_H
  
++#include "base/functional/callback.h"
  #include "base/observer_list.h"
  #include "base/task/sequenced_task_runner.h"
 +#include "components/prefs/pref_change_registrar.h"
  #include "net/proxy_resolution/proxy_config.h"
  #include "net/proxy_resolution/proxy_config_service.h"
  #include "net/proxy_resolution/proxy_config_with_annotation.h"
-@@ -26,6 +27,7 @@ public:
+@@ -24,8 +26,10 @@ public:
+     static net::ProxyServer fromQNetworkProxy(const QNetworkProxy &);
+ 
      explicit ProxyConfigServiceQt(PrefService *prefService,
-                                   const scoped_refptr<base::SequencedTaskRunner> &taskRunner);
+-                                  const scoped_refptr<base::SequencedTaskRunner> &taskRunner);
++                                  const scoped_refptr<base::SequencedTaskRunner> &taskRunner,
++                                  base::RepeatingClosure profileProxyChanged);
      ~ProxyConfigServiceQt() override;
 +    void SetProfilePrefService(PrefService *prefService);
  
      // ProxyConfigService implementation:
      void AddObserver(net::ProxyConfigService::Observer *observer) override;
-@@ -40,6 +42,7 @@ private:
+@@ -40,6 +44,7 @@ private:
  
      // Retrieve new proxy settings and notify observers.
      void Update();
@@ -494,34 +637,49 @@ index b3ec0ca..d07f794 100644
  
      // Makes sure that the observer registration with the base service is set up.
      void RegisterObserver();
-@@ -57,7 +60,8 @@ private:
+@@ -57,7 +62,9 @@ private:
  
      // Configuration as defined by prefs.
      net::ProxyConfigWithAnnotation m_prefConfig;
 -    ProxyPrefs::ConfigState m_prefState;
 +    ProxyPrefs::ConfigState m_prefState = ProxyPrefs::CONFIG_UNSET;
 +    PrefChangeRegistrar m_prefChangeRegistrar;
++    base::RepeatingClosure m_profileProxyChanged;
  
      SEQUENCE_CHECKER(m_sequenceChecker);
  };
+diff --git a/src/core/pref_service_adapter.cpp b/src/core/pref_service_adapter.cpp
+index 46aa19b..e7161e1 100644
+--- a/src/core/pref_service_adapter.cpp
++++ b/src/core/pref_service_adapter.cpp
+@@ -82,6 +82,7 @@ void PrefServiceAdapter::setup(const ProfileAdapter &profileAdapter)
+ 
+     auto registry = base::MakeRefCounted<PrefRegistrySimple>();
+     PrefProxyConfigTrackerImpl::RegisterPrefs(registry.get());
++    registry->RegisterStringPref(prefs::kWebRTCIPHandlingPolicy, "default");
+ 
+ #if QT_CONFIG(webengine_spellchecker)
+     // Initial spellcheck settings
 diff --git a/src/core/profile_io_data_qt.cpp b/src/core/profile_io_data_qt.cpp
-index b3c51ad..db4f0dd 100644
+index b3c51ad..45e1e84 100644
 --- a/src/core/profile_io_data_qt.cpp
 +++ b/src/core/profile_io_data_qt.cpp
-@@ -83,6 +83,13 @@ void ProfileIODataQt::initializeOnUIThread()
-     m_proxyConfigMonitor.reset(new ProxyConfigMonitor(m_profile->GetPrefs()));
- }
- 
+@@ -80,7 +80,14 @@ void ProfileIODataQt::initializeOnUIThread()
+     DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+     m_cookieDelegate = new CookieMonsterDelegateQt();
+     m_cookieDelegate->setClient(m_profile->profileAdapter()->cookieStore());
+-    m_proxyConfigMonitor.reset(new ProxyConfigMonitor(m_profile->GetPrefs()));
++    m_proxyConfigMonitor.reset(new ProxyConfigMonitor(m_profile->GetPrefs(), m_profile));
++}
++
 +void ProfileIODataQt::setProxyConfigPrefService(PrefService *prefs)
 +{
 +    DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
 +    if (m_proxyConfigMonitor)
 +        m_proxyConfigMonitor->SetProfilePrefService(prefs);
-+}
-+
+ }
+ 
  void ProfileIODataQt::clearHttpCache()
- {
-     Q_ASSERT(content::BrowserThread::CurrentlyOn(content::BrowserThread::UI));
 diff --git a/src/core/profile_io_data_qt.h b/src/core/profile_io_data_qt.h
 index 05c12c5..943bd5e 100644
 --- a/src/core/profile_io_data_qt.h
@@ -535,18 +693,43 @@ index 05c12c5..943bd5e 100644
      bool canGetCookies(const QUrl &firstPartyUrl, const QUrl &url) const;
  
 diff --git a/src/core/profile_qt.cpp b/src/core/profile_qt.cpp
-index c0fdad2..2300aa7 100644
+index c0fdad2..5e77f48 100644
 --- a/src/core/profile_qt.cpp
 +++ b/src/core/profile_qt.cpp
-@@ -36,6 +36,7 @@
+@@ -18,6 +18,8 @@
+ #include "web_engine_library_info.h"
+ 
+ #include "base/base_paths.h"
++#include "base/command_line.h"
++#include "base/functional/bind.h"
+ #include "base/path_service.h"
+ #include "base/files/file_util.h"
+ #include "base/task/thread_pool.h"
+@@ -26,18 +28,22 @@
+ #include "components/prefs/pref_service.h"
+ #include "components/user_prefs/user_prefs.h"
+ #include "components/profile_metrics/browser_profile_type.h"
++#include "content/browser/web_contents/web_contents_impl.h"
+ #include "content/public/browser/browser_thread.h"
++#include "content/public/common/content_switches.h"
+ #include "chrome/browser/push_messaging/push_messaging_app_identifier.h"
+ #include "chrome/browser/push_messaging/push_messaging_service_factory.h"
+ #include "chrome/browser/push_messaging/push_messaging_service_impl.h"
++#include "chrome/common/pref_names.h"
+ 
+ #if BUILDFLAG(ENABLE_EXTENSIONS)
+-#include "base/command_line.h"
  #include "components/guest_view/browser/guest_view_manager.h"
  #include "extensions/browser/extension_pref_value_map_factory.h"
  #include "extensions/browser/extension_prefs.h"
 +#include "extensions/browser/extension_pref_store.h"
  #include "extensions/browser/extension_prefs_factory.h"
  #include "extensions/browser/extensions_browser_client.h"
++#include "qtwebengine/browser/extensions/api/proxy/proxy_settings.h"
  
-@@ -67,6 +68,11 @@ ProfileQt::ProfileQt(ProfileAdapter *profileAdapter)
+ #include "extensions/extension_manager.h"
+ #include "extensions/extension_system_qt.h"
+@@ -67,6 +73,11 @@ ProfileQt::ProfileQt(ProfileAdapter *profileAdapter)
      BrowserContextDependencyManager::GetInstance()->MarkBrowserContextLive(this);
  
  #if BUILDFLAG(ENABLE_EXTENSIONS)
@@ -558,15 +741,66 @@ index c0fdad2..2300aa7 100644
      static_cast<extensions::ExtensionSystemQt*>(extensions::ExtensionSystem::Get(this))->InitForRegularProfile(true);
  #endif
  
-@@ -231,6 +237,7 @@ void ProfileQt::setupPrefService()
+@@ -76,6 +87,7 @@ ProfileQt::ProfileQt(ProfileAdapter *profileAdapter)
+ ProfileQt::~ProfileQt()
+ {
+     DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
++    m_webRtcPreferenceObserver.Reset();
+     m_prefServiceAdapter.commit();
+     BrowserContextDependencyManager::GetInstance()->DestroyBrowserContextServices(this);
+     // Remembering push subscriptions and not persisting notification permissions would
+@@ -107,6 +119,33 @@ bool ProfileQt::IsNewProfile() const
+     return GetPrefs()->GetInitializationStatus() == PrefService::INITIALIZATION_STATUS_CREATED_NEW_PREF_STORE;
+ }
+ 
++blink::mojom::WebRtcIpHandlingPolicy ProfileQt::webRtcIpHandlingPolicy(bool publicInterfacesOnly) const
++{
++    const auto *commandLine = base::CommandLine::ForCurrentProcess();
++    if (commandLine->HasSwitch(switches::kForceWebRtcIPHandlingPolicy)) {
++        return blink::ToWebRTCIPHandlingPolicy(
++                commandLine->GetSwitchValueASCII(switches::kForceWebRtcIPHandlingPolicy));
++    }
++    const auto *policy = GetPrefs()->FindPreference(prefs::kWebRTCIPHandlingPolicy);
++    if (policy && policy->IsExtensionControlled())
++        return blink::ToWebRTCIPHandlingPolicy(policy->GetValue()->GetString());
++    return publicInterfacesOnly ? blink::mojom::WebRtcIpHandlingPolicy::kDefaultPublicInterfaceOnly
++                                : blink::mojom::WebRtcIpHandlingPolicy::kDefault;
++}
++
++void ProfileQt::updateWebRtcIpHandlingPolicy()
++{
++#if QT_CONFIG(webengine_webrtc)
++    for (auto *contents : content::WebContentsImpl::GetAllWebContents()) {
++        if (contents->GetBrowserContext() == this)
++            contents->OnWebPreferencesChanged();
++    }
++#endif
++#if BUILDFLAG(ENABLE_EXTENSIONS)
++    extensions::NotifyQtWebRtcSettingsChanged(this);
++#endif
++}
++
+ base::FilePath ProfileQt::GetPath()
+ {
+     return toFilePath(m_profileAdapter->dataPath());
+@@ -231,11 +270,16 @@ void ProfileQt::setupPrefService()
      // Remove previous handler before we set a new one or we will assert
      // TODO: Remove in Qt6
      if (recreation) {
++        m_webRtcPreferenceObserver.Reset();
 +        m_profileIOData->setProxyConfigPrefService(nullptr);
          user_prefs::UserPrefs::Remove(this);
          m_prefServiceAdapter.commit();
      }
-@@ -250,8 +257,15 @@ void ProfileQt::setupPrefService()
+     m_prefServiceAdapter.setup(*m_profileAdapter);
+     user_prefs::UserPrefs::Set(this, m_prefServiceAdapter.prefService());
++    m_webRtcPreferenceObserver.Init(GetPrefs());
++    m_webRtcPreferenceObserver.Add(prefs::kWebRTCIPHandlingPolicy,
++            base::BindRepeating(&ProfileQt::updateWebRtcIpHandlingPolicy, base::Unretained(this)));
+ 
+ #if BUILDFLAG(ENABLE_EXTENSIONS)
+     if (recreation) {
+@@ -250,8 +294,15 @@ void ProfileQt::setupPrefService()
              client->AreExtensionsDisabled(*base::CommandLine::ForCurrentProcess(), this),
              prefsObservers);
          extensions::ExtensionPrefsFactory::GetInstance()->SetInstanceForTesting(this, std::move(extensionPrefs));
@@ -582,3 +816,141 @@ index c0fdad2..2300aa7 100644
  }
  
  void ProfileQt::setupStoragePath()
+diff --git a/src/core/profile_qt.h b/src/core/profile_qt.h
+index bc8007a..31ad9c2 100644
+--- a/src/core/profile_qt.h
++++ b/src/core/profile_qt.h
+@@ -7,8 +7,10 @@
+ 
+ #include "chrome/browser/profiles/profile.h"
+ #include "components/embedder_support/user_agent_utils.h"
++#include "components/prefs/pref_change_registrar.h"
+ #include "extensions/buildflags/buildflags.h"
+ #include "pref_service_adapter.h"
++#include "third_party/blink/public/common/peerconnection/webrtc_ip_handling_policy.h"
+ 
+ class PrefService;
+ 
+@@ -55,6 +57,7 @@ public:
+     PrefService *GetPrefs() override;
+     const PrefService *GetPrefs() const override;
+     bool IsNewProfile() const override;
++    blink::mojom::WebRtcIpHandlingPolicy webRtcIpHandlingPolicy(bool publicInterfacesOnly) const;
+ 
+     void DoFinalInit();
+     ProfileAdapter *profileAdapter() { return m_profileAdapter; }
+@@ -80,6 +83,8 @@ public:
+ #endif
+ 
+ private:
++    void updateWebRtcIpHandlingPolicy();
++
+     std::unique_ptr<BrowsingDataRemoverDelegateQt> m_removerDelegate;
+     std::unique_ptr<PermissionManagerQt> m_permissionManager;
+     std::unique_ptr<SSLHostStateDelegateQt> m_sslHostStateDelegate;
+@@ -87,6 +92,7 @@ private:
+     std::unique_ptr<content::PlatformNotificationService> m_platformNotificationService;
+     ProfileAdapter *m_profileAdapter;
+     PrefServiceAdapter m_prefServiceAdapter;
++    PrefChangeRegistrar m_webRtcPreferenceObserver;
+     blink::UserAgentMetadata m_userAgentMetadata;
+ 
+     friend class ProfileAdapter;
+diff --git a/src/core/web_contents_adapter.cpp b/src/core/web_contents_adapter.cpp
+index 71e2fad..feda2e4 100644
+--- a/src/core/web_contents_adapter.cpp
++++ b/src/core/web_contents_adapter.cpp
+@@ -534,16 +534,9 @@ void WebContentsAdapter::initializeRenderPrefs()
+     rendererPrefs->user_agent_override.ua_metadata_override = profile()->userAgentMetadata();
+     rendererPrefs->accept_languages = m_profileAdapter->httpAcceptLanguageWithoutQualities().toStdString();
+ #if QT_CONFIG(webengine_webrtc)
+-    base::CommandLine* commandLine = base::CommandLine::ForCurrentProcess();
+-    if (commandLine->HasSwitch(switches::kForceWebRtcIPHandlingPolicy))
+-        rendererPrefs->webrtc_ip_handling_policy =
+-                blink::ToWebRTCIPHandlingPolicy(commandLine->GetSwitchValueASCII(switches::kForceWebRtcIPHandlingPolicy));
+-    else
+-        rendererPrefs->webrtc_ip_handling_policy =
+-                m_adapterClient->webEngineSettings()->testAttribute(
+-                        QWebEngineSettings::WebRTCPublicInterfacesOnly)
+-                ? blink::mojom::WebRtcIpHandlingPolicy::kDefaultPublicInterfaceOnly
+-                : blink::mojom::WebRtcIpHandlingPolicy::kDefault;
++    rendererPrefs->webrtc_ip_handling_policy = profile()->webRtcIpHandlingPolicy(
++            m_adapterClient->webEngineSettings()->testAttribute(
++                    QWebEngineSettings::WebRTCPublicInterfacesOnly));
+ #endif
+     rendererPrefs->can_accept_load_drops = m_adapterClient->webEngineSettings()->testAttribute(QWebEngineSettings::NavigateOnDropEnabled);
+ 
+diff --git a/src/core/web_engine_settings.cpp b/src/core/web_engine_settings.cpp
+index 95121c4..3f8cfd6 100644
+--- a/src/core/web_engine_settings.cpp
++++ b/src/core/web_engine_settings.cpp
+@@ -5,6 +5,7 @@
+ #include "web_engine_settings.h"
+ 
+ #include "web_contents_adapter.h"
++#include "profile_qt.h"
+ #include "web_engine_context.h"
+ #include "type_conversion.h"
+ 
+@@ -92,8 +93,7 @@ void WebEngineSettings::overrideWebPreferences(content::WebContents *webContents
+     if (webPreferences.isNull())
+         webPreferences.reset(new blink::web_pref::WebPreferences(*prefs));
+ 
+-    if (webContents
+-            && applySettingsToRendererPreferences(webContents->GetMutableRendererPrefs())) {
++    if (webContents && applySettingsToRendererPreferences(webContents)) {
+         webContents->SyncRendererPrefs();
+     }
+ }
+@@ -345,7 +345,7 @@ void WebEngineSettings::doApply()
+     Q_ASSERT(m_adapter);
+     m_adapter->updateWebPreferences(*webPreferences.data());
+ 
+-    if (applySettingsToRendererPreferences(m_adapter->webContents()->GetMutableRendererPrefs()))
++    if (applySettingsToRendererPreferences(m_adapter->webContents()))
+         m_adapter->webContents()->SyncRendererPrefs();
+ }
+ 
+@@ -463,21 +463,18 @@ void WebEngineSettings::applySettingsToWebPreferences(blink::web_pref::WebPrefer
+     }
+ }
+ 
+-bool WebEngineSettings::applySettingsToRendererPreferences(blink::RendererPreferences *prefs)
++bool WebEngineSettings::applySettingsToRendererPreferences(content::WebContents *webContents)
+ {
++    auto *prefs = webContents->GetMutableRendererPrefs();
+     bool changed = false;
+     prefs->uses_platform_autofill = false;
+ #if QT_CONFIG(webengine_webrtc)
+-    if (!base::CommandLine::ForCurrentProcess()->HasSwitch(switches::kForceWebRtcIPHandlingPolicy)) {
+-        auto webrtc_ip_handling_policy =
+-                blink::ToWebRTCIPHandlingPolicy(
+-                    testAttribute(QWebEngineSettings::WebRTCPublicInterfacesOnly)
+-                    ? blink::kWebRTCIPHandlingDefaultPublicInterfaceOnly
+-                    : blink::kWebRTCIPHandlingDefault);
+-        if (prefs->webrtc_ip_handling_policy != webrtc_ip_handling_policy) {
+-            prefs->webrtc_ip_handling_policy = webrtc_ip_handling_policy;
+-            changed = true;
+-        }
++    auto *profile = static_cast<ProfileQt *>(webContents->GetBrowserContext());
++    const auto policy = profile->webRtcIpHandlingPolicy(
++            testAttribute(QWebEngineSettings::WebRTCPublicInterfacesOnly));
++    if (prefs->webrtc_ip_handling_policy != policy) {
++        prefs->webrtc_ip_handling_policy = policy;
++        changed = true;
+     }
+ #endif
+     bool canNavigateOnDrop = testAttribute(QWebEngineSettings::NavigateOnDropEnabled);
+diff --git a/src/core/web_engine_settings.h b/src/core/web_engine_settings.h
+index 1f816e3..d21e806 100644
+--- a/src/core/web_engine_settings.h
++++ b/src/core/web_engine_settings.h
+@@ -81,7 +81,7 @@ private:
+     void initDefaults();
+     void doApply();
+     void applySettingsToWebPreferences(blink::web_pref::WebPreferences *);
+-    bool applySettingsToRendererPreferences(blink::RendererPreferences *);
++    bool applySettingsToRendererPreferences(content::WebContents *);
+     void setWebContentsAdapter(WebContentsAdapter *adapter) { m_adapter = adapter; }
+ 
+     WebContentsAdapter* m_adapter;

@@ -22,19 +22,21 @@ candidate awaiting compilation and runtime validation.
 - Chromium’s proxy setting uses its existing configuration parser and
   extension preference store for `get`, `set` and `clear`. The binding
   checks the extension’s proxy permission and limits changes to its
-  regular profile.
+  regular profile. The profile reports effective setting changes to its
+  permitted listeners and forwards proxy errors from its network contexts.
+- The WebRTC IP handling setting reaches live renderers in the same profile.
+  A policy set on the command line takes precedence.
 
 In a clean Qt WebEngine checkout at the pinned tag, apply
 `qt-6.11.0-extension-network.patch` from its root and
-`qt-chromium-140-extension-permissions.patch` from `src/3rdparty/chromium`.
+`qt-chromium-140-extension-apis.patch` from `src/3rdparty/chromium`.
 Use `git apply --check` before applying each patch. Follow the
 [Qt WebEngine build requirements](https://doc.qt.io/qt-6.11/qtwebengine-platform-notes.html)
 and use a matching Qt runtime and PyQt binding in an isolated Windows build.
 
 Optional permission requests still need an IGA consent prompt, and permission
-removal needs Chromium’s permission updater. NordVPN still needs proxy change
-and error events, the WebRTC privacy setting, and the browser window, tab and
-sign-in APIs used by the vendor package.
+removal needs Chromium’s permission updater. NordVPN still needs the browser
+window, tab and sign-in APIs used by the vendor package.
 
 Before enabling either extension in a release, run the loopback checks described
 in [CONTRIBUTING.md](../../CONTRIBUTING.md) and verify the unmodified vendor

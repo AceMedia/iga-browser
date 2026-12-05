@@ -47,7 +47,7 @@ index 0000000..a9734dd
 +
 +#endif  // CHROME_BROWSER_EXTENSIONS_PREF_TRANSFORMER_INTERFACE_H_
 diff --git a/qtwebengine/browser/extensions/api/BUILD.gn b/qtwebengine/browser/extensions/api/BUILD.gn
-index 1b1849c..bd350cb 100644
+index 1b1849c..d17c4d0 100644
 --- a/qtwebengine/browser/extensions/api/BUILD.gn
 +++ b/qtwebengine/browser/extensions/api/BUILD.gn
 @@ -56,6 +56,8 @@ function_registration("api_registration") {
@@ -59,7 +59,7 @@ index 1b1849c..bd350cb 100644
      ":resources_private",
      ":tabs",
      ":webrtc_desktop_capture_private",
-@@ -65,3 +67,40 @@ function_registration("api_registration") {
+@@ -65,3 +67,42 @@ function_registration("api_registration") {
      "//skia"
    ]
  }
@@ -91,6 +91,8 @@ index 1b1849c..bd350cb 100644
 +  ]
 +  deps = [
 +    "//base",
++    "//chrome/browser/extensions/api/proxy",
++    "//chrome/common:constants",
 +    "//components/prefs",
 +    "//components/proxy_config",
 +    "//content/public/browser",
@@ -690,28 +692,34 @@ index 0000000..4680abd
 +#endif  // QTWEBENGINE_BROWSER_EXTENSIONS_API_PERMISSIONS_PERMISSIONS_API_HELPERS_H_
 diff --git a/qtwebengine/browser/extensions/api/proxy/proxy_settings.cc b/qtwebengine/browser/extensions/api/proxy/proxy_settings.cc
 new file mode 100644
-index 0000000..d4d3331
+index 0000000..33b1190
 --- /dev/null
 +++ b/qtwebengine/browser/extensions/api/proxy/proxy_settings.cc
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,270 @@
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +#include "qtwebengine/browser/extensions/api/proxy/proxy_settings.h"
 +
++#include <memory>
 +#include <optional>
 +#include <string>
 +#include <utility>
 +
++#include "base/command_line.h"
 +#include "base/values.h"
 +#include "chrome/browser/extensions/api/proxy/proxy_pref_transformer.h"
++#include "chrome/common/pref_names.h"
 +#include "components/prefs/pref_service.h"
 +#include "components/proxy_config/proxy_config_pref_names.h"
 +#include "content/public/browser/browser_context.h"
++#include "content/public/common/content_switches.h"
++#include "extensions/browser/event_router.h"
 +#include "extensions/browser/extension_function.h"
 +#include "extensions/browser/extension_function_registry.h"
 +#include "extensions/browser/extension_prefs.h"
 +#include "extensions/browser/extension_prefs_helper.h"
++#include "extensions/browser/extension_registry.h"
 +#include "extensions/common/api/types.h"
 +#include "extensions/common/extension.h"
 +#include "extensions/common/permissions/permissions_data.h"
@@ -721,6 +729,78 @@ index 0000000..d4d3331
 +
 +using api::types::ChromeSettingScope;
 +using proxy_config::prefs::kProxy;
++
++struct Setting {
++  const char* pref_key;
++  mojom::APIPermissionID permission;
++  const char* event_name;
++};
++
++constexpr Setting kProxySetting = {
++    kProxy, mojom::APIPermissionID::kProxy,
++    "types.ChromeSetting.proxy.onChange"};
++constexpr Setting kWebRtcSetting = {
++    prefs::kWebRTCIPHandlingPolicy, mojom::APIPermissionID::kPrivacy,
++    "types.ChromeSetting.webRTCIPHandlingPolicy.onChange"};
++
++const Setting* FindSetting(const std::string& name) {
++  if (name == kProxy)
++    return &kProxySetting;
++  if (name == "webRTCIPHandlingPolicy")
++    return &kWebRtcSetting;
++  return nullptr;
++}
++
++bool HasForcedWebRtcPolicy(const Setting& setting) {
++  return &setting == &kWebRtcSetting &&
++         base::CommandLine::ForCurrentProcess()->HasSwitch(
++             switches::kForceWebRtcIPHandlingPolicy);
++}
++
++std::optional<base::Value> GetValue(const Setting& setting,
++                                   const PrefService::Preference& pref) {
++  if (&setting == &kProxySetting) {
++    ProxyPrefTransformer transformer;
++    return transformer.BrowserToExtensionPref(*pref.GetValue(), false);
++  }
++  if (HasForcedWebRtcPolicy(setting)) {
++    return base::Value(base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
++        switches::kForceWebRtcIPHandlingPolicy));
++  }
++  return pref.GetValue()->Clone();
++}
++
++std::optional<base::Value> ToPreference(const Setting& setting,
++                                        const base::Value& value,
++                                        std::string& error, bool& bad_message) {
++  if (&setting == &kProxySetting) {
++    ProxyPrefTransformer transformer;
++    return transformer.ExtensionToBrowserPref(value, error, bad_message);
++  }
++  if (const auto* policy = value.GetIfString(); policy &&
++      (*policy == "default" || *policy == "default_public_and_private_interfaces" ||
++       *policy == "default_public_interface_only" ||
++       *policy == "disable_non_proxied_udp")) {
++    return value.Clone();
++  }
++  error = "Unknown WebRTC IP handling policy.";
++  return std::nullopt;
++}
++
++const char* GetLevelOfControl(const Setting& setting,
++                              const PrefService::Preference& pref,
++                              ExtensionPrefsHelper* prefs,
++                              const ExtensionId& extension_id) {
++  if (!pref.IsExtensionModifiable() || HasForcedWebRtcPolicy(setting)) {
++    return "not_controllable";
++  }
++  if (prefs->DoesExtensionControlPref(extension_id, setting.pref_key, nullptr)) {
++    return "controlled_by_this_extension";
++  }
++  return prefs->CanExtensionControlPref(extension_id, setting.pref_key, false)
++             ? "controllable_by_this_extension"
++             : "controlled_by_other_extensions";
++}
 +
 +std::optional<ChromeSettingScope> GetScope(const base::Value::Dict& details) {
 +  const std::string* scope = details.FindString("scope");
@@ -733,22 +813,22 @@ index 0000000..d4d3331
 +  return std::nullopt;
 +}
 +
-+class QtProxySettingFunction : public ExtensionFunction {
++class QtProfileSettingFunction : public ExtensionFunction {
 + protected:
-+  bool CanAccessProxy() {
++  bool CanAccess(const Setting& setting) {
 +    return extension() && !browser_context()->IsOffTheRecord() &&
 +           extension()->permissions_data()->HasAPIPermission(
-+               mojom::APIPermissionID::kProxy);
++               setting.permission);
 +  }
 +
-+  const PrefService::Preference* GetPreference() {
++  const PrefService::Preference* GetPreference(const Setting& setting) {
 +    return ExtensionPrefs::Get(browser_context())
 +        ->pref_service()
-+        ->FindPreference(kProxy);
++        ->FindPreference(setting.pref_key);
 +  }
 +};
 +
-+class QtProxySettingGetFunction : public QtProxySettingFunction {
++class QtProfileSettingGetFunction : public QtProfileSettingFunction {
 + public:
 +  DECLARE_EXTENSION_FUNCTION("types.ChromeSetting.get", TYPES_CHROMESETTING_GET)
 +
@@ -756,39 +836,29 @@ index 0000000..d4d3331
 +  ResponseAction Run() override {
 +    EXTENSION_FUNCTION_VALIDATE(args().size() == 2 && args()[0].is_string() &&
 +                                args()[1].is_dict());
-+    if (args()[0].GetString() != kProxy || !CanAccessProxy()) {
++    const Setting* setting = FindSetting(args()[0].GetString());
++    if (!setting || !CanAccess(*setting)) {
 +      return RespondNow(Error("This extension cannot read the setting."));
 +    }
 +    if (args()[1].GetDict().FindBool("incognito").value_or(false)) {
-+      return RespondNow(Error("Proxy settings are scoped to regular tabs."));
++      return RespondNow(Error("Extension settings are scoped to regular tabs."));
 +    }
 +
-+    const auto* pref = GetPreference();
-+    ProxyPrefTransformer transformer;
-+    auto value = transformer.BrowserToExtensionPref(*pref->GetValue(), false);
++    const auto* pref = GetPreference(*setting);
++    auto value = GetValue(*setting, *pref);
 +    if (!value) {
-+      return RespondNow(Error("The proxy setting could not be read."));
++      return RespondNow(Error("The profile setting could not be read."));
 +    }
 +
 +    auto* prefs = ExtensionPrefsHelper::Get(browser_context());
-+    const char* level = "not_controllable";
-+    if (pref->IsExtensionModifiable()) {
-+      if (prefs->DoesExtensionControlPref(extension_id(), kProxy, nullptr)) {
-+        level = "controlled_by_this_extension";
-+      } else if (prefs->CanExtensionControlPref(extension_id(), kProxy, false)) {
-+        level = "controllable_by_this_extension";
-+      } else {
-+        level = "controlled_by_other_extensions";
-+      }
-+    }
 +    base::Value::Dict result;
 +    result.Set("value", std::move(*value));
-+    result.Set("levelOfControl", level);
++    result.Set("levelOfControl", GetLevelOfControl(*setting, *pref, prefs, extension_id()));
 +    return RespondNow(WithArguments(std::move(result)));
 +  }
 +};
 +
-+class QtProxySettingSetFunction : public QtProxySettingFunction {
++class QtProfileSettingSetFunction : public QtProfileSettingFunction {
 + public:
 +  DECLARE_EXTENSION_FUNCTION("types.ChromeSetting.set", TYPES_CHROMESETTING_SET)
 +
@@ -796,32 +866,32 @@ index 0000000..d4d3331
 +  ResponseAction Run() override {
 +    EXTENSION_FUNCTION_VALIDATE(args().size() == 2 && args()[0].is_string() &&
 +                                args()[1].is_dict());
-+    if (args()[0].GetString() != kProxy || !CanAccessProxy() ||
-+        !GetPreference()->IsExtensionModifiable()) {
++    const Setting* setting = FindSetting(args()[0].GetString());
++    if (!setting || !CanAccess(*setting) || HasForcedWebRtcPolicy(*setting) ||
++        !GetPreference(*setting)->IsExtensionModifiable()) {
 +      return RespondNow(Error("This extension cannot change the setting."));
 +    }
 +    const auto& details = args()[1].GetDict();
 +    const auto scope = GetScope(details);
 +    if (!scope) {
-+      return RespondNow(Error("Proxy settings are scoped to regular tabs."));
++      return RespondNow(Error("Extension settings are scoped to regular tabs."));
 +    }
 +    const base::Value* value = details.Find("value");
 +    EXTENSION_FUNCTION_VALIDATE(value);
-+    ProxyPrefTransformer transformer;
 +    std::string error;
 +    bool bad_message = false;
-+    auto pref = transformer.ExtensionToBrowserPref(*value, error, bad_message);
++    auto pref = ToPreference(*setting, *value, error, bad_message);
 +    EXTENSION_FUNCTION_VALIDATE(!bad_message);
 +    if (!pref) {
 +      return RespondNow(Error(error));
 +    }
 +    ExtensionPrefsHelper::Get(browser_context())->SetExtensionControlledPref(
-+        extension_id(), kProxy, *scope, std::move(*pref));
++        extension_id(), setting->pref_key, *scope, std::move(*pref));
 +    return RespondNow(NoArguments());
 +  }
 +};
 +
-+class QtProxySettingClearFunction : public QtProxySettingFunction {
++class QtProfileSettingClearFunction : public QtProfileSettingFunction {
 + public:
 +  DECLARE_EXTENSION_FUNCTION("types.ChromeSetting.clear",
 +                             TYPES_CHROMESETTING_CLEAR)
@@ -830,45 +900,95 @@ index 0000000..d4d3331
 +  ResponseAction Run() override {
 +    EXTENSION_FUNCTION_VALIDATE(args().size() == 2 && args()[0].is_string() &&
 +                                args()[1].is_dict());
-+    if (args()[0].GetString() != kProxy || !CanAccessProxy()) {
++    const Setting* setting = FindSetting(args()[0].GetString());
++    if (!setting || !CanAccess(*setting)) {
 +      return RespondNow(Error("This extension cannot clear the setting."));
 +    }
 +    const auto scope = GetScope(args()[1].GetDict());
 +    if (!scope) {
-+      return RespondNow(Error("Proxy settings are scoped to regular tabs."));
++      return RespondNow(Error("Extension settings are scoped to regular tabs."));
 +    }
 +    ExtensionPrefsHelper::Get(browser_context())->RemoveExtensionControlledPref(
-+        extension_id(), kProxy, *scope);
++        extension_id(), setting->pref_key, *scope);
 +    return RespondNow(NoArguments());
 +  }
 +};
 +
++void NotifySettingsChanged(content::BrowserContext* context, const Setting& setting) {
++  if (!context || context->IsOffTheRecord()) {
++    return;
++  }
++  const auto& enabled = ExtensionRegistry::Get(context)->enabled_extensions();
++  if (enabled.empty()) {
++    return;
++  }
++  auto* router = EventRouter::Get(context);
++  if (!router || !router->HasEventListener(setting.event_name)) {
++    return;
++  }
++  auto* prefs = ExtensionPrefsHelper::Get(context);
++  const auto* pref = prefs->prefs()->pref_service()->FindPreference(setting.pref_key);
++  auto value = GetValue(setting, *pref);
++  if (!value) {
++    return;
++  }
++  for (const auto& extension : enabled) {
++    if (!extension->permissions_data()->HasAPIPermission(setting.permission) ||
++        !router->ExtensionHasEventListener(extension->id(), setting.event_name)) {
++      continue;
++    }
++    base::Value::Dict details;
++    details.Set("value", value->Clone());
++    details.Set("levelOfControl", GetLevelOfControl(setting, *pref, prefs, extension->id()));
++    base::Value::List arguments;
++    arguments.Append(std::move(details));
++    router->DispatchEventToExtension(
++        extension->id(), std::make_unique<Event>(
++                             events::TYPES_CHROME_SETTING_ON_CHANGE,
++                             setting.event_name, std::move(arguments), context));
++  }
++}
++
 +}  // namespace
 +
 +void RegisterQtProxySettings(ExtensionFunctionRegistry* registry) {
-+  registry->RegisterFunction<QtProxySettingGetFunction>();
-+  registry->RegisterFunction<QtProxySettingSetFunction>();
-+  registry->RegisterFunction<QtProxySettingClearFunction>();
++  registry->RegisterFunction<QtProfileSettingGetFunction>();
++  registry->RegisterFunction<QtProfileSettingSetFunction>();
++  registry->RegisterFunction<QtProfileSettingClearFunction>();
++}
++
++void NotifyQtProxySettingsChanged(content::BrowserContext* context) {
++  NotifySettingsChanged(context, kProxySetting);
++}
++
++void NotifyQtWebRtcSettingsChanged(content::BrowserContext* context) {
++  NotifySettingsChanged(context, kWebRtcSetting);
 +}
 +
 +}  // namespace extensions
 diff --git a/qtwebengine/browser/extensions/api/proxy/proxy_settings.h b/qtwebengine/browser/extensions/api/proxy/proxy_settings.h
 new file mode 100644
-index 0000000..853dc46
+index 0000000..9052718
 --- /dev/null
 +++ b/qtwebengine/browser/extensions/api/proxy/proxy_settings.h
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,21 @@
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +#ifndef QTWEBENGINE_BROWSER_EXTENSIONS_API_PROXY_SETTINGS_H_
 +#define QTWEBENGINE_BROWSER_EXTENSIONS_API_PROXY_SETTINGS_H_
 +
++namespace content {
++class BrowserContext;
++}
++
 +namespace extensions {
 +
 +class ExtensionFunctionRegistry;
 +
 +void RegisterQtProxySettings(ExtensionFunctionRegistry* registry);
++void NotifyQtProxySettingsChanged(content::BrowserContext* context);
++void NotifyQtWebRtcSettingsChanged(content::BrowserContext* context);
 +
 +}  // namespace extensions
 +
@@ -976,6 +1096,50 @@ index 0000000..592e43e
 +        }
 +      }
 +    ]
++  }
++]
+diff --git a/qtwebengine/common/extensions/api/privacy.json b/qtwebengine/common/extensions/api/privacy.json
+new file mode 100644
+index 0000000..7e9cb9a
+--- /dev/null
++++ b/qtwebengine/common/extensions/api/privacy.json
+@@ -0,0 +1,38 @@
++// Based on Chromium's Chrome privacy API.
++// Copyright 2012 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++[
++  {
++    "namespace": "privacy",
++    "description": "Controls the profile's WebRTC privacy setting.",
++    "types": [
++      {
++        "id": "IPHandlingPolicy",
++        "type": "string",
++        "description": "Controls the interfaces and transports that WebRTC may use.",
++        "enum": [
++          "default",
++          "default_public_and_private_interfaces",
++          "default_public_interface_only",
++          "disable_non_proxied_udp"
++        ]
++      }
++    ],
++    "properties": {
++      "network": {
++        "type": "object",
++        "value": {},
++        "description": "Privacy settings for the profile's network connections.",
++        "properties": {
++          "webRTCIPHandlingPolicy": {
++            "$ref": "types.ChromeSetting",
++            "description": "The IP handling policy sent to WebRTC renderers.",
++            "value": ["webRTCIPHandlingPolicy", {"$ref": "IPHandlingPolicy"}]
++          }
++        }
++      }
++    }
 +  }
 +]
 diff --git a/qtwebengine/common/extensions/api/proxy.json b/qtwebengine/common/extensions/api/proxy.json
@@ -1090,12 +1254,13 @@ index 0000000..6ee50e3
 +  }
 +]
 diff --git a/qtwebengine/common/extensions/api/schema.gni b/qtwebengine/common/extensions/api/schema.gni
-index 06d99b1..b0022da 100644
+index 06d99b1..5de4647 100644
 --- a/qtwebengine/common/extensions/api/schema.gni
 +++ b/qtwebengine/common/extensions/api/schema.gni
-@@ -1,4 +1,6 @@
+@@ -1,4 +1,7 @@
  webengine_extensions_api_schema_files_ = [
 +  "permissions.json",
++  "privacy.json",
 +  "proxy.json",
    "pdf_viewer_private.idl",
    "resources_private.idl",
