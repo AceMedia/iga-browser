@@ -2,8 +2,11 @@
 
 The patches in this directory apply to Qt WebEngine `v6.11.0`
 (`60e3a868616b7122c0f6faa605e3d1a56474b2f9`) and its pinned Chromium
-submodule (`2794a524285bd7ae6eaecd9b9545eed7adf2d05d`). It is a source
-candidate awaiting compilation and runtime validation.
+submodule (`2794a524285bd7ae6eaecd9b9545eed7adf2d05d`). The same patches also
+pass `git apply --check` against the Qt `v6.11.2` sources
+(`a33fa2a897e5ee58e385b3f88dc247d99fca56db`) and its Chromium submodule
+(`5170777d28bee1ce92cc693a0dbf2ad01492e5cf`). Both builds require runtime
+validation before release.
 
 - The extension loader indexes static Manifest V3 rulesets and stores their
   checksums for Chromium’s rules monitor. The regular profile runs Chromium’s
@@ -50,7 +53,11 @@ disconnect and the private and Tor routing boundaries.
 
 On Windows, `test-windows.ps1` copies the selected IGA runtime to a fresh
 test directory and overlays the compiled WebEngine DLLs, helper process
-and resources. It runs the Manifest V3 ruleset fixture, the unmodified
+and resources. Build the `WebEngineWidgets`, `WebEngineQuick` and
+`WebEngineQuickDelegatesQml` targets using `RelWithDebInfo`. If the copied
+runtime uses a different Qt patch release, pass `-QtVersion`,
+`-QtWheelDirectory` and `-PipPython` with the matching Windows runtime wheels
+and a Python executable with pip. It runs the Manifest V3 ruleset fixture, the unmodified
 uBlock Origin Lite package and the authenticated proxy fixture through
 IGA itself. Use the separate results directory for the logs and the
 disposable runtime. The proxy fixture uses loopback credentials. Vendor
@@ -59,3 +66,18 @@ sign-in and egress verification are a separate release check.
 With `-NordVPNPackage`, the same runner also checks the pinned vendor
 extension can open a loaded Nord Account sign-in page in a regular IGA
 tab. It uses a fresh profile and stops before account credentials.
+
+After the sign-in entry check passes, use `python.exe` from the isolated
+runtime to run `tests/fixtures/native_nordvpn_preflight.py <extension-directory> --live-routing`.
+Sign in and connect using NordVPN's controls in IGA. The fixture checks that
+NordVPN controls the regular profile’s proxy, an ordinary IGA tab changes its
+public egress address, a private tab retains its original address, and
+disconnect restores the ordinary tab’s route. The fixture uses ipify to
+observe egress and reports the comparison results without logging addresses.
+Verify the Tor route separately before release.
+
+To build a Windows installer with a validated WebEngine build, pass
+`-QtWebEngineBuild` and `-QtVersion` to `packaging/windows/build.ps1` in a fresh
+packaging checkout with the IGA wheel ready. The installer bundles matching
+Qt runtime wheels and the patched engine, and carries the source references
+and patches under `runtime/qtwebengine-source`.
