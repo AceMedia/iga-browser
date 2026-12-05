@@ -13,8 +13,8 @@ class DialogTests(unittest.TestCase):
             self.skipTest("PyQt6 unavailable")
         fixture = Path(__file__).with_name("fixtures") / "dialogs_smoke.py"
         environment = os.environ.copy()
+        environment["QT_QPA_PLATFORM"] = "offscreen"
         if sys.platform.startswith("linux"):
-            environment.setdefault("QT_QPA_PLATFORM", "offscreen")
             environment.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
         process = subprocess.run([sys.executable, str(fixture)], env=environment,
                                  capture_output=True, text=True, timeout=28)

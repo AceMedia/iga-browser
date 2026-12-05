@@ -77,6 +77,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Page) as server:
             outcome.append(result)
             timer.stop()
             window.close()
+            app.quit()
 
         def browse():
             answer = dialogs.question(window, "IGA update available", "Preview is ready.",
@@ -96,11 +97,19 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Page) as server:
                 [confirm('Continue?'), confirm('Accept?'), prompt('Name?', 'Shane'), prompt('Cancel?', 'x')];
             """, completed)
 
+        def timeout():
+            dialog = QApplication.activeModalWidget()
+            title = dialog.windowTitle() if dialog is not None else "no active modal"
+            errors.append(f"Timed out with {title!r}, waiting for {expectations!r}")
+            if dialog is not None:
+                dialog.reject()
+            app.quit()
+
         timer = QTimer(window)
         timer.timeout.connect(inspect)
         timer.start(50)
         QTimer.singleShot(0, browse)
-        QTimer.singleShot(20000, app.quit)
+        QTimer.singleShot(18000, timeout)
 
     try:
         with TemporaryDirectory(ignore_cleanup_errors=True) as folder:
