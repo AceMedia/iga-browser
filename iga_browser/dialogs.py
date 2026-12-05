@@ -14,7 +14,10 @@ def style_sheet(palette, highlight):
         QDialog#igaModal QPushButton:default, QDialog#igaModal QPushButton:focus { border: 1px solid $accent; }
         QDialog#igaModal QPlainTextEdit, QDialog#igaModal QLineEdit, QDialog#igaModal QComboBox {
             background: $bg; color: $text; border: 1px solid $border; padding: 5px;
-            selection-background-color: $border; selection-color: $text;
+            selection-background-color: $accent; selection-color: $bg;
+        }
+        QDialog#igaModal QComboBox QAbstractItemView {
+            selection-background-color: $accent; selection-color: $bg;
         }
         QDialog#igaModal QLineEdit:focus, QDialog#igaModal QComboBox:focus { border: 1px solid $accent; }
         QDialog#igaModal QToolButton { background: transparent; color: $text; border: 1px solid transparent; }

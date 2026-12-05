@@ -358,7 +358,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             }
             QWizard#igaOnboarding QComboBox QAbstractItemView {
                 background: $panel; color: $text; border: 1px solid $border;
-                selection-background-color: $border; selection-color: $accent;
+                selection-background-color: $accent; selection-color: $bg;
             }
             QWizard#igaOnboarding QPushButton:focus { border-color: $accent; }
             QWizard QPushButton { padding: 5px 13px; border-bottom-width: 3px; }
@@ -404,7 +404,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             }
             QDialog QComboBox QAbstractItemView {
                 background: $panel; color: $text; border: 1px solid $border;
-                selection-background-color: $border; selection-color: $text;
+                selection-background-color: $accent; selection-color: $bg;
             }
             QLineEdit#tabfield, QLineEdit#tabfield:focus { color: $text; border: none; padding: 0; background: transparent; }
             QWidget#igaBookmarkBar { background: $bg; border-bottom: 1px solid $border; }
