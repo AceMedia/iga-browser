@@ -700,9 +700,10 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
     if not private_mode:
         settings.addAction("Terminal appearance…", change_terminal_appearance)
         if sys.platform == "win32":
-            from . import addon_tab
+            from . import addon_tab, nordvpn_tab
 
             addon_tab.add_action(window, settings, regular_folder, auxiliary_tabs, select_auxiliary, add_auxiliary)
+            nordvpn_tab.add_action(window, settings, regular_folder, auxiliary_tabs, select_auxiliary, add_auxiliary)
     tab_settings = settings.addMenu("Tabs and menus")
     placement = QActionGroup(tab_settings)
     placement.setExclusive(True)

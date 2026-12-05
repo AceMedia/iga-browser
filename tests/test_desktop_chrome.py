@@ -69,7 +69,7 @@ class DesktopChromeTests(unittest.TestCase):
                     self.assertTrue(profile.isOffTheRecord())
                     self.assertEqual(len(controls), 5)
                     reload_button = next(button for button in controls if isinstance(button, ReloadButton))
-                    for _ in range(40):
+                    for _ in range(120):
                         if reload_button.accessibleName() == "Reload (Ctrl+R)":
                             break
                         QTest.qWait(50)

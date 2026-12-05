@@ -44,7 +44,7 @@ def add_action(window, menu, folder, tabs, show_tab, add_tab):
 
     def start():
         for number, pane in enumerate(tabs):
-            if getattr(pane, "is_addon_tab", False):
+            if isinstance(pane, AddonTab):
                 show_tab(number)
                 return
         cached = folder / "addon-host" / updates.CURRENT / addon_host.NAME
