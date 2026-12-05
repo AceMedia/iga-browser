@@ -6,13 +6,21 @@ function Run-Checked($Program, $Arguments) {
 }
 function Stop-TestBrowser {
     Get-Process -Name IGA, pythonw -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -in @("$destination\IGA.exe", "$destination\runtime\pythonw.exe") } |
+        Where-Object { $_.Path -in @("$destination\IGA.exe", "$destination\runtime\pythonw.exe",
+                                      "$destination\runtime-a\pythonw.exe", "$destination\runtime-b\pythonw.exe") } |
         Stop-Process
 }
+function Get-ActiveRuntime {
+    $selector = Join-Path $destination "active-runtime.txt"
+    if (!(Test-Path -LiteralPath $selector)) { throw "The installer did not activate a runtime." }
+    $slot = Get-Content -LiteralPath $selector -Raw
+    if ($slot -cnotin @("runtime-a", "runtime-b")) { throw "Invalid runtime selector: '$slot'." }
+    return Join-Path $destination $slot
+}
 $setup = (Resolve-Path "dist/IGA-Setup-windows-x64.exe").Path
-$previousSetup = Join-Path $env:RUNNER_TEMP "IGA-Preview-33.exe"
-$previousRelease = "https://github.com/AceMedia/iga-browser/releases/download/v0.1.0-preview.33"
-$previousDigest = "605508b3fd3cbc17d51326fb08b2b04bf1ef29c54f3850d1155f084856a0fe5d"
+$previousSetup = Join-Path $env:RUNNER_TEMP "IGA-Preview-34.exe"
+$previousRelease = "https://github.com/AceMedia/iga-browser/releases/download/v0.1.0-preview.34"
+$previousDigest = "df01b944bdf869eed89486665a6757f40e028463c91affe9a687e595a32e2f2d"
 $expectedVersion = python -c "from iga_browser.updates import CURRENT; print(CURRENT.removeprefix('v'))"
 if ($LASTEXITCODE -ne 0) { throw "Could not read the candidate version." }
 $setupArguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$destination`""
@@ -111,8 +119,8 @@ updates.start_install(folder, ("v" + sys.argv[5], digest, setup.stat().st_size),
     }
     if (Test-Path $marker) { throw "The staged upgrade did not finish." }
     Run-Checked "$destination/IGA.exe" "--smoke-test"
+    $runtime = Get-ActiveRuntime
     if ($browserProfile) {
-        $runtime = Join-Path $destination "runtime"
         & "$runtime/python.exe" "$runtime/launcher.py" --desktop-services-smoke
         if ($LASTEXITCODE -ne 0) { throw "The installed Tor or Windows Credential Manager check failed." }
         & "$runtime/python.exe" "$runtime/launcher.py" --tor-tab-smoke
@@ -149,7 +157,7 @@ candidate = updates.pending_update(folder, allow_repair=True)
 assert candidate and candidate[0] == updates.CURRENT
 updates.start_install(folder, candidate, relaunch=False)
 '@
-    $repairProbe | & "$destination/runtime/python.exe" - $repairFolder $setup
+    $repairProbe | & "$runtime/python.exe" - $repairFolder $setup
     if ($LASTEXITCODE -ne 0) { throw "The installed updater did not start the repair." }
     $repairMarker = Join-Path $repairFolder "applying-update"
     $repairResult = Join-Path $repairFolder "update-result.json"
@@ -167,6 +175,9 @@ updates.start_install(folder, candidate, relaunch=False)
     if ((Get-ItemProperty -LiteralPath $registrationPath).DisplayVersion -ne $expectedVersion) {
         throw "Repair did not correct the Windows registration."
     }
+    $repairedRuntime = Get-ActiveRuntime
+    if ($repairedRuntime -eq $runtime) { throw "Repair overwrote the active runtime." }
+    $runtime = $repairedRuntime
     Write-Host "PASS: existing Windows installation repaired from its own cached, verified installer."
     $shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "IGA Browser.lnk"
     if (!(Test-Path $shortcut)) { throw "Start menu shortcut missing." }
@@ -175,12 +186,35 @@ updates.start_install(folder, candidate, relaunch=False)
     if ($registration.DisplayVersion -ne $expectedVersion) { throw "The upgrade did not register $expectedVersion." }
     if (!(Test-Path "$destination/THIRD_PARTY_NOTICES.md")) { throw "Third-party notices missing." }
     foreach ($asset in @("caption-dark.png", "caption-light.png", "iga-icon.png")) {
-        if (!(Test-Path "$destination/runtime/packages/iga_browser/art/$asset")) {
+        if (!(Test-Path "$runtime/packages/iga_browser/art/$asset")) {
             throw "Installed artwork missing: $asset"
         }
     }
     Run-Checked $setup $setupArguments
     Run-Checked "$destination/IGA.exe" "--smoke-test"
+    $beforeFailure = Get-ActiveRuntime
+    $runtimeScript = Join-Path $beforeFailure 'packages/iga_browser/updates.py'
+    $hashBeforeFailure = (Get-FileHash -LiteralPath $runtimeScript -Algorithm SHA256).Hash
+    # Deny the final selector replacement to reproduce a failed activation after extraction and validation.
+    $selector = [System.IO.File]::Open((Join-Path $destination "active-runtime.txt"),
+                                     'Open', 'Read', 'Read')
+    try {
+        $failureLog = Join-Path $env:RUNNER_TEMP "iga-interrupted-install.log"
+        $failed = Start-Process -FilePath $setup -ArgumentList "$setupArguments /LOG=`"$failureLog`"" -Wait -PassThru
+        if (!$failed.ExitCode) { throw "Setup succeeded even though the active runtime selector was locked." }
+        if (!(Test-Path -LiteralPath $failureLog) -or
+            !(Select-String -LiteralPath $failureLog -SimpleMatch "Setup could not switch the active IGA runtime." -Quiet)) {
+            throw "Setup failed before the expected activation step."
+        }
+    } finally {
+        $selector.Dispose()
+    }
+    if ((Get-ActiveRuntime) -ne $beforeFailure -or
+        (Get-FileHash -LiteralPath $runtimeScript -Algorithm SHA256).Hash -ne $hashBeforeFailure) {
+        throw "The failed setup changed the active runtime."
+    }
+    Run-Checked "$destination/IGA.exe" "--smoke-test"
+    Write-Host "PASS: a failed activation left the previous browser runnable."
 } finally {
     if ($browserProfile) {
         Stop-TestBrowser

@@ -32,8 +32,8 @@ PLUS_GLYPH = (
     "########", "...##...", "...##...", "...##...",
 )
 
-MEDIA_PLAY = ("..##....", "..###...", "..####..", "..#####.", "..#####.", "..####..", "..###...", "..##....")
-MEDIA_PAUSE = ("........", ".##..##.", ".##..##.", ".##..##.", ".##..##.", ".##..##.", ".##..##.", "........")
+MEDIA_PLAY = (".#....", ".###..", ".####.", ".####.", ".###..", ".#....")
+MEDIA_PAUSE = ("......", ".#..#.", ".#..#.", ".#..#.", ".#..#.", "......")
 
 DOWNLOAD_GLYPH = (
     "...##...", "...##...", "...##...", "#..##..#",
@@ -69,17 +69,59 @@ def install_edge_resize(window):
     """Hit targets overlay the page without reserving any layout space."""
     if sys.platform == "darwin":
         return
-    from PyQt6.QtCore import QEvent, QObject, Qt
+    from PyQt6.QtCore import QEvent, QObject, QRect, Qt, QTimer
     from PyQt6.QtWidgets import QWidget
 
     class Grip(QWidget):
+        def __init__(self, parent, horizontal, vertical):
+            super().__init__(parent)
+            self.horizontal = horizontal
+            self.vertical = vertical
+            self.resize_origin = None
+            self.resize_position = None
+            self.resize_timer = QTimer(self, interval=16, singleShot=True)
+            self.resize_timer.timeout.connect(self.apply_resize)
+
         def mousePressEvent(self, event):
-            handle = window.windowHandle()
-            if (event.button() == Qt.MouseButton.LeftButton and handle is not None
-                    and handle.startSystemResize(self.edges)):
-                event.accept()
-            else:
-                super().mousePressEvent(event)
+            if event.button() == Qt.MouseButton.LeftButton:
+                if event.modifiers() & Qt.KeyboardModifier.AltModifier:
+                    self.resize_origin = (event.globalPosition(), window.geometry())
+                    event.accept()
+                    return
+                handle = window.windowHandle()
+                if handle is not None and handle.startSystemResize(self.edges):
+                    event.accept()
+                    return
+            super().mousePressEvent(event)
+
+        def mouseMoveEvent(self, event):
+            if self.resize_origin is None:
+                super().mouseMoveEvent(event)
+                return
+            self.resize_position = event.globalPosition()
+            if not self.resize_timer.isActive():
+                self.resize_timer.start()
+            event.accept()
+
+        def mouseReleaseEvent(self, event):
+            if self.resize_origin is None or event.button() != Qt.MouseButton.LeftButton:
+                super().mouseReleaseEvent(event)
+                return
+            self.resize_timer.stop()
+            self.resize_position = event.globalPosition()
+            self.apply_resize()
+            self.resize_origin = None
+            event.accept()
+
+        def apply_resize(self):
+            origin, rect = self.resize_origin
+            delta = self.resize_position - origin
+            width = max(window.minimumWidth(), min(window.maximumWidth(),
+                        rect.width() + 2 * round(delta.x() * self.horizontal)))
+            height = max(window.minimumHeight(), min(window.maximumHeight(),
+                         rect.height() + 2 * round(delta.y() * self.vertical)))
+            window.setGeometry(QRect(rect.x() + (rect.width() - width) // 2,
+                                     rect.y() + (rect.height() - height) // 2, width, height))
 
     class GripLayout(QObject):
         def __init__(self):
@@ -89,7 +131,7 @@ def install_edge_resize(window):
                 for horizontal in (-1, 0, 1):
                     if not (vertical or horizontal):
                         continue
-                    grip = Grip(window)
+                    grip = Grip(window, horizontal, vertical)
                     grip.setObjectName("igaResizeGrip")
                     grip.edges = Qt.Edge(0)
                     if horizontal:
@@ -97,7 +139,7 @@ def install_edge_resize(window):
                     if vertical:
                         grip.edges |= Qt.Edge.TopEdge if vertical < 0 else Qt.Edge.BottomEdge
                     if vertical and horizontal:
-                        cursor = Qt.CursorShape.SizeBDiagCursor if vertical == horizontal else Qt.CursorShape.SizeFDiagCursor
+                        cursor = Qt.CursorShape.SizeFDiagCursor if vertical == horizontal else Qt.CursorShape.SizeBDiagCursor
                     else:
                         cursor = Qt.CursorShape.SizeVerCursor if vertical else Qt.CursorShape.SizeHorCursor
                     grip.setCursor(cursor)
@@ -677,13 +719,14 @@ def build_menu_bar(window, browser_view):
                 painter.drawPixmap(self.rect(), self.art.pixmap(ROW_HEIGHT, ROW_HEIGHT))
             else:
                 painter.fillRect(self.rect(), QColor(window.caption_divider))
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(0, 0, 0, 175))
-            painter.drawEllipse((self.width() - 22) // 2, (self.height() - 22) // 2, 22, 22)
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+            x = (self.width() - 20) // 2
+            y = (self.height() - 20) // 2
+            shade = QColor(0, 0, 0, 175)
+            painter.fillRect(x + 2, y, 16, 2, shade)
+            painter.fillRect(x, y + 2, 20, 16, shade)
+            painter.fillRect(x + 2, y + 18, 16, 2, shade)
             icon = bitmap_icon(MEDIA_PAUSE if self.playing else MEDIA_PLAY, QColor("white"), scale=2)
-            painter.drawPixmap((self.width() - 16) // 2, (self.height() - 16) // 2, icon.pixmap(16, 16))
+            painter.drawPixmap(x + 4, y + 4, icon.pixmap(12, 12))
 
     class LeadingSlot(QWidget):
         def __init__(self, parent, group, cover):

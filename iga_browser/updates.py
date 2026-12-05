@@ -17,7 +17,7 @@ RELEASES = "https://github.com/AceMedia/iga-browser/releases"
 FEED = "https://api.github.com/repos/AceMedia/iga-browser/releases?per_page=10"
 WINDOWS_FEED = "https://iga.acemedia.ninja/updates.json"
 TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)(?:-preview\.(\d+))?")
-CURRENT = "v0.1.0-preview.34"
+CURRENT = "v0.1.0-preview.35"
 CHANGELOG = "https://iga.acemedia.ninja/changelog/"
 WINDOWS_SETUP = "IGA-Setup-windows-x64.exe"
 MAX_SETUP_BYTES = 500 * 1024 * 1024
@@ -209,14 +209,20 @@ public static class IgaWindowsPaths {{
         if ($length -gt 0 -and $length -lt $buffer.Capacity) {{ return $buffer.ToString() }}
         return $path
     }}
-    $runtime = Join-Path (Split-Path -Parent $launcher) 'runtime'
-    $qtHelper = Join-Path $runtime 'packages\\PyQt6\\Qt6\\bin\\QtWebEngineProcess.exe'
-    $runtimePaths = @((Join-Path $runtime 'pythonw.exe'), (Join-Path $runtime 'python.exe'), $qtHelper)
+    $installRoot = Split-Path -Parent $launcher
+    $runtimePaths = @()
+    $qtHelpers = @()
+    foreach ($slot in @('runtime', 'runtime-a', 'runtime-b')) {{
+        $runtime = Join-Path $installRoot $slot
+        $qtHelper = Join-Path $runtime 'packages\\PyQt6\\Qt6\\bin\\QtWebEngineProcess.exe'
+        $qtHelpers += $qtHelper
+        $runtimePaths += @((Join-Path $runtime 'pythonw.exe'), (Join-Path $runtime 'python.exe'), $qtHelper)
+    }}
     $processFilter = "Name = 'pythonw.exe' OR Name = 'python.exe' OR Name = 'QtWebEngineProcess.exe'"
     # Qt's renderer can take a moment to exit after the browser closes.
     for ($attempt = 0; $attempt -lt 10; $attempt++) {{
         $qtInstances = @(Get-CimInstance Win32_Process -Filter "Name = 'QtWebEngineProcess.exe'" |
-            Where-Object {{ (Get-LongPath $_.ExecutablePath) -eq $qtHelper }})
+            Where-Object {{ (Get-LongPath $_.ExecutablePath) -in $qtHelpers }})
         if (!$qtInstances.Count) {{ break }}
         Start-Sleep -Milliseconds 500
     }}
@@ -229,7 +235,7 @@ public static class IgaWindowsPaths {{
         $age = ([DateTime]::UtcNow - $instance.CreationDate.ToUniversalTime()).TotalSeconds
         if ($candidateProcess -and !$parentProcess -and $candidateProcess.MainWindowHandle -eq [IntPtr]::Zero -and
             $children.Count -eq 0 -and $age -ge 120 -and
-            ((Get-LongPath $instance.ExecutablePath) -eq $qtHelper -or
+            ((Get-LongPath $instance.ExecutablePath) -in $qtHelpers -or
              $instance.CommandLine -match '(?:^|\\s)--(?:private|tor)(?:\\s|$)')) {{
             $current = Get-CimInstance Win32_Process -Filter ("ProcessId = " + $instance.ProcessId)
             $currentParent = Get-Process -Id $instance.ParentProcessId -ErrorAction SilentlyContinue

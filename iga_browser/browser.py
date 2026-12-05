@@ -480,6 +480,12 @@ def load_history(folder):
     return [h for h in items if isinstance(h, dict) and _web(h.get("url"))]
 
 
+def youtube_address_suffix(text):
+    """Complete a familiar address locally, even before its first visit."""
+    address = "youtube.com"
+    return address[len(text):] if len(text) >= 3 and address.startswith(text.casefold()) else ""
+
+
 def history_suggestions(query, rows, limit=8):
     """Match only local regular-session visits; never request remote search suggestions."""
     query = " ".join((query or "").split()).casefold()
@@ -1518,8 +1524,18 @@ def build(win, host, initial_url=None, restore_urls=()):
                     summary = value
                 else:
                     return
+                seek = summary.pop("seek", None)
                 if "provider" in summary or not diagnostics.valid_fields("media", {"provider": site, **summary}):
                     return
+                if isinstance(seek, dict) and not {"provider", "position"}.intersection(seek):
+                    seek_fields = {"provider": site, "position": summary["position"], **seek}
+                    if diagnostics.valid_fields("media_seek", seek_fields):
+                        old_seek = page_state.get("diagnostic_seek")
+                        mark = (seek["seeking"], seek["buffered"], seek["source"], summary["position"])
+                        if (old_seek is not None and
+                                (old_seek[0] != mark[0] or abs(mark[3] - old_seek[3]) >= 10)):
+                            recorder.record("media_seek", **seek_fields)
+                        page_state["diagnostic_seek"] = mark
                 state_key = tuple(summary[key] for key in ("state", "error", "ready", "network"))
                 if previous is None or previous[0] != state_key or now - previous[1] >= 15:
                     recorder.record("media", provider=site, **summary)
@@ -1575,7 +1591,6 @@ def build(win, host, initial_url=None, restore_urls=()):
                     continue
                 state["meter_pending"] = True
                 generation = state.get("media_generation", 0)
-                record_media_probe(pid, view, state, generation)
 
                 def received(value, key=pid, expected=view, revision=generation):
                     state = st["info"].get(key)
@@ -1639,6 +1654,8 @@ def build(win, host, initial_url=None, restore_urls=()):
             def __init__(self):
                 super().__init__()
                 self.widths = []
+                self.position_address = QTimer(self, singleShot=True)
+                self.position_address.timeout.connect(lambda: st["place"]())
 
             def tabSizeHint(self, i):
                 w = self.widths[i] if 0 <= i < len(self.widths) else ICON_TAB
@@ -1660,11 +1677,11 @@ def build(win, host, initial_url=None, restore_urls=()):
 
             def tabLayoutChange(self):
                 super().tabLayoutChange()
-                QTimer.singleShot(0, lambda: st["place"]())
+                self.position_address.start()
 
             def resizeEvent(self, event):
                 super().resizeEvent(event)
-                QTimer.singleShot(0, lambda: st["place"]())
+                self.position_address.start()
 
         bar = PageBar()
         if compact:
@@ -1785,6 +1802,21 @@ def build(win, host, initial_url=None, restore_urls=()):
         fav_lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         class AddressField(QLineEdit):
+            def keyPressEvent(self, event):
+                super().keyPressEvent(event)
+                if (not self.isVisible() or len(event.text()) != 1
+                        or not (event.text().isalnum() or event.text() == ".")
+                        or event.modifiers() & (Qt.KeyboardModifier.ControlModifier |
+                                                Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.MetaModifier)):
+                    return
+                text = self.text()
+                if self.cursorPosition() == len(text) and not self.hasSelectedText():
+                    suffix = youtube_address_suffix(text)
+                    if suffix:
+                        completer.popup().hide()
+                        self.setText(text + suffix)
+                        self.setSelection(len(text), len(suffix))
+
             def paintEvent(self, event):
                 super().paintEvent(event)
                 palette = colours() if caption_tabs else None
@@ -2475,6 +2507,7 @@ def build(win, host, initial_url=None, restore_urls=()):
             i["media_generation"] = i.get("media_generation", 0) + 1
             i.pop("diagnostic_probe_pending", None)
             i.pop("diagnostic_media", None)
+            i.pop("diagnostic_seek", None)
             previous_media = i.pop("media", None)
             for item in ("media_pending", "meter_pending", "art_pending", "media_art_icon", "media_art_for", "art_failed_for", "media_frame_icon", "frame_pending", "frame_protected"):
                 i.pop(item, None)

@@ -29,12 +29,84 @@ WizardImageBackColorDynamicDark=#20151f
 WizardSmallImageBackColorDynamicDark=#20151f
 SetupIconFile=iga-setup.ico
 DisableWelcomePage=no
+CloseApplications=no
+SetupMutex=AceMedia.IGABrowser.Setup
 
 [Files]
-Source: "{#Payload}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Payload}\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Payload}\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Payload}\runtime\*"; DestDir: "{code:InactiveRuntimeDirectory}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Payload}\IGA.exe"; DestDir: "{code:InactiveRuntimeDirectory}"; DestName: "IGA-staged.exe"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\IGA Browser"; Filename: "{app}\IGA.exe"; WorkingDir: "{app}"
 
 [Run]
 Filename: "{app}\IGA.exe"; Description: "Launch IGA Browser"; Flags: nowait postinstall skipifsilent
+
+[UninstallDelete]
+Type: files; Name: "{app}\IGA.exe"
+Type: files; Name: "{app}\active-runtime.txt"
+Type: files; Name: "{app}\active-runtime.pending"
+
+[Code]
+const
+  MoveReplaceExisting = 1;
+  MoveWriteThrough = 8;
+  ReparsePoint = $400;
+
+var
+  RuntimeSlot: String;
+
+function ActivateFile(OldName, NewName: String; Flags: Longword): Boolean;
+  external 'MoveFileExW@kernel32.dll stdcall';
+
+function RuntimeFileAttributes(Name: String): Longword;
+  external 'GetFileAttributesW@kernel32.dll stdcall';
+
+function InactiveRuntimeDirectory(Param: String): String;
+var
+  Active: AnsiString;
+  AppDir: String;
+begin
+  AppDir := ExpandConstant('{app}');
+  if RuntimeSlot = '' then begin
+    if LoadStringFromFile(AppDir + '\active-runtime.txt', Active) and (Active = 'runtime-a') then
+      RuntimeSlot := 'runtime-b'
+    else
+      RuntimeSlot := 'runtime-a';
+  end;
+  Result := AppDir + '\' + RuntimeSlot;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  AppDir, Stage, MarkerTemp: String;
+  ExitCode: Integer;
+begin
+  if (CurStep <> ssInstall) and (CurStep <> ssPostInstall) then
+    Exit;
+  AppDir := ExpandConstant('{app}');
+  Stage := InactiveRuntimeDirectory('');
+  if CurStep = ssInstall then begin
+    if DirExists(Stage) then begin
+      if (RuntimeFileAttributes(Stage) and ReparsePoint) <> 0 then
+        RaiseException('The inactive IGA runtime points outside its install directory.');
+      if not DelTree(Stage, True, True, True) then
+        RaiseException('Setup could not clear the inactive IGA runtime.');
+    end;
+    Log('Preparing inactive IGA runtime ' + RuntimeSlot);
+    Exit;
+  end;
+  if not Exec(Stage + '\pythonw.exe', AddQuotes(Stage + '\launcher.py') + ' --smoke-test', Stage,
+              SW_HIDE, ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then
+    RaiseException('The new IGA runtime could not start.');
+  MarkerTemp := AppDir + '\active-runtime.pending';
+  if not SaveStringToFile(MarkerTemp, AnsiString(RuntimeSlot), False) then
+    RaiseException('Setup could not prepare the IGA runtime selector.');
+  if not ActivateFile(Stage + '\IGA-staged.exe', AppDir + '\IGA.exe', MoveReplaceExisting or MoveWriteThrough) then
+    RaiseException('Setup could not replace the IGA launcher.');
+  if not ActivateFile(MarkerTemp, AppDir + '\active-runtime.txt', MoveReplaceExisting or MoveWriteThrough) then
+    RaiseException('Setup could not switch the active IGA runtime.');
+  Log('Activated IGA runtime ' + RuntimeSlot);
+end;

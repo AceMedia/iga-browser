@@ -65,7 +65,7 @@ class Canvas(QWidget):
         self.left_pressed = False
         self.setAccessibleName("Tor page")
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.resize_timer = QTimer(self, interval=80, singleShot=True)
+        self.resize_timer = QTimer(self, interval=33, singleShot=True)
         self.resize_timer.timeout.connect(self.send_size)
         self.pointer_timer = QTimer(self, interval=20, singleShot=True)
         self.pointer_timer.timeout.connect(self.send_pointer)
@@ -75,7 +75,8 @@ class Canvas(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.resize_timer.start()
+        if not self.resize_timer.isActive():
+            self.resize_timer.start()
 
     def paintEvent(self, event):
         painter = QPainter(self)

@@ -25,6 +25,8 @@ SCHEMA = {
               "error": range(0, 5), "ready": range(0, 5), "network": range(0, 4),
               "position": range(0, 86401), "duration": range(0, 86401),
               "frames": range(0, 100000001), "dropped": range(0, 100000001)},
+    "media_seek": {"provider": PROVIDERS, "position": range(0, 86401),
+                   "seeking": bool, "buffered": bool, "source": ("blob", "direct")},
     "tor": {"state": ("opening", "ready", "failed", "disconnected", "closed", "install_started", "installed", "install_failed")},
 }
 
@@ -35,7 +37,9 @@ def valid_fields(name, fields):
         return False
     for key, value in fields.items():
         rule = schema[key]
-        if isinstance(rule, re.Pattern):
+        if rule is bool:
+            valid = type(value) is bool
+        elif isinstance(rule, re.Pattern):
             valid = isinstance(value, str) and rule.fullmatch(value) is not None
         elif isinstance(rule, range):
             valid = type(value) is int and value in rule

@@ -32,7 +32,11 @@ DIAGNOSTIC_SCRIPT = """(() => {
   const frames = value => Number.isSafeInteger(value) ? Math.min(100000000, Math.max(0, value)) : 0;
   return {state, error: el.error?.code || 0, ready: el.readyState, network: el.networkState,
           position: seconds(el.currentTime), duration: seconds(el.duration),
-          frames: frames(quality?.totalVideoFrames), dropped: frames(quality?.droppedVideoFrames)};
+          frames: frames(quality?.totalVideoFrames), dropped: frames(quality?.droppedVideoFrames),
+          seek: {seeking: el.seeking,
+                 buffered: Array.from({length:el.buffered.length}, (_, i) => i)
+                   .some(i => el.buffered.start(i) <= el.currentTime && el.currentTime < el.buffered.end(i)),
+                 source: el.currentSrc.startsWith('blob:') ? 'blob' : 'direct'}};
 })()"""
 
 TOGGLE_SCRIPT = """(async () => {
@@ -61,6 +65,7 @@ METER_SCRIPT = """(() => {
   };
   if (!media) { release(); return {status:'inactive', bands:[]}; }
   if (meter && meter.element !== media) release();
+  if (media.seeking || media.readyState < 3) return {status:'unavailable', bands:[]};
   if (!meter) {
     let pendingStream = null, pendingContext = null;
     try {
@@ -110,7 +115,7 @@ VIDEO_FRAME_SCRIPT = """(() => {
   const videos = Array.from(document.querySelectorAll('video'));
   const video = videos.find(v => !v.paused && !v.ended && v.videoWidth && v.videoHeight)
     || videos.find(v => v.currentSrc && v.videoWidth && v.videoHeight);
-  if (!video || video.readyState < 2) return {status:'unavailable'};
+  if (!video || video.seeking || video.readyState < 2) return {status:'unavailable'};
   try {
     const canvas = document.createElement('canvas');
     canvas.width = 32; canvas.height = 32;
