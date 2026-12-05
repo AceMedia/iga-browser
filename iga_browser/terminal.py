@@ -159,8 +159,9 @@ def appearance_dialog(window, appearance):
     return None
 
 
-def spawn_pty(args, rows, cols):
-    env = {**os.environ, "TERM": "xterm-256color", "COLORTERM": "truecolor"}
+def spawn_pty(args, rows, cols, *, cwd=None, environment=None):
+    base = os.environ if environment is None else environment
+    env = {**base, "TERM": "xterm-256color", "COLORTERM": "truecolor"}
     if getattr(sys, "frozen", False) and sys.platform.startswith("linux"):
         original = env.pop("LD_LIBRARY_PATH_ORIG", None)
         if original is None:
@@ -169,9 +170,9 @@ def spawn_pty(args, rows, cols):
             env["LD_LIBRARY_PATH"] = original
     if sys.platform == "win32":
         from winpty import Backend, PtyProcess
-        return PtyProcess.spawn(args, env=env, dimensions=(rows, cols), backend=str(Backend.ConPTY))
+        return PtyProcess.spawn(args, cwd=cwd, env=env, dimensions=(rows, cols), backend=str(Backend.ConPTY))
     from ptyprocess import PtyProcessUnicode
-    return PtyProcessUnicode.spawn(args, env=env, dimensions=(rows, cols))
+    return PtyProcessUnicode.spawn(args, cwd=cwd, env=env, dimensions=(rows, cols))
 
 
 def connect_dialog(window):
@@ -202,7 +203,7 @@ def connect_dialog(window):
     return host.text(), port.value(), username.text(), identity.text()
 
 
-def build(window, args, appearance=None, cleanup=None):
+def build(window, args, appearance=None, cleanup=None, *, cwd=None, environment=None):
     cleanup = cleanup or CleanupTracker()
     import pyte
     from PyQt6.QtCore import Qt, QTimer
@@ -210,7 +211,7 @@ def build(window, args, appearance=None, cleanup=None):
     from PyQt6.QtWidgets import QApplication, QMenu, QMessageBox
     from .terminal_grid import TerminalGrid
 
-    process = spawn_pty(args, 24, 80)
+    process = spawn_pty(args, 24, 80, cwd=cwd, environment=environment)
     output = queue.Queue(maxsize=128)
     stopped = Event()
     class Screen(pyte.Screen):

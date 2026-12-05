@@ -142,6 +142,17 @@ terminal applications.
 
 Full-screen programs such as `btm` use a solid background by default. Adjust this in **Settings → Terminal appearance**. Closing the program restores the saved shell opacity. [Preview 38 terminal walkthrough](https://iga.acemedia.ninja/blog/terminal-grid-and-saved-appearance/)
 
+**Developer → Terminal environments** can create a project’s `.venv` with a
+Python installation you select, open a local shell in that environment, run a
+local `.py` file, or install a compatible local `.whl` file. Installing a wheel
+from the menu uses the selected environment and works offline. Use its terminal
+to install any dependencies separately. Python setup is optional and starts only
+when you choose a menu action.
+
+On Windows, the same menu offers Command Prompt, terminals for individual
+installed WSL 2 distributions, and setup guidance. Windows handles WSL
+installation and any required restart.
+
 ### Browse through Tor
 
 Choose **Settings → Tor** to install the verified Tor bundle where offered,
