@@ -25,11 +25,15 @@ I built IGA so I could open a manual or follow a link on my uConsole while I had
 
 | Feature | How it works |
 | --- | --- |
-| Privacy and logins | Desktop IGA keeps site logins by default. It blocks third-party storage and requests to known tracking hosts. Settings lets you allow trackers, turn on history, or use a session that clears on exit. |
+| Privacy and logins | Choose regular, private-focused or custom browsing. IGA blocks third-party storage and requests to known tracking hosts by default. The shield opens a private tab with temporary site data. |
 | Compact browsing | Up to 12 desktop web tabs, keyboard shortcuts, a download destination chooser and an option to turn page images off. |
 | Appearance | The desktop app has light, dark and system modes, with a choice of accent colours. |
 | Developer Tools | Open the Developer menu or press **Ctrl+Shift+I** to inspect the current desktop page with Chromium DevTools. |
 | Shared runtime | The same browser widget powers the standalone desktop app and the optional uConsole Ops tab. |
+
+![IGA Preview 35 with a private tab open](https://iga.acemedia.ninja/assets/preview35/preview35-private-tab.png)
+
+[Private-tab walkthrough (GIF)](https://iga.acemedia.ninja/assets/preview35/preview35-private-tab.gif) · [Centred window resizing (GIF)](https://iga.acemedia.ninja/assets/preview35/preview35-alt-resize.gif)
 
 ## Install
 
@@ -39,6 +43,15 @@ I built IGA so I could open a manual or follow a link on my uConsole while I had
 | Linux x64 and macOS | Choose your architecture in the [current downloads](https://iga.acemedia.ninja/#builds). macOS builds are ad-hoc signed and await notarisation. |
 | WSL 2 | Install Linux IGA inside Ubuntu with WSLg. The native Windows app can then open it from its **WSL** menu. [WSL guide](https://github.com/AceMedia/iga-browser/wiki/Windows-and-WSL) |
 | uConsole and Ace OS | Enable the optional Browser feature in AIO or use the optional Ace OS package where available. [Integration guide](https://github.com/AceMedia/iga-browser/wiki/AIO-and-Ace-OS) |
+
+### Choose a browsing setup
+
+The setup wizard appears on the first launch of a fresh profile and after an
+update for profiles that have yet to run it. **Regular browsing** keeps site logins
+and enables local history suggestions. **Private-focused browsing** uses temporary
+site data and turns off history and tab restoration. **Custom setup** lets you
+choose how IGA handles site data, history, tracking and searches.
+**Settings → Browser setup** reopens the wizard. [Preview 35 walkthrough](https://iga.acemedia.ninja/blog/safer-updates-and-browser-setup/)
 
 ### First launch on macOS
 
@@ -57,8 +70,9 @@ Accent colour**, and also shows ordinary file downloads. Choose **Restart to
 update** to apply the verified full installer quietly over the existing app and
 reopen IGA, or keep browsing and let it apply after you close the app. Browser
 settings and site data are stored separately from the installed application.
-If another IGA window or background session is still active, IGA keeps the
-verified download ready for a retry instead of starting setup over files in use.
+Setup stages and checks the new runtime before activating it. An interrupted
+activation leaves the previous runtime available. If another IGA process is
+still active, the verified download remains ready for a retry.
 After a successful upgrade, IGA opens its changelog in a new tab. Automatic
 checks can be turned off in Help. **Help → Update log** keeps the last 40 update
 entries locally, including setup, browser startup and changelog loading.
@@ -71,7 +85,9 @@ updates and Tor connections. This starts off. The last 250 events are stored
 locally, and **Save log** exports a JSON file for you to review and share.
 The export excludes URLs, page and media titles, site data, and activity inside
 private or Tor pages. Known media services are identified only by service name.
-Separate Chromium DevTools and Windows Setup logs do not enter this export.
+Media diagnostics include seek position, buffering and frame progression
+when the player exposes them. Separate Chromium DevTools and Windows Setup
+logs do not enter this export.
 
 ### Reopen tabs and browse privately
 
@@ -82,7 +98,8 @@ update** resumes the opted-in session automatically. Turning the setting off
 deletes the saved list. Ctrl+Shift+T (Cmd+Shift+T on Mac) reopens a closed tab
 in the current session. The shield beside the accent-coloured new-tab icon opens a private tab
 in the same window, with temporary site data excluded from session restore.
-The Privacy menu also offers a separate private window.
+Use **Ctrl+Alt+T** on Windows, **Option+Command+T** on macOS, or **Ctrl+Shift+P**
+on Linux to open one. The Privacy menu also offers a separate private window.
 
 ### Downloads, history and passwords
 
@@ -91,6 +108,14 @@ remove history entries, and manage saved passwords. History remains opt-in.
 The password manager stores passwords in the operating system’s vault and
 lets you add and copy them manually. It needs Windows Credential Manager, macOS
 Keychain or an available Secret Service on Linux.
+
+### Address bar and window resizing
+
+Search from the address bar or select a search engine in Settings. When saved
+history is enabled, typed addresses can suggest previous visits. IGA can
+complete `youtube.com` as you type. If a Google verification page cannot be
+displayed, IGA explains the response and offers DuckDuckGo as an option.
+Hold **Alt** while dragging a window edge or corner to resize from the centre.
 
 ### Tab layout and SSH
 
@@ -116,9 +141,10 @@ terminal applications.
 
 ### Browse through Tor
 
-Install the Tor daemon and put its executable on PATH. In IGA, choose
-**Privacy → Enable Tor windows**, then **Open Tor window**. IGA waits for Tor to
-connect and uses a separate temporary profile. If Tor exits, the window closes.
+Choose **Settings → Tor** to install the verified Tor bundle where offered,
+or use a Tor daemon on PATH. Open a **Tor tab** in the main window or a separate
+Tor window from the Privacy menu. An onion address opens in Tor when it is
+available. IGA shows setup guidance if Tor is unavailable.
 IGA routes traffic through Tor. It does not provide Tor Browser’s
 anti-fingerprinting protections. [Tor Project guidance](https://support.torproject.org/tor-browser/security/using-tor-with-other-browsers/)
 
@@ -137,7 +163,7 @@ Pass one HTTP or HTTPS address after `python -m iga_browser` to open it on start
 
 In the desktop browser, choose **Developer → Enable local agent access**, select the agent label and confirm access. IGA copies a temporary token and shows a single-pixel rainbow border and an indicator in place of the globe. The label identifies the session you selected.
 
-Configure an MCP stdio client to run `python -m iga_browser.agent` using the Python environment where IGA is installed. On Windows, use the installed browser’s `runtime\python.exe`. For a Linux bundle or macOS app, run the bundle executable with `--mcp`. Pass the copied token in the client's `IGA_AGENT_TOKEN` environment variable. Start a new MCP process if you enable another session. The client can inspect visible text and controls, navigate, scroll, click and type by CSS selector, and manage tabs. It can act on pages where you're signed in.
+Configure an MCP stdio client to run `python -m iga_browser.agent` using the Python environment where IGA is installed. On Windows, use `python.exe` in the runtime folder named by `active-runtime.txt` inside the IGA installation. Older installers use `runtime`. For a Linux bundle or macOS app, run the bundle executable with `--mcp`. Pass the copied token in the client's `IGA_AGENT_TOKEN` environment variable. Start a new MCP process if you enable another session. The client can inspect visible text and controls, navigate, scroll, click and type by CSS selector, and manage tabs. It can act on pages where you're signed in.
 
 Click the rainbow agent icon to see the last action, copy the temporary token again or stop access. Agents can also request a screenshot of the current web panel. Stopping access revokes the token immediately. The session ends when IGA closes or after 15 minutes without an authorised command. Browser access uses a same-user local socket and starts off for each launch. [Model Context Protocol documentation](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports)
 
