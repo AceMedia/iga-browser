@@ -153,7 +153,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             for _title, pane in terminal_tabs:
                 pane.disconnect()
             for pane in auxiliary_tabs:
-                if getattr(pane, 'is_tor_tab', False) or getattr(pane, 'is_addon_tab', False):
+                if getattr(pane, 'is_tor_tab', False):
                     pane.stop()
             terminal_cleanup.wait(5)
             save_session()
@@ -594,7 +594,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             return
         pane = auxiliary_tabs[index]
         is_tor = getattr(pane, "is_tor_tab", False)
-        is_terminal = not is_tor and not getattr(pane, "is_addon_tab", False)
+        is_terminal = not is_tor
         if is_terminal and pane.connected and dialogs.question(
             window, "Close terminal?", "Close this terminal and end its session?"
         ) != QMessageBox.StandardButton.Yes:
@@ -710,15 +710,10 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
         settings.addAction("Browser setup…", configure_browser)
     if not private_mode:
         settings.addAction("Terminal appearance…", change_terminal_appearance)
-        if sys.platform == "win32":
-            from . import addon_tab
-
-            addon_tab.add_action(window, settings, regular_folder, auxiliary_tabs, select_auxiliary, add_auxiliary)
         settings.addAction("Add-on compatibility…", lambda: dialogs.information(
             window, "Add-on compatibility",
-            "Windows can load compatible unpacked extensions in an add-on tab. "
-            "The NordVPN extension needs browser APIs IGA’s main engine does not provide. "
-            "The separate NordVPN browser from Preview 39 has been retired.",
+            "Chrome extension support in IGA’s regular tabs is in development. "
+            "The current engine does not provide the browser APIs required by NordVPN.",
         ))
     tab_settings = settings.addMenu("Tabs and menus")
     placement = QActionGroup(tab_settings)
