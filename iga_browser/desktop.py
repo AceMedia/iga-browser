@@ -109,8 +109,6 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
         os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = browser.vulkan_graphics_flags(flags)
     setup_offered = (on_ready is None and not private_mode
                      and not preferences.value("browser_setup_seen", False, type=bool))
-    if setup_offered:
-        onboarding.open_setup(None, preferences)
 
     def restore_urls():
         if private_mode or not preferences.value("restore_tabs", False, type=bool):
@@ -335,6 +333,21 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             QMenu::item:selected, QMenuBar::item:selected { background: $panel; color: $accent; }
             QWizard QLabel, QDialog QLabel, QDialog#igaTorSettings QCheckBox, QDialog#igaDiagnostics QCheckBox, QWizard#igaOnboarding QRadioButton,
             QWizard#igaOnboarding QCheckBox { color: $text; }
+            QWizard#igaOnboarding QRadioButton::indicator {
+                width: 13px; height: 13px; border-radius: 7px;
+                background: $panel; border: 1px solid $muted;
+            }
+            QWizard#igaOnboarding QRadioButton::indicator:checked {
+                background: $accent; border-color: $accent;
+            }
+            QWizard#igaOnboarding QComboBox {
+                background: $panel; color: $text; border: 1px solid $border; padding: 5px;
+            }
+            QWizard#igaOnboarding QComboBox QAbstractItemView {
+                background: $panel; color: $text; border: 1px solid $border;
+                selection-background-color: $border; selection-color: $accent;
+            }
+            QWizard#igaOnboarding QPushButton:focus { border-color: $accent; }
             QWizard QPushButton { padding: 5px 13px; border-bottom-width: 3px; }
             QWidget#igatabs, QFrame#igapanel, QTabBar::tab { background: $panel; color: $text; }
             QTabBar::tab:selected, QPushButton:hover { background: $border; }
@@ -416,6 +429,9 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
     if choice not in ("system", "dark", "light"):
         choice = "dark"
     apply_theme(choice)
+    if setup_offered:
+        onboarding.open_setup(window, preferences)
+        window.settings = load_settings()
 
     def pixel_font(size):
         font = QFont()
