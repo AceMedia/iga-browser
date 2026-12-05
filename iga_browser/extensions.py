@@ -44,6 +44,8 @@ class Extensions:
         self.profile = profile
         self.manager = profile.extensionManager()
         self.preferences = preferences
+        self.tab_host = None
+        self.control_dialogs = {}
         self.enabled = set(preferences.value(ENABLED_SETTING, [], type=list))
         self.manager.loadFinished.connect(self.restore_enabled)
         self.manager.uninstallFinished.connect(self.forget_uninstalled)
@@ -78,6 +80,13 @@ class Extensions:
         if not info.error():
             self.remember(info.id(), False)
 
+    def dismiss_controls(self, extension_id):
+        from PyQt6.QtCore import QTimer
+
+        dialog = self.control_dialogs.get(extension_id)
+        if dialog is not None:
+            QTimer.singleShot(0, dialog.close)
+
     def open_controls(self, window, info, open_address):
         from PyQt6.QtWebEngineCore import QWebEnginePage
         from PyQt6.QtWebEngineWidgets import QWebEngineView
@@ -88,6 +97,10 @@ class Extensions:
         popup = info.actionPopupUrl()
         extension_id = info.id()
         if popup.scheme() != "chrome-extension" or popup.host() != extension_id:
+            return
+        if current := self.control_dialogs.get(extension_id):
+            current.raise_()
+            current.activateWindow()
             return
 
         class ControlsPage(QWebEnginePage):
@@ -103,14 +116,18 @@ class Extensions:
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.setWindowTitle(info.name())
         dialog.resize(440, 520)
+        self.control_dialogs[extension_id] = dialog
+        dialog.destroyed.connect(lambda: self.control_dialogs.pop(extension_id, None))
         layout = QVBoxLayout(dialog)
         view = QWebEngineView(dialog)
         page = ControlsPage(self.profile, view)
+        if self.tab_host is not None:
+            self.tab_host.bind(page)
         deny_permissions(page, QWebEnginePage)
         view.setPage(page)
         layout.addWidget(view)
         view.setUrl(popup)
-        dialog.open()
+        dialog.show()
 
     def show(self, window, open_address):
         from PyQt6.QtCore import Qt

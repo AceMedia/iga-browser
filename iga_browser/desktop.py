@@ -157,6 +157,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
                     pane.stop()
             terminal_cleanup.wait(5)
             save_session()
+            view.extension_window_closed()
             view.stop()
             super().closeEvent(event)
 

@@ -1,5 +1,6 @@
 """Install a compatible extension through IGA and verify native tab scope."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 import os
 from pathlib import Path
 from socketserver import TCPServer
@@ -20,6 +21,11 @@ class LoopbackServer(ThreadingHTTPServer):
 
 class Fixture(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/sign-in":
+            self.send_response(302)
+            self.send_header("Location", "/signed-in")
+            self.end_headers()
+            return
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.end_headers()
@@ -60,7 +66,7 @@ os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = "--disable-gpu"
 if sys.platform.startswith("linux"):
     os.environ.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
 
-from PyQt6.QtCore import QSettings, QStandardPaths, QTimer, QUrl
+from PyQt6.QtCore import Q_ARG, Q_RETURN_ARG, QMetaObject, QSettings, QStandardPaths, QTimer, Qt, QUrl
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWidgets import QFileDialog, QListWidget, QMessageBox, QPushButton
 
@@ -150,6 +156,45 @@ def ready(app, window):
             verify_tabs()
 
     def verify_tabs():
+        def verify_host():
+            controller = page.chrome_extensions
+            host = controller.tab_host
+            extension = next(item for item in controller.installed().values() if item.isEnabled())
+
+            def command(method, arguments, can_read=True):
+                request = json.dumps({"extension": extension.id(), "method": method,
+                                      "arguments": arguments, "canReadTabs": can_read})
+                return json.loads(QMetaObject.invokeMethod(
+                    host, "dispatchExtensionBrowserCommand", Qt.ConnectionType.DirectConnection,
+                    Q_RETURN_ARG(str), Q_ARG(str, request),
+                ))
+
+            current = command("windows.getCurrent", [{"populate": True}])["result"]
+            assert current["type"] == "normal"
+            assert {tab["url"] for tab in current["tabs"]} == {origin + "/first", origin + "/second"}
+            assert all("url" not in tab for tab in command("tabs.query", [{}], False)["result"])
+            assert page.agent_view().page().profile().isOffTheRecord()
+            login = command("tabs.create", [{"url": origin + "/sign-in", "active": False}])["result"]
+            assert not login["active"]
+            assert page.agent_view().page().profile().isOffTheRecord()
+            assert "error" in command("tabs.create", [{"url": "file:///private.txt"}])
+
+            def check_redirect():
+                try:
+                    tab = command("tabs.get", [login["id"]])["result"]
+                    if tab.get("url") != origin + "/signed-in" or tab["status"] != "complete":
+                        QTimer.singleShot(30, check_redirect)
+                        return
+                    assert not tab["active"]
+                    assert page.agent_view().page().profile().isOffTheRecord()
+                    assert command("tabs.remove", [login["id"]]) == {"result": None}
+                    assert "error" in command("tabs.get", [login["id"]])
+                except Exception as error:
+                    errors.append(repr(error))
+                finish()
+
+            check_redirect()
+
         def check(view, label, *, navigate=True):
             url = QUrl(origin + "/" + label)
 
@@ -169,6 +214,12 @@ def ready(app, window):
             if not ok:
                 errors.append(f"{label} failed to load")
             if len(results) == 3:
+                if mode != "off":
+                    try:
+                        verify_host()
+                        return
+                    except Exception as error:
+                        errors.append(repr(error))
                 QTimer.singleShot(0, finish)
 
         check(page.agent_view(), "first")

@@ -26,6 +26,10 @@ candidate awaiting compilation and runtime validation.
   permitted listeners and forwards proxy errors from its network contexts.
 - The WebRTC IP handling setting reaches live renderers in the same profile.
   A policy set on the command line takes precedence.
+- Chrome tab and window commands use IGA's regular tab strip and native
+  window. Tab messages and main-frame navigation events stay in the same
+  Qt profile. Extension controls can dismiss their popup after opening a
+  foreground sign-in tab.
 
 In a clean Qt WebEngine checkout at the pinned tag, apply
 `qt-6.11.0-extension-network.patch` from its root and
@@ -35,8 +39,9 @@ Use `git apply --check` before applying each patch. Follow the
 and use a matching Qt runtime and PyQt binding in an isolated Windows build.
 
 Optional permission requests still need an IGA consent prompt, and permission
-removal needs Chromium’s permission updater. NordVPN still needs the browser
-window, tab and sign-in APIs used by the vendor package.
+removal needs Chromium’s permission updater. The window bridge handles
+IGA's existing window. Creation of additional windows through the extension
+API and NordVPN's actual account sign-in still need validation and coverage.
 
 Before enabling either extension in a release, run the loopback checks described
 in [CONTRIBUTING.md](../../CONTRIBUTING.md) and verify the unmodified vendor
