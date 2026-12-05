@@ -75,13 +75,13 @@ jobs:
           $log = ''
           do {
             if (Test-Path $logPath) { $log = Get-Content -Raw $logPath }
-            if ($log -match 'Changelog loaded in IGA\.' -and $log -match 'Restored 1 regular tabs\.') { break }
+            if ($log -match 'Changelog loaded in IGA\.' -and $log -match 'Restored 1 regular tab\.') { break }
             Start-Sleep -Milliseconds 300
           } while ((Get-Date) -lt $limit)
           if ($log) { Write-Host $log }
           if ($log -notmatch 'Setup installed IGA v0\.1\.0-preview\.39\.' -or
               $log -notmatch 'The updater relaunched IGA v0\.1\.0-preview\.39\.' -or
-              $log -notmatch 'Restored 1 regular tabs\.' -or
+              $log -notmatch 'Restored 1 regular tab\.' -or
               $log -notmatch 'Changelog loaded in IGA\.') { throw 'Preview 39 did not finish the in-place upgrade and relaunch.' }
           $slot = (Get-Content -Raw (Join-Path $env:IGA_TEST_DIR 'active-runtime.txt')).Trim()
           $runtime = Join-Path $env:IGA_TEST_DIR $slot
