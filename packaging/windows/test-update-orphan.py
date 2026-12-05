@@ -13,12 +13,12 @@ from iga_browser import updates
 
 def main():
     if sys.argv[1] == '--start':
-        folder, install = map(Path, sys.argv[2:4])
+        folder, runtime = map(Path, sys.argv[2:4])
         data = json.loads((folder / 'pending-update.json').read_text())
-        sys.executable = str(install / 'runtime' / 'pythonw.exe')
+        sys.executable = str(runtime / 'pythonw.exe')
         updates.start_install(folder, (data['tag'], data['digest'], data['size']), relaunch=False)
         return
-    folder, install, source = map(Path, sys.argv[1:4])
+    folder, runtime, source = map(Path, sys.argv[1:4])
     setup = folder / updates.WINDOWS_SETUP
     shutil.copyfile(source, setup)
     with setup.open('rb') as data:
@@ -30,7 +30,7 @@ def main():
             "'import time; time.sleep(180)','--tor'],creationflags=subprocess.CREATE_NO_WINDOW,"
             "close_fds=True); print(p.pid,flush=True)")
     pid = int(subprocess.check_output([sys.executable, '-c', code,
-        str(install / 'runtime' / 'pythonw.exe')], text=True).strip())
+        str(runtime / 'pythonw.exe')], text=True).strip())
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)
     kernel.OpenProcess.argtypes = (ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong)
     kernel.OpenProcess.restype = ctypes.c_void_p
@@ -45,7 +45,7 @@ def main():
         time.sleep(124)
         if kernel.WaitForSingleObject(handle, 0) != 258:
             raise AssertionError('The orphan fixture exited before the update')
-        subprocess.run([sys.executable, __file__, '--start', str(folder), str(install)], check=True)
+        subprocess.run([sys.executable, __file__, '--start', str(folder), str(runtime)], check=True)
         report, marker = folder / 'update-result.json', folder / 'applying-update'
         deadline = time.monotonic() + 45
         while time.monotonic() < deadline and (not report.exists() or marker.exists()):

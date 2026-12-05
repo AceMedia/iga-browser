@@ -12,13 +12,13 @@ from iga_browser import updates
 
 def main():
     if sys.argv[1] == '--start':
-        folder, install = map(Path, sys.argv[2:4])
+        folder, runtime = map(Path, sys.argv[2:4])
         data = json.loads((folder / 'pending-update.json').read_text())
-        sys.executable = str(install / 'runtime' / 'pythonw.exe')
+        sys.executable = str(runtime / 'pythonw.exe')
         updates.start_install(folder, (data['tag'], data['digest'], data['size']), relaunch=False)
         time.sleep(75)
         return
-    folder, install, source = map(Path, sys.argv[1:4])
+    folder, runtime, source = map(Path, sys.argv[1:4])
     setup = folder / updates.WINDOWS_SETUP
     shutil.copyfile(source, setup)
     with setup.open('rb') as stream:
@@ -26,7 +26,7 @@ def main():
     (folder / 'pending-update.json').write_text(json.dumps({
         'tag': updates.CURRENT, 'digest': digest, 'size': setup.stat().st_size,
     }))
-    child = subprocess.Popen([sys.executable, __file__, '--start', str(folder), str(install)])
+    child = subprocess.Popen([sys.executable, __file__, '--start', str(folder), str(runtime)])
     try:
         report, marker = folder / 'update-result.json', folder / 'applying-update'
         deadline = time.monotonic() + 65
