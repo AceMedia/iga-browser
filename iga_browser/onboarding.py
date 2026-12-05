@@ -7,6 +7,7 @@ def open_setup(parent, settings):
                                  QVBoxLayout, QWizard, QWizardPage)
 
     wizard = QWizard(parent)
+    wizard.setWizardStyle(QWizard.WizardStyle.ClassicStyle)
     wizard.setWindowTitle("Set up IGA")
     wizard.setObjectName("igaOnboarding")
     wizard.setMinimumWidth(490)

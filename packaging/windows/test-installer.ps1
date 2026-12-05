@@ -18,9 +18,9 @@ function Get-ActiveRuntime {
     return Join-Path $destination $slot
 }
 $setup = (Resolve-Path "dist/IGA-Setup-windows-x64.exe").Path
-$previousSetup = Join-Path $env:RUNNER_TEMP "IGA-Preview-34.exe"
-$previousRelease = "https://github.com/AceMedia/iga-browser/releases/download/v0.1.0-preview.34"
-$previousDigest = "df01b944bdf869eed89486665a6757f40e028463c91affe9a687e595a32e2f2d"
+$previousSetup = Join-Path $env:RUNNER_TEMP "IGA-Upgrade-Baseline.exe"
+$previousRelease = "https://github.com/AceMedia/iga-browser/releases/download/v0.1.0-preview.35"
+$previousDigest = "add28188024aa7b8d138eb9f7617227e16e8f1df6ca820430eb99781682470e8"
 $expectedVersion = python -c "from iga_browser.updates import CURRENT; print(CURRENT.removeprefix('v'))"
 if ($LASTEXITCODE -ne 0) { throw "Could not read the candidate version." }
 $setupArguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$destination`""
@@ -48,18 +48,19 @@ if ((Get-FileHash $previousSetup -Algorithm SHA256).Hash -ine $previousDigest) {
 Run-Checked $previousSetup $setupArguments
 try {
     Run-Checked "$destination/IGA.exe" "--smoke-test"
+    $previousRuntime = Get-ActiveRuntime
     $staging = if ($browserProfile) { $browserProfile } else { Join-Path $env:RUNNER_TEMP "IGA Staged Update" }
     New-Item -ItemType Directory -Path $staging -Force | Out-Null
     $previousVersion = $previousRelease.Split("/")[-1]
-    python packaging/windows/test-update-blocker.py $staging $destination $setup $previousVersion
+    python packaging/windows/test-update-blocker.py $staging $previousRuntime $setup $previousVersion
     if ($LASTEXITCODE -ne 0) { throw "The blocked update regression test failed." }
-    python packaging/windows/test-update-qt-blocker.py "$destination/runtime"
+    python packaging/windows/test-update-qt-blocker.py $previousRuntime
     if ($LASTEXITCODE -ne 0) { throw "The IGA Qt blocker test failed." }
-    python packaging/windows/test-update-orphan.py $staging $destination "$env:SystemRoot\System32\where.exe"
+    python packaging/windows/test-update-orphan.py $staging $previousRuntime "$env:SystemRoot\System32\where.exe"
     if ($LASTEXITCODE -ne 0) { throw "The stale session update regression test failed." }
-    python packaging/windows/test-update-qt-orphan.py "$destination/runtime"
+    python packaging/windows/test-update-qt-orphan.py $previousRuntime
     if ($LASTEXITCODE -ne 0) { throw "The orphaned IGA Qt helper test failed." }
-    python packaging/windows/test-update-timeout.py $staging $destination "$env:SystemRoot\System32\where.exe"
+    python packaging/windows/test-update-timeout.py $staging $previousRuntime "$env:SystemRoot\System32\where.exe"
     if ($LASTEXITCODE -ne 0) { throw "The browser-exit timeout regression test failed." }
     $probe = @'
 import hashlib
@@ -70,9 +71,9 @@ from pathlib import Path
 from iga_browser import updates
 from PyQt6.QtCore import QSettings
 
-folder, install, source = map(Path, sys.argv[1:4])
+folder, runtime, source = map(Path, sys.argv[1:4])
 assert updates.CURRENT == sys.argv[6], updates.CURRENT
-assert Path(updates.__file__).resolve().is_relative_to((install / "runtime" / "packages").resolve())
+assert Path(updates.__file__).resolve().is_relative_to((runtime / "packages").resolve())
 setup = folder / updates.WINDOWS_SETUP
 shutil.copyfile(source, setup)
 with setup.open("rb") as file:
@@ -83,11 +84,11 @@ if sys.argv[4] == "true":
     settings.setValue("browser_setup_seen", True)
     settings.setValue("saved_tabs", [f"https://example.org/?tab={index}" for index in range(4)])
     settings.sync()
-sys.executable = str(install / "runtime" / "pythonw.exe")
+sys.executable = str(runtime / "pythonw.exe")
 updates.start_install(folder, ("v" + sys.argv[5], digest, setup.stat().st_size), relaunch=sys.argv[4] == "true")
 '@
     $relaunch = if ($browserProfile) { "true" } else { "false" }
-    $probe | & "$destination/runtime/python.exe" - $staging $destination $setup $relaunch $expectedVersion $previousVersion
+    $probe | & "$previousRuntime/python.exe" - $staging $previousRuntime $setup $relaunch $expectedVersion $previousVersion
     if ($LASTEXITCODE -ne 0) { throw "Could not start the staged update." }
     $resultPath = Join-Path $staging "update-result.json"
     $marker = Join-Path $staging "applying-update"
@@ -121,6 +122,7 @@ updates.start_install(folder, ("v" + sys.argv[5], digest, setup.stat().st_size),
     if (Test-Path $marker) { throw "The staged upgrade did not finish." }
     Run-Checked "$destination/IGA.exe" "--smoke-test"
     $runtime = Get-ActiveRuntime
+    if ($runtime -eq $previousRuntime) { throw "The upgrade overwrote the active runtime." }
     if ($browserProfile) {
         & "$runtime/python.exe" "$runtime/launcher.py" --desktop-services-smoke
         if ($LASTEXITCODE -ne 0) { throw "The installed Tor or Windows Credential Manager check failed." }

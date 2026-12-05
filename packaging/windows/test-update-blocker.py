@@ -12,12 +12,12 @@ from iga_browser import updates
 
 def main():
     if sys.argv[1] == '--start':
-        folder, install = map(Path, sys.argv[2:4])
+        folder, runtime = map(Path, sys.argv[2:4])
         data = json.loads((folder / 'pending-update.json').read_text())
-        sys.executable = str(install / 'runtime' / 'pythonw.exe')
+        sys.executable = str(runtime / 'pythonw.exe')
         updates.start_install(folder, (data['tag'], data['digest'], data['size']), relaunch=False)
         return
-    folder, install, source = map(Path, sys.argv[1:4])
+    folder, runtime, source = map(Path, sys.argv[1:4])
     expected_baseline = sys.argv[4]
     setup = folder / updates.WINDOWS_SETUP
     shutil.copyfile(source, setup)
@@ -26,13 +26,13 @@ def main():
     (folder / 'pending-update.json').write_text(json.dumps({
         'tag': updates.CURRENT, 'digest': digest, 'size': setup.stat().st_size,
     }))
-    blocker = subprocess.Popen([str(install / 'runtime' / 'pythonw.exe'), '-c',
+    blocker = subprocess.Popen([str(runtime / 'pythonw.exe'), '-c',
                                 'import time; time.sleep(90)'], creationflags=subprocess.CREATE_NO_WINDOW)
     try:
         time.sleep(0.5)
         if blocker.poll() is not None:
             raise RuntimeError('The blocker fixture exited early')
-        subprocess.run([sys.executable, __file__, '--start', str(folder), str(install)], check=True)
+        subprocess.run([sys.executable, __file__, '--start', str(folder), str(runtime)], check=True)
         report, marker = folder / 'update-result.json', folder / 'applying-update'
         deadline = time.monotonic() + 45
         while time.monotonic() < deadline and (not report.exists() or marker.exists()):
@@ -42,7 +42,7 @@ def main():
             raise AssertionError('The other running IGA process was not identified')
         if not setup.exists() or not (folder / 'pending-update.json').exists():
             raise AssertionError('The verified update was not retained for retry')
-        installed = subprocess.check_output([str(install / 'runtime' / 'python.exe'), '-c',
+        installed = subprocess.check_output([str(runtime / 'python.exe'), '-c',
             'from iga_browser.updates import CURRENT; print(CURRENT)'], text=True).strip()
         if installed != expected_baseline:
             raise AssertionError(f'Blocked update expected {expected_baseline}, found {installed}')

@@ -103,10 +103,12 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
     preferences = QSettings(str(folder / "settings.ini"), QSettings.Format.IniFormat)
     regular_preferences = (QSettings(str(regular_folder / "settings.ini"), QSettings.Format.IniFormat)
                            if private_mode else preferences)
+    vulkan_graphics = sys.platform == "win32" and not tor_mode
+    if vulkan_graphics and regular_preferences.value("webgl_vulkan", False, type=bool):
+        flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS")
+        os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = browser.vulkan_graphics_flags(flags)
     setup_offered = (on_ready is None and not private_mode
                      and not preferences.value("browser_setup_seen", False, type=bool))
-    if setup_offered:
-        onboarding.open_setup(None, preferences)
 
     def restore_urls():
         if private_mode or not preferences.value("restore_tabs", False, type=bool):
@@ -331,6 +333,21 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             QMenu::item:selected, QMenuBar::item:selected { background: $panel; color: $accent; }
             QWizard QLabel, QDialog QLabel, QDialog#igaTorSettings QCheckBox, QDialog#igaDiagnostics QCheckBox, QWizard#igaOnboarding QRadioButton,
             QWizard#igaOnboarding QCheckBox { color: $text; }
+            QWizard#igaOnboarding QRadioButton::indicator {
+                width: 13px; height: 13px; border-radius: 7px;
+                background: $panel; border: 1px solid $muted;
+            }
+            QWizard#igaOnboarding QRadioButton::indicator:checked {
+                background: $accent; border-color: $accent;
+            }
+            QWizard#igaOnboarding QComboBox {
+                background: $panel; color: $text; border: 1px solid $border; padding: 5px;
+            }
+            QWizard#igaOnboarding QComboBox QAbstractItemView {
+                background: $panel; color: $text; border: 1px solid $border;
+                selection-background-color: $border; selection-color: $accent;
+            }
+            QWizard#igaOnboarding QPushButton:focus { border-color: $accent; }
             QWizard QPushButton { padding: 5px 13px; border-bottom-width: 3px; }
             QWidget#igatabs, QFrame#igapanel, QTabBar::tab { background: $panel; color: $text; }
             QTabBar::tab:selected, QPushButton:hover { background: $border; }
@@ -412,6 +429,9 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
     if choice not in ("system", "dark", "light"):
         choice = "dark"
     apply_theme(choice)
+    if setup_offered:
+        onboarding.open_setup(window, preferences)
+        window.settings = load_settings()
 
     def pixel_font(size):
         font = QFont()
@@ -788,6 +808,20 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             view.set_reduce_motion(enabled)
     motion_action.toggled.connect(set_reduced_motion)
     set_reduced_motion(motion_action.isChecked())
+    if vulkan_graphics and not private_mode:
+        graphics_settings = settings.addMenu("Graphics")
+        compatibility = graphics_settings.addAction("Use Vulkan for WebGL (restart required)")
+        compatibility.setCheckable(True)
+        compatibility.setChecked(regular_preferences.value("webgl_vulkan", False, type=bool))
+        compatibility.setToolTip("Try Vulkan if a 3D site stalls while loading. Restart IGA after changing this setting.")
+
+        def set_vulkan_graphics(enabled):
+            regular_preferences.setValue("webgl_vulkan", enabled)
+            regular_preferences.sync()
+            window.say("Restart IGA to apply the graphics setting.")
+
+        compatibility.toggled.connect(set_vulkan_graphics)
+        graphics_settings.addAction("Browser graphics", lambda: view.open_graphics())
     tools_menu = menu.addMenu("Developer")
     if not private_mode:
         tools_menu.addAction("New terminal tab", lambda: new_terminal())

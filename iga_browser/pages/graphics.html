@@ -13,7 +13,7 @@ li { padding: .7rem; border-bottom: 1px solid GrayText; overflow-wrap: anywhere;
 button { font: inherit; padding: .5rem 1rem; }
 </style>
 <h1>Browser graphics</h1>
-<p>These checks run locally in this browser. A software pass confirms compatibility, but performance needs a separate test.</p>
+<p>These checks run locally. The WebGL tests compile and draw a shader, then identify the renderer and show the elapsed time. Games may need more time to compile complex shaders.</p>
 <button type="button" onclick="location.reload()">Run again</button>
 <ul aria-live="polite">
 <li id="webgpu">WebGPU · Checking</li>
@@ -21,23 +21,58 @@ button { font: inherit; padding: .5rem 1rem; }
 <li id="webgl">WebGL 1 · Checking</li>
 </ul>
 <script>
-function checkGL(api) {
-    const gl = document.createElement('canvas').getContext(api);
+async function checkGL(api) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    const gl = canvas.getContext(api);
     if (!gl) return 'Unavailable in this browser session';
+    const start = performance.now();
+    const vertex = gl.createShader(gl.VERTEX_SHADER);
+    const fragment = gl.createShader(gl.FRAGMENT_SHADER);
+    const program = gl.createProgram();
+    const buffer = gl.createBuffer();
+    const parallel = gl.getExtension('KHR_parallel_shader_compile');
     try {
+        gl.shaderSource(vertex, 'attribute vec2 point; void main() { gl_Position = vec4(point, 0.0, 1.0); }');
+        gl.shaderSource(fragment, 'precision mediump float; void main() { gl_FragColor = vec4(1.0, 0.0, 0.0, 1.0); }');
+        gl.compileShader(vertex);
+        gl.compileShader(fragment);
+        gl.attachShader(program, vertex);
+        gl.attachShader(program, fragment);
+        gl.linkProgram(program);
+        gl.flush();
+        while (parallel && !gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR)) {
+            if (gl.isContextLost()) throw new Error('Graphics context lost while linking the shader');
+            if (performance.now() - start > 7000) throw new Error('Shader link timed out');
+            await new Promise(resolve => setTimeout(resolve, 16));
+        }
+        if (gl.isContextLost()) throw new Error('Graphics context lost while linking the shader');
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+            throw new Error('Could not link the test shader');
+        }
+        gl.useProgram(program);
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+        const point = gl.getAttribLocation(program, 'point');
+        gl.enableVertexAttribArray(point);
+        gl.vertexAttribPointer(point, 2, gl.FLOAT, false, 0, 0);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
         const pixel = new Uint8Array(4);
-        gl.clearColor(1, 0, 0, 1);
-        gl.clear(gl.COLOR_BUFFER_BIT);
         gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
         if (gl.getError() !== gl.NO_ERROR || pixel.join(',') !== '255,0,0,255') {
-            throw new Error('Framebuffer readback differed from the expected pixel');
+            throw new Error('The shader did not draw the expected pixel');
         }
+        const time = Math.round(performance.now() - start);
         const debug = gl.getExtension('WEBGL_debug_renderer_info');
-        const renderer = debug && gl.getParameter(debug.UNMASKED_RENDERER_WEBGL);
-        if (!renderer) return 'Passed · Renderer undisclosed';
+        const renderer = (debug && gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)) || 'Renderer undisclosed';
         const software = /swiftshader|llvmpipe|softpipe|software|lavapipe|warp|basic render driver/i.test(renderer);
-        return 'Passed · ' + (software ? 'Software · ' : '') + renderer;
+        return 'Passed · ' + (software ? 'Software · ' : '') + renderer +
+            ' · Shader draw ' + time + ' ms' + (parallel ? ' · Parallel shader compilation available' : '');
     } finally {
+        gl.deleteBuffer(buffer);
+        gl.deleteProgram(program);
+        gl.deleteShader(vertex);
+        gl.deleteShader(fragment);
         gl.getExtension('WEBGL_lose_context')?.loseContext();
     }
 }
@@ -97,10 +132,12 @@ async function report(id, label, check) {
     }
 }
 
-Promise.all([
-    report('webgl2', 'WebGL 2', () => checkGL('webgl2')),
-    report('webgl', 'WebGL 1', () => checkGL('webgl')),
-    report('webgpu', 'WebGPU', checkGPU),
-]).then(() => document.documentElement.dataset.complete = 'true');
+async function run() {
+    await report('webgl2', 'WebGL 2', () => checkGL('webgl2'));
+    await report('webgl', 'WebGL 1', () => checkGL('webgl'));
+    await report('webgpu', 'WebGPU', checkGPU);
+    document.documentElement.dataset.complete = 'true';
+}
+run();
 </script>
 </html>
