@@ -12,7 +12,8 @@ from unittest.mock import patch
 
 from PyQt6.QtCore import QAbstractAnimation, QPoint, QPointF, QSettings, QTimer, Qt
 from PyQt6.QtGui import QWheelEvent
-from PyQt6.QtWidgets import QApplication, QMainWindow, QMenu, QPushButton
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication, QDialogButtonBox, QLabel, QLineEdit, QMainWindow, QMenu, QPushButton
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from iga_browser import desktop, tor_tab, tor_browser, updates
@@ -55,6 +56,18 @@ class Proxy(socketserver.StreamRequestHandler):
             requests.append(path)
             if path == "/second":
                 body = '<title>Second fixture</title><style>body{background:#2468ac}</style>'
+            elif path == "/dialogs":
+                body = r"""
+                    <title>Waiting for dialogs</title><body><script>
+                    alert('<b>Tor fixture</b>');
+                    const choice = confirm('Continue?');
+                    const reply = prompt('Name?', 'Original');
+                    if (!choice && reply === 'IGA \u2713') {
+                        document.title = 'Tor prompt passed';
+                        document.body.style.background = '#153786';
+                    }
+                    </script>
+                """
             else:
                 body = (
                     '<title>First fixture</title><style>body{background:#12ab56;height:2500px}</style>'
@@ -138,6 +151,34 @@ with (
         pane = None
         buttons = {}
         deadline = time.monotonic() + 27
+        expected_dialogs = ["<b>Tor fixture</b>", "Continue?", "Name?"]
+
+        def inspect_dialog():
+            dialog = app.activeModalWidget()
+            if dialog is None:
+                return
+            try:
+                message = expected_dialogs.pop(0)
+                assert dialog.objectName() == "igaModal"
+                assert dialog.findChild(QLabel, "igaModalOrigin").text() == HOME.rstrip("/")
+                label = dialog.findChild(QLabel, "igaModalMessage")
+                assert label.text() == message and label.textFormat() == Qt.TextFormat.PlainText
+                if message == "Continue?":
+                    QTest.keyClick(dialog, Qt.Key.Key_Escape)
+                else:
+                    if message == "Name?":
+                        field = dialog.findChild(QLineEdit)
+                        assert field.text() == "Original"
+                        field.setText("IGA ✓")
+                    dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok).click()
+            except Exception as error:
+                outcomes.append(repr(error))
+                dialog.reject()
+                window.close()
+
+        dialog_timer = QTimer(window, interval=40)
+        dialog_timer.timeout.connect(inspect_dialog)
+        dialog_timer.start()
 
         def poll():
             nonlocal stage, pane, buttons, previous_requests
@@ -188,11 +229,15 @@ with (
                         assert buttons["reload"].spin.state() == QAbstractAnimation.State.Running
                         stage = 5
                     elif stage == 5 and requests.count("/second") > previous_requests:
+                        pane.navigate(HOME + "dialogs")
+                        stage = 6
+                    elif stage == 6 and colour == "#153786":
+                        assert not expected_dialogs
                         proxy.shutdown()
                         proxy.server_close()
                         pane.navigate(target + "/tor-must-not-reach")
-                        stage = 6
-                    elif stage == 6 and pane.status.text() == "Tor could not load this page":
+                        stage = 7
+                    elif stage == 7 and pane.status.text() == "Tor could not load this page":
                         assert "/tor-must-not-reach" not in direct_requests
                         assert window.private_window_open()
                         if os.name == "nt":
@@ -202,7 +247,7 @@ with (
                             assert window.caption_tabs.count() == 1
                             assert pane.process.wait(timeout=10) == 0
                             assert not window.private_window_open()
-                        outcomes.append("PASS: Tor tab routing, controls, no direct fallback when the proxy stops, and clean close")
+                        outcomes.append("PASS: Tor tab routing, controls, website dialogs, no direct fallback and clean close")
                         if os.name == "nt":
                             app.quit()
                         else:

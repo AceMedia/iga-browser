@@ -2523,27 +2523,27 @@ def build(win, host, initial_url=None, restore_urls=()):
                     return False
                 return super().acceptNavigationRequest(url, navigation_type, is_main_frame)
 
-            def _website_dialog(self, show):
+            def _website_dialog(self, kind, origin, message, text=""):
                 if st.get("website_dialog_open"):
-                    return None
+                    return False, ""
                 st["website_dialog_open"] = True
                 try:
-                    return show()
+                    host_dialog = getattr(win, "show_website_dialog", None)
+                    if host_dialog is not None:
+                        return host_dialog(kind, origin, message, text)
+                    return dialogs.website_request(win, kind, origin, message, text)
                 finally:
                     st["website_dialog_open"] = False
 
             def javaScriptAlert(self, origin, message):
-                self._website_dialog(lambda: dialogs.website_alert(win, message, origin))
+                self._website_dialog("Alert", origin, message)
 
             def javaScriptConfirm(self, origin, message):
-                return bool(self._website_dialog(lambda: dialogs.website_confirm(win, message, origin)))
+                accepted, _ = self._website_dialog("Confirm", origin, message)
+                return accepted
 
             def javaScriptPrompt(self, origin, message, default_value):
-                response = self._website_dialog(lambda: dialogs.website_prompt(
-                    win, message, origin, default_value,
-                ))
-                value, accepted = response or ("", False)
-                return accepted, value
+                return self._website_dialog("Prompt", origin, message, default_value)
 
             def javaScriptConsoleMessage(self, level, message, line, source):
                 if caption_tabs and message in ("IGA_PAGE_TRANSFER_START", "IGA_PAGE_TRANSFER_END"):

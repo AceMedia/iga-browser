@@ -203,15 +203,8 @@ class AddonTab(QWidget):
             return
         accepted, value = False, ""
         if self.isVisible() and QApplication.activeModalWidget() is None:
-            origin, message = QUrl(request["url"]), request["message"]
-            match request["type"]:
-                case "Alert":
-                    dialogs.website_alert(self, message, origin)
-                    accepted = True
-                case "Confirm" | "Beforeunload":
-                    accepted = dialogs.website_confirm(self, message, origin, leaving=request["type"] == "Beforeunload")
-                case "Prompt":
-                    value, accepted = dialogs.website_prompt(self, message, origin, request["text"])
+            accepted, value = dialogs.website_request(self, request["type"], QUrl(request["url"]),
+                                                       request["message"], request["text"])
         if not self.closing:
             self.send("script_reply", value, dialog=request["dialog"], accepted=accepted)
 

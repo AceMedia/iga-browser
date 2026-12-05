@@ -12,6 +12,7 @@ MAX_COMMAND = 16384
 MAX_FRAME = 8 * 1024 * 1024
 MAX_SIDE = 1800
 MAX_PENDING = 48
+MAX_DIALOG_TEXT = 2048
 
 
 SCROLL_VIEWPORT = """((x, y, dx, dy) => {
@@ -49,7 +50,7 @@ def receive_commands(stream, commands, done):
 
 def run(folder=None):
     """Run using inherited pipes only. The normal browser process receives pixels and navigation status."""
-    from PyQt6.QtCore import QByteArray, QBuffer, QEvent, QIODevice, QPointF, QTimer, Qt
+    from PyQt6.QtCore import QByteArray, QBuffer, QEvent, QEventLoop, QIODevice, QPointF, QTimer, Qt, QUrl
     from PyQt6.QtGui import QImage, QKeyEvent, QMouseEvent
     from PyQt6.QtWidgets import QApplication
     from . import browser, desktop
@@ -86,6 +87,33 @@ def run(folder=None):
         last_status = None
         last_image = QImage()
         last_frame_address = ""
+        dialog_sequence = 0
+        pending_dialog = None
+        dialog_reply = (False, "")
+
+        def show_website_dialog(kind, origin, message, text):
+            nonlocal dialog_sequence, pending_dialog, dialog_reply
+            if done.is_set() or messages.full() or not visible or pending_dialog is not None:
+                return False, ""
+            dialog_sequence += 1
+            loop = QEventLoop(window)
+            pending_dialog = (dialog_sequence, loop)
+            dialog_reply = (False, "")
+            parts = QUrl.UrlFormattingOption
+            request_origin = origin.adjusted(parts.RemoveUserInfo | parts.RemovePath | parts.RemoveQuery | parts.RemoveFragment)
+            messages.put_nowait({"type": "script_dialog", "dialog": dialog_sequence, "kind": kind,
+                                 "origin": request_origin.toString()[:512], "message": message[:4096],
+                                 "text": text[:MAX_DIALOG_TEXT]})
+            timeout = QTimer(loop, interval=120000, singleShot=True)
+            timeout.timeout.connect(loop.quit)
+            timeout.start()
+            loop.exec()
+            timeout.stop()
+            pending_dialog = None
+            loop.deleteLater()
+            return dialog_reply
+
+        window.show_website_dialog = show_website_dialog
 
         def report_navigation(ok=None, address=None):
             nonlocal last_status
@@ -150,8 +178,10 @@ def run(folder=None):
                                       "png": base64.b64encode(bytes(data)).decode("ascii")})
 
         def poll():
-            nonlocal visible, frame_outstanding, mouse_down, initialized
+            nonlocal visible, frame_outstanding, mouse_down, initialized, dialog_reply
             if done.is_set():
+                if pending_dialog is not None:
+                    pending_dialog[1].quit()
                 window.close()
                 return
             view = container.agent_view()
@@ -174,8 +204,16 @@ def run(folder=None):
                     break
                 kind = event.get("type")
                 if kind == "quit":
+                    if pending_dialog is not None:
+                        pending_dialog[1].quit()
                     window.close()
                     return
+                if kind == "script_reply":
+                    sequence, accepted, text = (event.get(key) for key in ("dialog", "accepted", "text"))
+                    if (pending_dialog is not None and type(sequence) is int and sequence == pending_dialog[0]
+                            and type(accepted) is bool and isinstance(text, str) and len(text) <= MAX_DIALOG_TEXT):
+                        dialog_reply = (accepted, text if accepted else "")
+                        pending_dialog[1].quit()
                 if kind == "ack-frame":
                     frame_outstanding = False
                 elif kind == "visible" and type(event.get("value")) is bool:

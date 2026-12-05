@@ -10,15 +10,16 @@ import sys
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 
-from PyQt6.QtCore import QBuffer, QIODevice, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QBuffer, QIODevice, QSize, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QImage, QImageReader, QKeySequence, QPainter, QShortcut
-from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+                             QSizePolicy, QVBoxLayout, QWidget)
 
-from . import browser, tor_browser
+from . import browser, dialogs, tor_browser
 from .chrome import TOR_GLYPH
 from .navigation import ReloadButton
 from .pixelicon import bitmap_icon
-from .tor_tab_worker import MAX_COMMAND, MAX_FRAME, MAX_SIDE
+from .tor_tab_worker import MAX_COMMAND, MAX_DIALOG_TEXT, MAX_FRAME, MAX_SIDE
 
 MAX_MESSAGE = 4 * ((MAX_FRAME + 2) // 3) + 4096
 
@@ -310,7 +311,7 @@ class TorTab(QWidget):
     def send(self, kind, **fields):
         if self.closed.is_set():
             return
-        payload = json.dumps({"type": kind, **fields}, ensure_ascii=True).encode("ascii") + b"\n"
+        payload = json.dumps({"type": kind, **fields}, ensure_ascii=False).encode("utf-8") + b"\n"
         if len(payload) <= MAX_COMMAND:
             try:
                 self.outgoing.put_nowait(payload)
@@ -397,7 +398,9 @@ class TorTab(QWidget):
         while not self.incoming.empty():
             message = self.incoming.get_nowait()
             kind = message.get("type")
-            if kind == "ready":
+            if kind == "script_dialog":
+                QTimer.singleShot(0, lambda message=message: self.script_dialog(message))
+            elif kind == "ready":
                 self.ready = True
                 self.record_connection("ready")
                 self.navigation_buttons["reload"].setEnabled(True)
@@ -440,6 +443,18 @@ class TorTab(QWidget):
             for button in self.navigation_buttons.values():
                 button.setEnabled(False)
             self.set_status("Tor disconnected" if self.ready else "Tor could not connect")
+
+    def script_dialog(self, request):
+        sequence = request.get("dialog")
+        kind, origin, message, text = (request.get(key) for key in ("kind", "origin", "message", "text"))
+        if (self.closed.is_set() or type(sequence) is not int
+                or not all(isinstance(value, str) for value in (kind, origin, message, text))):
+            return
+        accepted, reply = False, ""
+        if self.isVisible() and QApplication.activeModalWidget() is None:
+            accepted, reply = dialogs.website_request(self, kind, QUrl(origin), message, text,
+                                                       max_length=MAX_DIALOG_TEXT)
+        self.send("script_reply", dialog=sequence, accepted=accepted, text=reply)
 
     def showEvent(self, event):
         super().showEvent(event)

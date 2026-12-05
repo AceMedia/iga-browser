@@ -25,7 +25,7 @@ def style_sheet(palette, highlight):
 
 
 def _show(parent, title, message, choices, default, *, origin=None, text=None, items=None,
-          current=0, details=None, labels=()):
+          current=0, details=None, labels=(), max_length=None):
     from PyQt6.QtCore import Qt
     from PyQt6.QtGui import QGuiApplication, QPalette, QTextOption
     from PyQt6.QtWidgets import (QApplication, QComboBox, QDialog, QDialogButtonBox, QFrame,
@@ -109,7 +109,10 @@ def _show(parent, title, message, choices, default, *, origin=None, text=None, i
 
     field = None
     if text is not None:
-        field = QLineEdit(text, dialog)
+        field = QLineEdit(dialog)
+        if max_length is not None:
+            field.setMaxLength(max_length)
+        field.setText(text)
         field.setAccessibleName("Response")
         field.selectAll()
     elif items is not None:
@@ -173,11 +176,12 @@ def question(parent, title, message, buttons=None, default=None, *, accept=None,
     return button(result) if result else button.No
 
 
-def get_text(parent, title, message, *, text="", origin=None):
+def get_text(parent, title, message, *, text="", origin=None, max_length=None):
     from PyQt6.QtWidgets import QMessageBox
 
     button = QMessageBox.StandardButton
-    result, value = _show(parent, title, message, button.Ok | button.Cancel, button.Ok, text=text, origin=origin)
+    result, value = _show(parent, title, message, button.Ok | button.Cancel, button.Ok,
+                          text=text, origin=origin, max_length=max_length)
     return (value, True) if result == button.Ok.value else ("", False)
 
 
@@ -217,5 +221,18 @@ def website_confirm(parent, message, origin, *, leaving=False):
                     decline="Stay" if leaving else "Cancel") == QMessageBox.StandardButton.Yes
 
 
-def website_prompt(parent, message, origin, text):
-    return get_text(parent, "Website prompt", message, text=text, origin=website_origin(origin))
+def website_prompt(parent, message, origin, text, *, max_length=None):
+    return get_text(parent, "Website prompt", message, text=text, origin=website_origin(origin), max_length=max_length)
+
+
+def website_request(parent, kind, origin, message, text="", *, max_length=None):
+    """Return an accepted flag and input for a request from a website."""
+    if kind == "Alert":
+        website_alert(parent, message, origin)
+        return True, ""
+    if kind in ("Confirm", "Beforeunload"):
+        return website_confirm(parent, message, origin, leaving=kind == "Beforeunload"), ""
+    if kind == "Prompt":
+        value, accepted = website_prompt(parent, message, origin, text, max_length=max_length)
+        return accepted, value
+    return False, ""
