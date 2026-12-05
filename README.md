@@ -139,6 +139,8 @@ scheme, monospace font, size and background opacity. The terminal starts at
 50% background opacity and supports ANSI colours, truecolour and full-screen
 terminal applications.
 
+Full-screen programs such as `btm` use a solid background by default. Adjust this in **Settings → Terminal appearance**. Closing the program restores the saved shell opacity. [Preview 38 terminal walkthrough](https://iga.acemedia.ninja/blog/terminal-grid-and-saved-appearance/)
+
 ### Browse through Tor
 
 Choose **Settings → Tor** to install the verified Tor bundle where offered,
