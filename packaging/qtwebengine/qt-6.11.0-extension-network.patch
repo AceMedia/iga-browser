@@ -1,0 +1,416 @@
+diff --git a/src/core/content_browser_client_qt.cpp b/src/core/content_browser_client_qt.cpp
+index 98cd0f9..9e81b49 100644
+--- a/src/core/content_browser_client_qt.cpp
++++ b/src/core/content_browser_client_qt.cpp
+@@ -120,6 +120,8 @@
+ #include "common/extensions/extensions_client_qt.h"
+ #include "components/guest_view/browser/guest_view_base.h"
+ #include "extensions/browser/api/mime_handler_private/mime_handler_private.h"
++#include "extensions/browser/api/web_request/web_request_api.h"
++#include "extensions/browser/browser_context_keyed_api_factory.h"
+ #include "extensions/browser/event_router.h"
+ #include "extensions/browser/extension_protocols.h"
+ #include "extensions/browser/extension_registry.h"
+@@ -965,13 +967,16 @@ bool ContentBrowserClientQt::HasErrorPage(int httpStatusCode, content::WebConten
+ 
+ std::unique_ptr<content::LoginDelegate> ContentBrowserClientQt::CreateLoginDelegate(
+         const net::AuthChallengeInfo &authInfo, content::WebContents *web_contents,
+-        content::BrowserContext *browser_context, const content::GlobalRequestID & /*request_id*/,
+-        bool /*is_main_frame*/, bool /*is_request_for_navigation*/, const GURL &url,
+-        scoped_refptr<net::HttpResponseHeaders> /*response_headers*/, bool first_auth_attempt,
++        content::BrowserContext *browser_context, const content::GlobalRequestID &request_id,
++        bool /*is_main_frame*/, bool is_request_for_navigation, const GURL &url,
++        scoped_refptr<net::HttpResponseHeaders> response_headers, bool first_auth_attempt,
+         content::GuestPageHolder * /*guest_page_holder*/,
+         content::LoginDelegate::LoginAuthRequiredCallback auth_required_callback)
+ {
+     auto loginDelegate = std::make_unique<LoginDelegateQt>(authInfo, web_contents, url, first_auth_attempt, std::move(auth_required_callback));
++    loginDelegate->tryExtensionProxyAuthentication(browser_context, request_id,
++                                                   is_request_for_navigation,
++                                                   std::move(response_headers));
+     return loginDelegate;
+ }
+ 
+@@ -1302,6 +1307,20 @@ void ContentBrowserClientQt::WillCreateURLLoaderFactory(
+     Q_UNUSED(bypass_redirect_checks);
+     Q_UNUSED(disable_secure_dns);
+     Q_UNUSED(navigation_response_task_runner);
++#if BUILDFLAG(ENABLE_EXTENSIONS)
++    if (!browser_context->IsOffTheRecord()) {
++        auto *api = extensions::BrowserContextKeyedAPIFactory<extensions::WebRequestAPI>::Get(
++                browser_context);
++        if (api) {
++            const bool handles_redirects = api->MaybeProxyURLLoaderFactory(
++                    browser_context, frame, render_process_id, type, navigation_id, ukm_source_id,
++                    factory_builder, header_client, navigation_response_task_runner,
++                    request_initiator);
++            if (bypass_redirect_checks && handles_redirects)
++                *bypass_redirect_checks = true;
++        }
++    }
++#endif
+     mojo::PendingReceiver<network::mojom::URLLoaderFactory> proxied_receiver;
+     mojo::PendingRemote<network::mojom::URLLoaderFactory> pending_url_loader_factory;
+     if (factory_override) {
+diff --git a/src/core/extensions/extension_installer.cpp b/src/core/extensions/extension_installer.cpp
+index 9d2559e..5433cd0 100644
+--- a/src/core/extensions/extension_installer.cpp
++++ b/src/core/extensions/extension_installer.cpp
+@@ -142,7 +142,7 @@ void ExtensionInstaller::loadFinished(const base::FilePath &source,
+     }
+ 
+     auto extension = loadingInfo.extension;
+-    m_manager->onExtensionInstalled(extension.get());
++    m_manager->onExtensionInstalled(extension.get(), loadingInfo.rulesetInstallPrefs);
+ }
+ 
+ void ExtensionInstaller::uninstallExtension(scoped_refptr<const Extension> extension)
+diff --git a/src/core/extensions/extension_loader.cpp b/src/core/extensions/extension_loader.cpp
+index eafb641..373796f 100644
+--- a/src/core/extensions/extension_loader.cpp
++++ b/src/core/extensions/extension_loader.cpp
+@@ -12,6 +12,10 @@
+ #include "base/files/file_util.h"
+ #include "base/task/sequenced_task_runner.h"
+ #include "content/public/browser/browser_context.h"
++#include "extensions/browser/api/declarative_net_request/install_index_helper.h"
++#include "extensions/browser/api/declarative_net_request/rules_monitor_service.h"
++#include "extensions/browser/api/web_request/web_request_api.h"
++#include "extensions/browser/browser_context_keyed_api_factory.h"
+ #include "extensions/browser/extension_file_task_runner.h"
+ #include "extensions/browser/extension_prefs.h"
+ #include "extensions/browser/extension_registrar.h"
+@@ -65,7 +69,15 @@ ExtensionLoader::LoadingInfo ExtensionLoader::loadExtensionOnFileThread(const ba
+         return result;
+     }
+ 
+-    result.extension = extension;
++    auto rulesetInstallPrefs =
++            declarative_net_request::InstallIndexHelper::IndexAndPersistRulesOnInstall(*extension);
++    if (!rulesetInstallPrefs.has_value()) {
++        result.error = std::move(rulesetInstallPrefs.error());
++        return result;
++    }
++
++    result.rulesetInstallPrefs = std::move(rulesetInstallPrefs.value());
++    result.extension = std::move(extension);
+     return result;
+ }
+ 
+@@ -80,12 +92,21 @@ void ExtensionLoader::loadExtension(const base::FilePath &path)
+             base::BindOnce(&ExtensionLoader::loadExtensionFinished, m_weakFactory.GetWeakPtr()));
+ }
+ 
+-void ExtensionLoader::addExtension(scoped_refptr<const Extension> extension)
++void ExtensionLoader::addExtension(scoped_refptr<const Extension> extension,
++                                   const base::Value::Dict &rulesetInstallPrefs)
+ {
+-    if (extensions().Contains(extension->id()))
++    if (extensions().Contains(extension->id())) {
+         m_extensionRegistrar->ReloadExtensionWithQuietFailure(extension->id());
+-    else
+-        m_extensionRegistry->AddDisabled(extension);
++        return;
++    }
++
++    if (!rulesetInstallPrefs.empty()) {
++        ExtensionPrefs::Get(m_browserContext)->UpdateExtensionPref(
++                extension->id(), ExtensionPrefs::kDNRStaticRulesetPref,
++                base::Value(rulesetInstallPrefs.Clone()));
++    }
++
++    m_extensionRegistry->AddDisabled(extension);
+ }
+ 
+ void ExtensionLoader::reloadExtension(const std::string &id)
+@@ -103,7 +124,7 @@ void ExtensionLoader::loadExtensionFinished(const LoadingInfo &loadingInfo)
+     scoped_refptr<const Extension> extension = loadingInfo.extension;
+     Q_ASSERT(extension);
+ 
+-    addExtension(extension);
++    addExtension(extension, loadingInfo.rulesetInstallPrefs);
+     m_manager->onExtensionLoaded(extension.get());
+ }
+ 
+@@ -125,8 +146,12 @@ void ExtensionLoader::disableExtension(const std::string &id)
+ 
+ void ExtensionLoader::enableExtension(const std::string &id)
+ {
+-    if (isExtensionLoaded(id) && !isExtensionEnabled(id))
++    if (isExtensionLoaded(id) && !isExtensionEnabled(id)) {
++        // Start observing before EnableExtension dispatches OnExtensionLoaded.
++        declarative_net_request::RulesMonitorService::Get(m_browserContext);
++        BrowserContextKeyedAPIFactory<WebRequestAPI>::Get(m_browserContext);
+         m_extensionRegistrar->EnableExtension(id);
++    }
+ }
+ 
+ bool ExtensionLoader::isExtensionEnabled(const std::string &id)
+diff --git a/src/core/extensions/extension_loader.h b/src/core/extensions/extension_loader.h
+index 34d3c5c..a320a0e 100644
+--- a/src/core/extensions/extension_loader.h
++++ b/src/core/extensions/extension_loader.h
+@@ -12,6 +12,7 @@
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/scoped_refptr.h"
+ #include "base/memory/weak_ptr.h"
++#include "base/values.h"
+ #include "extensions/browser/extension_registrar.h"
+ #include "extensions/common/extension_set.h"
+ 
+@@ -36,6 +37,7 @@ public:
+         scoped_refptr<const extensions::Extension> extension{};
+         std::string error{};
+         base::FilePath path{};
++        base::Value::Dict rulesetInstallPrefs;
+     };
+     static LoadingInfo loadExtensionOnFileThread(const base::FilePath &path);
+ 
+@@ -46,7 +48,8 @@ public:
+     void unloadExtension(const std::string &id);
+     void reloadExtension(const std::string &id);
+ 
+-    void addExtension(scoped_refptr<const extensions::Extension> extension);
++    void addExtension(scoped_refptr<const extensions::Extension> extension,
++                      const base::Value::Dict &rulesetInstallPrefs);
+     extensions::ExtensionSet extensions() const;
+ 
+     void enableExtension(const std::string &id);
+diff --git a/src/core/extensions/extension_manager.cpp b/src/core/extensions/extension_manager.cpp
+index b7ce987..2fcd1b2 100644
+--- a/src/core/extensions/extension_manager.cpp
++++ b/src/core/extensions/extension_manager.cpp
+@@ -166,9 +166,10 @@ void ExtensionManager::onExtensionLoadError(const QString &path, const std::stri
+             QWebEngineExtensionInfo(createWebEngineExtensionData(this, path, error)));
+ }
+ 
+-void ExtensionManager::onExtensionInstalled(const Extension *extension)
++void ExtensionManager::onExtensionInstalled(const Extension *extension,
++                                           const base::Value::Dict &rulesetInstallPrefs)
+ {
+-    m_loader->addExtension(extension);
++    m_loader->addExtension(extension, rulesetInstallPrefs);
+     Q_Q(QWebEngineExtensionManager);
+     Q_EMIT q->installFinished(
+             QWebEngineExtensionInfo(createWebEngineExtensionData(this, extension)));
+diff --git a/src/core/extensions/extension_manager.h b/src/core/extensions/extension_manager.h
+index a0e620f..25bf0d4 100644
+--- a/src/core/extensions/extension_manager.h
++++ b/src/core/extensions/extension_manager.h
+@@ -18,6 +18,10 @@
+ 
+ #include <memory>
+ 
++namespace base {
++class DictValue;
++}
++
+ namespace content {
+ class BrowserContext;
+ }
+@@ -59,7 +63,7 @@ public:
+     QList<QWebEngineExtensionInfo> extensions();
+ 
+     void onExtensionLoaded(const extensions::Extension *);
+-    void onExtensionInstalled(const extensions::Extension *);
++    void onExtensionInstalled(const extensions::Extension *, const base::DictValue &rulesetInstallPrefs);
+     void onExtensionUninstalled(const std::string &id);
+     void onExtensionLoadError(const QString &path, const std::string &error);
+     void onExtensionInstallError(const QString &path, const std::string &error);
+diff --git a/src/core/login_delegate_qt.cpp b/src/core/login_delegate_qt.cpp
+index f8fe9a8..ea1f738 100644
+--- a/src/core/login_delegate_qt.cpp
++++ b/src/core/login_delegate_qt.cpp
+@@ -12,9 +12,18 @@
+ #include "content/public/browser/browser_task_traits.h"
+ #include "content/public/browser/browser_thread.h"
+ #include "content/public/browser/render_view_host.h"
++#include "extensions/buildflags/buildflags.h"
++#include "net/http/http_response_headers.h"
+ #include "net/url_request/url_request.h"
+ #include "services/network/public/cpp/features.h"
+ 
++#if BUILDFLAG(ENABLE_EXTENSIONS)
++#include "base/task/bind_post_task.h"
++#include "content/public/browser/browser_context.h"
++#include "extensions/browser/api/web_request/web_request_api.h"
++#include "extensions/browser/browser_context_keyed_api_factory.h"
++#endif
++
+ #include "authentication_dialog_controller.h"
+ #include "authentication_dialog_controller_p.h"
+ #include "type_conversion.h"
+@@ -63,9 +72,52 @@ bool LoginDelegateQt::isProxy() const
+     return m_authInfo.is_proxy;
+ }
+ 
++void LoginDelegateQt::tryExtensionProxyAuthentication(
++        content::BrowserContext *browserContext, const content::GlobalRequestID &requestId,
++        bool forNavigation, scoped_refptr<net::HttpResponseHeaders> responseHeaders)
++{
++#if BUILDFLAG(ENABLE_EXTENSIONS)
++    if (!isProxy() || !browserContext || browserContext->IsOffTheRecord())
++        return;
++
++    auto *api = extensions::BrowserContextKeyedAPIFactory<extensions::WebRequestAPI>::Get(
++            browserContext);
++    if (api) {
++        m_extensionAuthPending = api->MaybeProxyAuthRequest(
++                browserContext, m_authInfo, std::move(responseHeaders), requestId, forNavigation,
++                base::BindPostTask(content::GetUIThreadTaskRunner({}),
++                                   base::BindOnce(&LoginDelegateQt::onExtensionProxyAuthentication,
++                                                  m_weakFactory.GetWeakPtr())),
++                nullptr);
++    }
++#else
++    Q_UNUSED(browserContext);
++    Q_UNUSED(requestId);
++    Q_UNUSED(forNavigation);
++    Q_UNUSED(responseHeaders);
++#endif
++}
++
++void LoginDelegateQt::onExtensionProxyAuthentication(
++        const std::optional<net::AuthCredentials> &credentials, bool cancel)
++{
++    m_extensionAuthPending = false;
++    if (!m_auth_required_callback)
++        return;
++    if (cancel) {
++        std::move(m_auth_required_callback).Run(std::nullopt);
++    } else if (credentials) {
++        std::move(m_auth_required_callback).Run(credentials);
++    } else {
++        triggerDialog();
++    }
++}
++
+ void LoginDelegateQt::triggerDialog()
+ {
+     Q_ASSERT(content::BrowserThread::CurrentlyOn(content::BrowserThread::UI));
++    if (m_extensionAuthPending || !m_auth_required_callback)
++        return;
+ 
+     if (!web_contents())
+         return sendAuthToRequester(false, QString(), QString());
+diff --git a/src/core/login_delegate_qt.h b/src/core/login_delegate_qt.h
+index c6e28ce..c5f6fd2 100644
+--- a/src/core/login_delegate_qt.h
++++ b/src/core/login_delegate_qt.h
+@@ -15,6 +15,11 @@
+ namespace net {
+ class AuthChallengeInfo;
+ class AuthCredentials;
++class HttpResponseHeaders;
++}
++
++namespace content {
++struct GlobalRequestID;
+ }
+ 
+ namespace QtWebEngineCore {
+@@ -38,14 +43,21 @@ public:
+     bool isProxy() const;
+ 
+     void sendAuthToRequester(bool success, const QString &user, const QString &password);
++    void tryExtensionProxyAuthentication(content::BrowserContext *browserContext,
++                                         const content::GlobalRequestID &requestId,
++                                         bool forNavigation,
++                                         scoped_refptr<net::HttpResponseHeaders> responseHeaders);
+ 
+ private:
+     void triggerDialog();
++    void onExtensionProxyAuthentication(const std::optional<net::AuthCredentials> &credentials,
++                                        bool cancel);
+ 
+     net::AuthChallengeInfo m_authInfo;
+ 
+     GURL m_url;
+     LoginAuthRequiredCallback m_auth_required_callback;
++    bool m_extensionAuthPending = false;
+     base::WeakPtrFactory<LoginDelegateQt> m_weakFactory;
+ 
+     // This member is used to keep authentication dialog controller alive until
+diff --git a/src/core/net/proxy_config_service_qt.cpp b/src/core/net/proxy_config_service_qt.cpp
+index 9d43467..6991b16 100644
+--- a/src/core/net/proxy_config_service_qt.cpp
++++ b/src/core/net/proxy_config_service_qt.cpp
+@@ -10,7 +10,9 @@
+ 
+ #include "proxy_config_service_qt.h"
+ 
++#include "base/functional/bind.h"
+ #include "components/proxy_config/pref_proxy_config_tracker_impl.h"
++#include "components/proxy_config/proxy_config_pref_names.h"
+ #include "net/base/proxy_server.h"
+ 
+ #include <QNetworkProxy>
+@@ -43,6 +45,12 @@ ProxyConfigServiceQt::ProxyConfigServiceQt(PrefService *prefService,
+                   : ProxyPrefs::CONFIG_UNSET)
+ {
+     DETACH_FROM_SEQUENCE(m_sequenceChecker);
++    if (prefService) {
++        m_prefChangeRegistrar.Init(prefService);
++        m_prefChangeRegistrar.Add(proxy_config::prefs::kProxy,
++                base::BindRepeating(&ProxyConfigServiceQt::OnProfileProxyPrefChanged,
++                                    base::Unretained(this)));
++    }
+ }
+ 
+ ProxyConfigServiceQt::~ProxyConfigServiceQt()
+@@ -68,6 +76,12 @@ net::ProxyConfigService::ConfigAvailability ProxyConfigServiceQt::GetLatestProxy
+ {
+     DCHECK_CALLED_ON_VALID_SEQUENCE(m_sequenceChecker);
+     m_usesSystemConfiguration = QNetworkProxyFactory::usesSystemConfiguration();
++    // Extension preferences belong to this profile's network contexts. Let
++    // them take effect even when Qt's application proxy is the fallback.
++    if (m_prefState == ProxyPrefs::CONFIG_EXTENSION) {
++        *config = m_prefConfig;
++        return CONFIG_VALID;
++    }
+     if (m_usesSystemConfiguration) {
+         // Use Chromium's base service to retrieve system settings
+         net::ProxyConfigWithAnnotation systemConfig;
+@@ -135,6 +149,14 @@ void ProxyConfigServiceQt::OnLazyPoll()
+     }
+ }
+ 
++void ProxyConfigServiceQt::OnProfileProxyPrefChanged()
++{
++    DCHECK_CALLED_ON_VALID_SEQUENCE(m_sequenceChecker);
++    m_prefState = PrefProxyConfigTrackerImpl::ReadPrefConfig(
++            m_prefChangeRegistrar.prefs(), &m_prefConfig);
++    Update();
++}
++
+ // Called when the base service changed
+ void ProxyConfigServiceQt::OnProxyConfigChanged(const net::ProxyConfigWithAnnotation &config, ConfigAvailability availability)
+ {
+diff --git a/src/core/net/proxy_config_service_qt.h b/src/core/net/proxy_config_service_qt.h
+index b3ec0ca..2a8eed0 100644
+--- a/src/core/net/proxy_config_service_qt.h
++++ b/src/core/net/proxy_config_service_qt.h
+@@ -7,6 +7,7 @@
+ 
+ #include "base/observer_list.h"
+ #include "base/task/sequenced_task_runner.h"
++#include "components/prefs/pref_change_registrar.h"
+ #include "net/proxy_resolution/proxy_config.h"
+ #include "net/proxy_resolution/proxy_config_service.h"
+ #include "net/proxy_resolution/proxy_config_with_annotation.h"
+@@ -40,6 +41,7 @@ private:
+ 
+     // Retrieve new proxy settings and notify observers.
+     void Update();
++    void OnProfileProxyPrefChanged();
+ 
+     // Makes sure that the observer registration with the base service is set up.
+     void RegisterObserver();
+@@ -58,6 +60,7 @@ private:
+     // Configuration as defined by prefs.
+     net::ProxyConfigWithAnnotation m_prefConfig;
+     ProxyPrefs::ConfigState m_prefState;
++    PrefChangeRegistrar m_prefChangeRegistrar;
+ 
+     SEQUENCE_CHECKER(m_sequenceChecker);
+ };
