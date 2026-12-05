@@ -205,3 +205,17 @@ def website_alert(parent, message, origin):
 
     button = QMessageBox.StandardButton.Ok
     _show(parent, "Website message", message, button, button, origin=website_origin(origin))
+
+
+def website_confirm(parent, message, origin, *, leaving=False):
+    from PyQt6.QtWidgets import QMessageBox
+
+    return question(parent, "Leave this page?" if leaving else "Website confirmation",
+                    "Changes you made may not be saved." if leaving else message,
+                    origin=website_origin(origin),
+                    accept="Leave page" if leaving else "OK",
+                    decline="Stay" if leaving else "Cancel") == QMessageBox.StandardButton.Yes
+
+
+def website_prompt(parent, message, origin, text):
+    return get_text(parent, "Website prompt", message, text=text, origin=website_origin(origin))

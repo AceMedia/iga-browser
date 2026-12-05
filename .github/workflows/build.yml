@@ -117,6 +117,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./packaging/windows/build-addon-host.ps1
+      - name: Test themed JavaScript dialogs in the Windows add-on host
+        if: runner.os == 'Windows'
+        run: python tests/fixtures/addon_dialogs_smoke.py dist/IGA-AddonHost-windows-x64.exe
       - uses: actions/upload-artifact@v4
         with:
           name: IGA-${{ matrix.target }}

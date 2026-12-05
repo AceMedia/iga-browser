@@ -7,9 +7,10 @@ from queue import Empty, SimpleQueue
 from tempfile import TemporaryDirectory
 from threading import Thread
 
-from PyQt6.QtCore import QEventLoop, QProcess, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEventLoop, QProcess, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QWindow
-from PyQt6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMenu,
+                             QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
 from . import addon_host, dialogs, updates
 from .browser import is_onion_address, search_template, to_url
@@ -116,8 +117,8 @@ class AddonTab(QWidget):
         self.address.returnPressed.connect(self.navigate)
         self.host.start()
 
-    def send(self, kind, value=None):
-        data = json.dumps({"kind": kind, "value": value}).encode("utf-8")
+    def send(self, kind, value=None, **fields):
+        data = json.dumps({"kind": kind, "value": value, **fields}).encode("utf-8")
         self.host.write(data + b"\n")
 
     def navigate(self, address=None):
@@ -175,6 +176,9 @@ class AddonTab(QWidget):
                 self.stop()
                 return
             match message["kind"]:
+                case "script_dialog":
+                    QTimer.singleShot(0, lambda message=message: self._script_dialog(message))
+                    continue
                 case "ready":
                     self._attach(message["handle"])
                 case "page":
@@ -193,6 +197,23 @@ class AddonTab(QWidget):
                 case "error":
                     self._show_error(message["message"])
             self.state_changed.emit(message)
+
+    def _script_dialog(self, request):
+        if self.closing:
+            return
+        accepted, value = False, ""
+        if self.isVisible() and QApplication.activeModalWidget() is None:
+            origin, message = QUrl(request["url"]), request["message"]
+            match request["type"]:
+                case "Alert":
+                    dialogs.website_alert(self, message, origin)
+                    accepted = True
+                case "Confirm" | "Beforeunload":
+                    accepted = dialogs.website_confirm(self, message, origin, leaving=request["type"] == "Beforeunload")
+                case "Prompt":
+                    value, accepted = dialogs.website_prompt(self, message, origin, request["text"])
+        if not self.closing:
+            self.send("script_reply", value, dialog=request["dialog"], accepted=accepted)
 
     def _attach(self, handle):
         owner = wintypes.DWORD()

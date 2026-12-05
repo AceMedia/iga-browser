@@ -1,5 +1,6 @@
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
+using System.Text;
 using System.Text.Json;
 
 internal static class Program
@@ -9,12 +10,13 @@ internal static class Program
         protected override bool ShowWithoutActivation => true;
     }
 
-    private sealed record Command(string kind, string? value);
+    private sealed record Command(string kind, string? value, int? dialog = null, bool accepted = false);
 
     [STAThread]
     private static int Main(string[] args)
     {
         if (args.Length != 1) return 2;
+        Console.InputEncoding = Encoding.UTF8;
         ApplicationConfiguration.Initialize();
         using var window = new BrowserWindow
         {
@@ -53,6 +55,36 @@ internal static class Program
                 page.Settings.IsWebMessageEnabled = false;
                 page.Settings.IsStatusBarEnabled = false;
                 page.Settings.AreDefaultContextMenusEnabled = true;
+                page.Settings.AreDefaultScriptDialogsEnabled = false;
+                int dialogSequence = 0;
+                (int id, CoreWebView2ScriptDialogOpeningEventArgs args, CoreWebView2Deferral deferral)? pendingDialog = null;
+                page.ScriptDialogOpening += (_, e) =>
+                {
+                    if (pendingDialog is not null) return;
+                    var request = (id: ++dialogSequence, args: e, deferral: e.GetDeferral());
+                    pendingDialog = request;
+                    Send(new { kind = "script_dialog", dialog = request.id, type = e.Kind.ToString(),
+                               url = e.Uri, message = e.Message, text = e.DefaultText });
+                };
+                void CompleteDialog(Command? response)
+                {
+                    if (pendingDialog is not { } request || (response is not null && response.dialog != request.id))
+                        return;
+                    pendingDialog = null;
+                    try
+                    {
+                        if (response?.accepted == true)
+                        {
+                            if (request.args.Kind == CoreWebView2ScriptDialogKind.Prompt)
+                                request.args.ResultText = response.value ?? "";
+                            request.args.Accept();
+                        }
+                    }
+                    finally
+                    {
+                        request.deferral.Complete();
+                    }
+                }
                 page.NavigationStarting += (_, e) =>
                 {
                     bool registeredPopup = popups.Values.Any(popup => e.Uri == popup.AbsoluteUri);
@@ -74,7 +106,14 @@ internal static class Program
                 page.DocumentTitleChanged += (_, _) => PageState();
                 page.ProcessFailed += (_, e) => Send(new { kind = "error", message = "Browser process " + e.ProcessFailedKind });
                 Send(new { kind = "ready", handle = window.Handle.ToInt64(), runtime = environment.BrowserVersionString });
-                await ReadCommands(page, window, registry, managed, popups, Send);
+                try
+                {
+                    await ReadCommands(page, window, registry, managed, popups, Send, CompleteDialog);
+                }
+                finally
+                {
+                    CompleteDialog(null);
+                }
             }
             catch (Exception error)
             {
@@ -91,7 +130,8 @@ internal static class Program
     }
 
     private static async Task ReadCommands(CoreWebView2 page, Form window, string registry,
-        Dictionary<string, string> managed, Dictionary<string, Uri> popups, Action<object> send)
+        Dictionary<string, string> managed, Dictionary<string, Uri> popups, Action<object> send,
+        Action<Command> completeDialog)
     {
         void SaveRegistry()
         {
@@ -110,6 +150,9 @@ internal static class Program
                 if (command is null || command.kind == "close") return;
                 switch (command.kind)
                 {
+                    case "script_reply":
+                        completeDialog(command);
+                        break;
                     case "navigate" when CanBrowse(command.value):
                         page.Navigate(command.value!);
                         break;

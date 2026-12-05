@@ -2536,15 +2536,11 @@ def build(win, host, initial_url=None, restore_urls=()):
                 self._website_dialog(lambda: dialogs.website_alert(win, message, origin))
 
             def javaScriptConfirm(self, origin, message):
-                answer = self._website_dialog(lambda: dialogs.question(
-                    win, "Website confirmation", message, origin=dialogs.website_origin(origin),
-                    accept="OK", decline="Cancel",
-                ))
-                return answer == QMessageBox.StandardButton.Yes
+                return bool(self._website_dialog(lambda: dialogs.website_confirm(win, message, origin)))
 
             def javaScriptPrompt(self, origin, message, default_value):
-                response = self._website_dialog(lambda: dialogs.get_text(
-                    win, "Website prompt", message, text=default_value, origin=dialogs.website_origin(origin),
+                response = self._website_dialog(lambda: dialogs.website_prompt(
+                    win, message, origin, default_value,
                 ))
                 value, accepted = response or ("", False)
                 return accepted, value
