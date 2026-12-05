@@ -153,7 +153,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             for _title, pane in terminal_tabs:
                 pane.disconnect()
             for pane in auxiliary_tabs:
-                if getattr(pane, 'is_tor_tab', False):
+                if getattr(pane, 'is_tor_tab', False) or getattr(pane, 'is_addon_tab', False):
                     pane.stop()
             terminal_cleanup.wait(5)
             save_session()
@@ -318,6 +318,14 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
                 background: $bg; color: $text;
             }
             QMainWindow[terminalVisible="true"] { background: transparent; }
+            QScrollArea#igaInternalPage, QScrollArea#igaInternalPage QWidget#igaInternalBody {
+                background: $bg; color: $text;
+            }
+            QScrollArea#igaInternalPage QLabel, QScrollArea#igaInternalPage QRadioButton,
+            QScrollArea#igaInternalPage QCheckBox { color: $text; }
+            QScrollArea#igaInternalPage QRadioButton:disabled,
+            QScrollArea#igaInternalPage QCheckBox:disabled { color: $muted; }
+            QSplitter#igaSplitPanes::handle { background: $border; }
             QMenu, QToolTip { background: $panel; color: $text; border: 1px solid $border; padding: 5px; }
             QMenu { border-top: 2px solid $menuHighlight; }
             QFrame#igaTourCard { background: $panel; color: $text; border: 1px solid $accent; }
@@ -552,7 +560,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             return
         pane = auxiliary_tabs[index] if 0 <= index < len(auxiliary_tabs) else view
         terminal_stack.setCurrentWidget(pane)
-        terminal_visible = pane is not view and not getattr(pane, "is_tor_tab", False)
+        terminal_visible = any(item is pane for _title, item in terminal_tabs)
         window.setProperty("terminalVisible", terminal_visible and window.terminal_glass)
         window.style().unpolish(window)
         window.style().polish(window)
@@ -563,7 +571,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
 
     def auxiliary_details():
         terminal_names = {pane: title for title, pane in terminal_tabs}
-        return [(pane.tab_title if getattr(pane, "is_tor_tab", False) else terminal_names[pane],
+        return [(terminal_names[pane] if pane in terminal_names else pane.tab_title,
                  getattr(pane, "is_tor_tab", False)) for pane in auxiliary_tabs]
 
     def close_auxiliary(index):
@@ -571,14 +579,15 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             return
         pane = auxiliary_tabs[index]
         is_tor = getattr(pane, "is_tor_tab", False)
-        if not is_tor and pane.connected and QMessageBox.question(
+        is_terminal = not is_tor and not getattr(pane, "is_addon_tab", False)
+        if is_terminal and pane.connected and QMessageBox.question(
             window, "Close terminal?", "Close this terminal and end its session?"
         ) != QMessageBox.StandardButton.Yes:
             return
         if active_auxiliary() == index:
             select_auxiliary(-1)
         auxiliary_tabs.pop(index)
-        if is_tor:
+        if not is_terminal:
             pane.stop()
         else:
             terminal_tabs[:] = [(title, item) for title, item in terminal_tabs if item is not pane]
@@ -667,6 +676,10 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
         window.open_terminal = new_terminal
         window.open_ssh_terminal = lambda: new_terminal(remote=True)
     settings = menu.addMenu("Settings")
+    window.iga_settings_menu = settings
+    settings_page = settings.addAction("Open Settings", lambda: view.open_external("iga:settings"))
+    settings_page.setProperty("iga_internal_settings", True)
+    settings.addSeparator()
     if not private_mode:
         private_key = "Ctrl+Alt+T" if sys.platform in ("win32", "darwin") else "Ctrl+Shift+P"
         private_shortcut = QShortcut(QKeySequence(private_key), window)
@@ -682,6 +695,10 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
         settings.addAction("Browser setup…", configure_browser)
     if not private_mode:
         settings.addAction("Terminal appearance…", change_terminal_appearance)
+        if sys.platform == "win32":
+            from . import addon_tab
+
+            addon_tab.add_action(window, settings, regular_folder, auxiliary_tabs, select_auxiliary, add_auxiliary)
     tab_settings = settings.addMenu("Tabs and menus")
     placement = QActionGroup(tab_settings)
     placement.setExclusive(True)
@@ -866,15 +883,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
                 window, "IGA update", preferences.value("last_update_failure", "IGA could not finish the update. Check for updates to try again.")))
 
     def show_about():
-        about = QMessageBox(window)
-        about.setWindowTitle("About IGA")
-        about.setText(f"IGA {updates.CURRENT}")
-        about.setInformativeText("See what changed in this release.")
-        changelog = about.addButton("Open changelog", QMessageBox.ButtonRole.ActionRole)
-        about.addButton(QMessageBox.StandardButton.Close)
-        about.exec()
-        if about.clickedButton() is changelog:
-            view.open_external(updates.CHANGELOG)
+        view.open_external("iga:about")
 
     def show_update_log():
         lines = updates.read_update_log(folder)
@@ -887,6 +896,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
 
     update_log = help_menu.addAction("Update log")
     update_log.triggered.connect(show_update_log)
+    window.iga_about_actions += (update_log,)
     about_action = help_menu.addAction("About IGA")
     about_action.triggered.connect(show_about)
     tour_action = help_menu.addAction("Browser tour")

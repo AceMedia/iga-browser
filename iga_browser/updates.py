@@ -17,7 +17,7 @@ RELEASES = "https://github.com/AceMedia/iga-browser/releases"
 FEED = "https://api.github.com/repos/AceMedia/iga-browser/releases?per_page=10"
 WINDOWS_FEED = "https://iga.acemedia.ninja/updates.json"
 TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)(?:-preview\.(\d+))?")
-CURRENT = "v0.1.0-preview.36"
+CURRENT = "v0.1.0-preview.37"
 CHANGELOG = "https://iga.acemedia.ninja/changelog/"
 WINDOWS_SETUP = "IGA-Setup-windows-x64.exe"
 MAX_SETUP_BYTES = 500 * 1024 * 1024
@@ -45,11 +45,11 @@ def latest(entries, current=CURRENT, windows=False, *, allow_repair=False):
     return max(releases, key=lambda release: release[0])[1:] if releases else None
 
 
-def windows_asset(entry):
+def windows_asset(entry, *, name=WINDOWS_SETUP):
     tag = entry["tag_name"]
-    url = f"{RELEASES}/download/{tag}/{WINDOWS_SETUP}"
+    url = f"{RELEASES}/download/{tag}/{name}"
     for asset in entry.get("assets", ()):
-        if asset.get("name") != WINDOWS_SETUP or asset.get("browser_download_url") != url:
+        if asset.get("name") != name or asset.get("browser_download_url") != url:
             continue
         digest = asset.get("digest") or ""
         size = asset.get("size")
@@ -58,10 +58,10 @@ def windows_asset(entry):
     return None
 
 
-def download_setup(asset, folder=None, progress=None):
+def download_setup(asset, folder=None, progress=None, *, name=WINDOWS_SETUP):
     url, digest, size = asset
     directory = Path(tempfile.mkdtemp(prefix="iga-update-", dir=folder))
-    installer = directory / WINDOWS_SETUP
+    installer = directory / name
     hasher = hashlib.sha256()
     total = 0
     try:
@@ -566,6 +566,8 @@ def add_menu(window, menu, preferences, folder, enabled=True):
         manual.setVisible(False)
         automatic.setVisible(False)
         debug.setVisible(False)
+    window.iga_about_actions = (manual, restart) if manual.isVisible() else ()
+    window.iga_update_settings = (automatic, debug) if automatic.isVisible() else ()
     timer.timeout.connect(check_if_enabled)
     poll.timeout.connect(complete)
     if enabled:

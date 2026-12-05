@@ -192,10 +192,12 @@ def apply_native_frame(window):
 
 
 def build_menu_bar(window, browser_view):
+    from html import escape
+
     from PyQt6.QtCore import QEvent, QMimeData, QPoint, QSignalBlocker, QSize, Qt, QTimer
     from PyQt6.QtGui import QColor, QDrag, QIcon, QPainter, QPixmap
     from PyQt6.QtWidgets import (QApplication, QDockWidget, QFrame, QHBoxLayout, QInputDialog, QLabel, QListWidget, QListWidgetItem,
-                                 QMenu, QPushButton, QSizePolicy, QTabBar, QToolButton, QVBoxLayout, QWidget)
+                                 QMenu, QPushButton, QSizePolicy, QTabBar, QToolButton, QToolTip, QVBoxLayout, QWidget)
 
     custom_frame = sys.platform != "darwin"
     if custom_frame:
@@ -492,7 +494,22 @@ def build_menu_bar(window, browser_view):
             if width:
                 painter.fillRect(round(rect.x() + index * cell), rect.bottom() - 2, width, 2, progress_colour)
 
+    def show_tab_tip(widget, index, event):
+        if not 0 <= index < tabs.count():
+            return False
+        heading = escape(tabs.accessibleTabName(index))
+        details = browser_view.caption_status(index)
+        body = "<br>".join(escape(text) for text in details)
+        anchor = widget.tabRect(index) if widget is tabs else widget.rect()
+        QToolTip.showText(event.globalPos(), f"<b>{heading}</b>" + (f"<br>{body}" if body else ""), widget, anchor)
+        return True
+
     class CaptionTabs(QTabBar):
+        def event(self, event):
+            if event.type() == QEvent.Type.ToolTip and show_tab_tip(self, self.tabAt(event.pos()), event):
+                return True
+            return super().event(event)
+
         def minimumSizeHint(self):
             return QSize(0, super().minimumSizeHint().height())
 
@@ -816,6 +833,11 @@ def build_menu_bar(window, browser_view):
             layout.addWidget(label, 1)
             layout.addWidget(close)
 
+        def event(self, event):
+            if event.type() == QEvent.Type.ToolTip and show_tab_tip(self, side_tabs.row(self.item), event):
+                return True
+            return super().event(event)
+
         def paintEvent(self, event):
             super().paintEvent(event)
             if self.group is not None:
@@ -880,6 +902,7 @@ def build_menu_bar(window, browser_view):
         groups = getattr(browser_view, "caption_groups", lambda: ())()
         media = browser_view.caption_media()
         media_art = browser_view.caption_media_art()
+        panes = browser_view.caption_panes()
         with QSignalBlocker(tabs), QSignalBlocker(side_tabs):
             side_tabs.clear()
             while tabs.count() > len(titles):
@@ -887,14 +910,16 @@ def build_menu_bar(window, browser_view):
             for index, original_title in enumerate(titles):
                 media_info = media[index] if index < len(media) else None
                 title = (media_info.get("title") or original_title) if media_info else original_title
+                pane = panes[index] if index < len(panes) else ""
+                label = f'{"L" if pane == "Left pane" else "R"} · {title}' if pane else title
                 group = groups[index] if index < len(groups) else None
                 previous_group = groups[index - 1] if 0 < index < len(groups) else None
                 first_group = group is not None and (previous_group is None or previous_group.key != group.key)
                 if index >= tabs.count():
-                    tabs.addTab(title)
+                    tabs.addTab(label)
                     tabs.setTabButton(index, close_side, CloseSlot(tabs))
-                elif tabs.tabText(index) != title:
-                    tabs.setTabText(index, title)
+                elif tabs.tabText(index) != label:
+                    tabs.setTabText(index, label)
                 left_side = QTabBar.ButtonPosition.LeftSide
                 needs_media = bool(media_info and media_info.get("can_control"))
                 leading_group = group if first_group else None
@@ -945,6 +970,8 @@ def build_menu_bar(window, browser_view):
                 tabs.setTabTextColor(index, ink)
                 tab_tip = (f"Tor tab · {title}" if window.tor_mode or tor_tab else
                            f"Private tab · {title}" if private_tab else title)
+                if pane:
+                    tab_tip += f" · {pane}"
                 if group is not None:
                     tab_tip += f" · Group: {group.name}"
                 if media_info:
@@ -960,7 +987,7 @@ def build_menu_bar(window, browser_view):
                 item.setForeground(ink)
                 item.setSizeHint(QSize(0, ROW_HEIGHT))
                 side_tabs.addItem(item)
-                side_tabs.setItemWidget(item, SideTabRow(item, title, icon, ink, tab_tip, media_info, group, first_group, media_art[index] if index < len(media_art) else None))
+                side_tabs.setItemWidget(item, SideTabRow(item, label, icon, ink, tab_tip, media_info, group, first_group, media_art[index] if index < len(media_art) else None))
             tabs.setCurrentIndex(selected)
             side_tabs.setCurrentRow(selected)
         position_media_covers()

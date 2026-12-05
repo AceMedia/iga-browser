@@ -7,6 +7,7 @@ import re
 import shutil
 from urllib.parse import parse_qs, quote_plus, unquote, urlsplit
 
+from . import internal_pages
 from .tab_groups import TabStrip
 
 TAB = "IGA"
@@ -129,6 +130,9 @@ def to_url(text, search=None):
     lower = text.lower()
     if lower in ("about:blank", START):
         return "url", lower
+    own_address = internal_pages.address(text)
+    if own_address:
+        return "url", own_address
     if lower.startswith(("http://", "https://")):
         if not urlsplit(text).netloc:
             return "refuse", "That address has no site name after the //."
@@ -197,7 +201,7 @@ def shown_address(url):
 def security_mark(url):
     """The small words beside the address bar."""
     url = url or ""
-    if url == START or url.startswith("iga-internal:") or url.startswith("data:"):
+    if url == START or url in internal_pages.PAGES or url.startswith("iga-internal:") or url.startswith("data:"):
         return "this app's own page"
     if url.startswith("https://"):
         return "secure connection"
@@ -209,7 +213,9 @@ def security_mark(url):
 def page_label(title, url, most=18):
     """What a page's tab in the strip shows: its title, else its site, else 'New page', cut to `most`."""
     url = url or ""
-    if security_mark(url) == "this app's own page":
+    if url in internal_pages.PAGES:
+        words = internal_pages.PAGES[url]
+    elif security_mark(url) == "this app's own page":
         words = "Start"
     else:
         words = " ".join((title or "").split())
@@ -1180,14 +1186,16 @@ def build(win, host, initial_url=None, restore_urls=()):
     and fonts; only the web page itself is styled by the site. Every decision is a plain function above."""
     import shutil
     import time
+    from pathlib import Path
     from . import diagnostics, media
     from .navigation import ReloadButton
     from PyQt6.QtCore import QCoreApplication, QEvent, QObject, QSignalBlocker, QSize, QStringListModel, Qt, QTimer, QUrl, pyqtSignal
     from PyQt6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QShortcut
     from PyQt6.QtWidgets import (QApplication, QCompleter, QDialog, QDockWidget, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMessageBox,
-                                 QMenu, QProgressBar, QPushButton, QSizePolicy, QStackedWidget,
-                                 QToolButton, QVBoxLayout, QWidget)
+                                 QMenu, QProgressBar, QPushButton, QSizePolicy, QSplitter, QStackedWidget,
+                                 QToolButton, QToolTip, QVBoxLayout, QWidget)
     folder = host.folder
+    graphics_url = QUrl.fromLocalFile(str(Path(__file__).with_name("pages").joinpath("graphics.html").resolve()))
     browser_profile = os.path.join(folder, "profile")
     pending = os.path.join(folder, "pending")
     compact = getattr(host, "compact_navigation", False)
@@ -1285,6 +1293,8 @@ def build(win, host, initial_url=None, restore_urls=()):
     page.session_urls = lambda: ()
     page.session_ready = lambda: False
     page.caption_details = lambda: ()
+    page.caption_panes = lambda: ()
+    page.caption_status = lambda _index: ()
     page.refresh_bookmark_bar = lambda: None
     page.agent_is_private = lambda: False
     page.set_reduce_motion = lambda _enabled: None
@@ -1400,7 +1410,7 @@ def build(win, host, initial_url=None, restore_urls=()):
         def private_profile():
             if "private_profile" not in st:
                 from tempfile import TemporaryDirectory
-                temporary = TemporaryDirectory(prefix="iga-private-tabs-")
+                temporary = TemporaryDirectory(prefix="iga-private-tabs-", ignore_cleanup_errors=True)
                 session = QWebEngineProfile(page)
                 session.setHttpCacheType(QWebEngineProfile.HttpCacheType.MemoryHttpCache)
                 session.setHttpCacheMaximumSize(DISK_CACHE_BYTES)
@@ -1434,10 +1444,10 @@ def build(win, host, initial_url=None, restore_urls=()):
             for entry in st["downloads"]:
                 if entry["folder"] == temporary.name and entry["state"] == "going":
                     entry["req"].cancel()
-            private.deleteLater()
-            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
             st.pop("private_cookie_store", None)
-            temporary.cleanup()
+            private.destroyed.connect(lambda: temporary.cleanup())
+            # Let the page and view deletions finish before releasing their shared profile.
+            QTimer.singleShot(0, private.deleteLater)
 
         page.caption_details = lambda: tuple((st["info"].get(pid, {}).get("icon"),
                                                bool(st["info"].get(pid, {}).get("private")))
@@ -1727,6 +1737,20 @@ def build(win, host, initial_url=None, restore_urls=()):
         if compact:
             bar.setObjectName("igaAddressTabs")
         stack = QStackedWidget()                 # one page holder per tab, in the strip's order
+        content_stack = QStackedWidget()
+        content_stack.addWidget(stack)
+        split_page = QWidget()
+        split_layout = QVBoxLayout(split_page)
+        split_layout.setContentsMargins(0, 0, 0, 0)
+        split_layout.setSpacing(0)
+        split = QSplitter(Qt.Orientation.Horizontal)
+        split.setObjectName("igaSplitPanes")
+        split.setAccessibleName("Side-by-side tabs")
+        split.setHandleWidth(1)
+        split.setChildrenCollapsible(False)
+        split_layout.addWidget(split, 1)
+        content_stack.addWidget(split_page)
+        split_ids = ()
         row = QWidget()
         row.setObjectName("igatabs")             # style.py: the compact folder tabs of IGA's row
         row.setFixedHeight(ROW_HEIGHT + int(caption_tabs))
@@ -1776,7 +1800,7 @@ def build(win, host, initial_url=None, restore_urls=()):
             bookmark_bar.setFixedHeight(30)
         bookmark_bar.hide()
         outer.addWidget(bookmark_bar)
-        outer.addWidget(stack, 1)
+        outer.addWidget(content_stack, 1)
         buttons = {}
 
         def icon_button(name, slot):
@@ -1976,7 +2000,7 @@ def build(win, host, initial_url=None, restore_urls=()):
             return icon if icon is not None and not icon.isNull() else pixel_icon("page")
 
         def move_top(pid):
-            holder = st["holders"].get(pid)
+            holder = split_page if split_ids else st["holders"].get(pid)
             if holder is not None and top.parent() is not holder:
                 holder.layout().insertWidget(0, top)
             top.show()
@@ -2226,7 +2250,7 @@ def build(win, host, initial_url=None, restore_urls=()):
             relayout()
             view = current()
             if to_view and view is not None:
-                view.setFocus()
+                focus_content(pages.current)
             elif not st["row_hidden"]:
                 focus_current()
 
@@ -2264,7 +2288,15 @@ def build(win, host, initial_url=None, restore_urls=()):
                 show_own(pages.current, "notice", "Not opened", where, shown=text.strip())
             elif where == START:
                 show_own(pages.current, "start")
+            elif where in internal_pages.PAGES and (
+                where == "iga:graphics" or hasattr(win, "iga_settings_menu")
+            ):
+                if where == "iga:graphics":
+                    show_own(pages.current, "graphics", shown=where)
+                else:
+                    view.setUrl(QUrl(internal_pages.marker(where)))
             else:
+                show_native(pages.current, None)
                 info()["own"] = None
                 info()["session_url"] = external_address(where)
                 if kind == "search" and not info().get("private"):
@@ -2273,7 +2305,7 @@ def build(win, host, initial_url=None, restore_urls=()):
                     del session_visits[HISTORY_MOST:]
                 view.setUrl(QUrl(where))
                 page.session_changed.emit()
-            view.setFocus()
+            focus_content(pages.current)
 
         def submit_address(value):
             if not st["editing"]:
@@ -2433,15 +2465,33 @@ def build(win, host, initial_url=None, restore_urls=()):
             popup_menu(buttons["menu"], items)
 
         # ---- the views
+        def focus_content(pid):
+            native = info(pid).get("native_widget")
+            (native if native is not None and not native.isHidden() else st["views"][pid]).setFocus()
+
+        def show_native(pid, address):
+            state = info(pid)
+            widget = state.get("native_widget")
+            if widget is not None and state.get("native_address") != address:
+                widget.hide()
+                widget.deleteLater()
+                state.pop("native_widget", None)
+                widget = None
+            view = st["views"][pid]
+            view.setVisible(address is None)
+            if address is not None and widget is None:
+                widget = internal_pages.create(address, win, page)
+                state.update(native_widget=widget, native_address=address)
+                view.parentWidget().layout().addWidget(widget, 1)
+                widget.show()
+
         def show_own(pid, kind, title="", text="", shown=START):
+            show_native(pid, None)
             view = st["views"][pid]
             st["info"][pid] = dict(st["info"].get(pid, {}), own=kind, shown=shown, title=title, text=text)
             page.session_changed.emit()
             if kind == "graphics":
-                from pathlib import Path
-
-                test_page = Path(__file__).with_name("pages") / "graphics.html"
-                view.setUrl(QUrl.fromLocalFile(str(test_page.resolve())))
+                view.setUrl(graphics_url)
                 relayout()
                 return
             if kind == "start":
@@ -2459,6 +2509,13 @@ def build(win, host, initial_url=None, restore_urls=()):
 
         class BrowserPage(QWebEnginePage):
             def acceptNavigationRequest(self, url, navigation_type, is_main_frame):
+                if url.scheme() == "data" and any(
+                    url == QUrl(internal_pages.marker(address)) for address in ("iga:about", "iga:settings")
+                ):
+                    return is_main_frame and navigation_type in (
+                        self.NavigationType.NavigationTypeTyped, self.NavigationType.NavigationTypeBackForward,
+                        self.NavigationType.NavigationTypeReload,
+                    )
                 if is_onion_address(url.toString()) and not getattr(win, "tor_mode", False):
                     if is_main_frame:
                         address = url.toString()
@@ -2501,11 +2558,19 @@ def build(win, host, initial_url=None, restore_urls=()):
                 wp.fullScreenRequested.connect(page_fullscreen)
             st["views"][pid] = view
             st["info"][pid] = {"private": private}
+            wp.renderProcessTerminated.connect(lambda *_: info(pid).update(renderer_crashed=True)
+                                               if pid in st["info"] else None)
             holder = QWidget()
             hv = QVBoxLayout(holder)
             hv.setContentsMargins(0, 0, 0, 0)
             hv.setSpacing(0)
-            hv.addWidget(view, 1)
+            content = QWidget()
+            content_layout = QVBoxLayout(content)
+            content_layout.setContentsMargins(0, 0, 0, 0)
+            content_layout.setSpacing(0)
+            content_layout.addWidget(view, 1)
+            hv.addWidget(content, 1)
+            info(pid)["content"] = content
             st["holders"][pid] = holder
             tabs.blockSignals(True)
             tabs.insertTab(pages.index(pid), holder, "")
@@ -2555,11 +2620,25 @@ def build(win, host, initial_url=None, restore_urls=()):
                 i.pop(item, None)
             if previous_media:
                 page.media_details_changed.emit()
-            if url.scheme() in ("http", "https"):
+            native_address = next((address for address in ("iga:about", "iga:settings")
+                                   if url == QUrl(internal_pages.marker(address))), None)
+            show_native(pid, native_address)
+            if native_address:
+                i.update(own="internal", shown=native_address, title=internal_pages.PAGES[native_address])
+                if pid == pages.current and not st["editing"]:
+                    focus_content(pid)
+            elif url == graphics_url:
+                i.update(own="graphics", shown="iga:graphics", title=internal_pages.PAGES["iga:graphics"])
+            elif url.scheme() in ("http", "https"):
+                if i.get("own") == "internal":
+                    i["own"] = None
                 i["was_own"], i["own"] = i.get("own") or i.get("was_own"), None
                 i["session_url"] = external_address(url.toString())
-            elif not i.get("own") and i.get("was_own"):        # Back to one of the app's own pages
-                i["own"] = i["was_own"]
+            else:
+                if i.get("own") == "internal":
+                    i.update(own=None, shown=START)
+                if not i.get("own") and i.get("was_own"):      # Back to one of the app's own pages
+                    i["own"] = i["was_own"]
             page.session_changed.emit()
             relayout()
 
@@ -2583,7 +2662,7 @@ def build(win, host, initial_url=None, restore_urls=()):
             state = info(pid)
             state["loading"] = on
             if on:
-                state.update(progress=0, background_loading=False)
+                state.update(progress=0, background_loading=False, renderer_crashed=False)
             if pid == pages.current:
                 refresh_progress()
                 refresh_buttons()
@@ -2789,13 +2868,87 @@ def build(win, host, initial_url=None, restore_urls=()):
         page.open_private_tab = open_private_tab
 
         def open_graphics():
-            pid = open_page(blank=True)
-            if pid is not None:
-                show_own(pid, "graphics", shown="Browser graphics")
+            open_page(url="iga:graphics")
 
         page.open_graphics = open_graphics
 
+        def set_split(ids):
+            nonlocal split_ids
+            previous = split_ids
+            split_ids = ()
+            if not ids:
+                content_stack.setCurrentWidget(stack)
+            for pid in previous:
+                if pid not in ids:
+                    content = info(pid)["content"]
+                    st["holders"][pid].layout().addWidget(content, 1)
+                    content.show()
+            for index, pid in enumerate(ids):
+                content = info(pid)["content"]
+                engine = st["views"][pid].page()
+                if engine.lifecycleState() != QWebEnginePage.LifecycleState.Active:
+                    engine.setLifecycleState(QWebEnginePage.LifecycleState.Active)
+                split.insertWidget(index, content)
+                content.show()
+            split_ids = ids
+            move_top(pages.current)
+            if ids:
+                content_stack.setCurrentWidget(split_page)
+                split.setSizes([1, 1])
+            page.caption_details_changed.emit()
+
+        def split_with(pid):
+            if pid != pages.current:
+                set_split((pages.current, pid))
+
+        def pane_focused(_previous, target):
+            if target is None:
+                return
+            for pid in split_ids:
+                content = info(pid)["content"]
+                if pid != pages.current and (content is target or content.isAncestorOf(target)):
+                    choose(pid)
+                    return
+
+        app = QApplication.instance()
+        app.focusChanged.connect(pane_focused)
+        page.destroyed.connect(lambda: app.focusChanged.disconnect(pane_focused))
+        page.caption_panes = lambda: tuple(
+            ("Left pane", "Right pane")[split_ids.index(pid)] if pid in split_ids else ""
+            for pid in pages.order
+        )
+
+        def caption_status(index):
+            if not 0 <= index < len(pages.order):
+                return ()
+            pid = pages.order[index]
+            state = info(pid)
+            web_page = st["views"][pid].page()
+            address = shown_url(pid) if state.get("own") else ""
+            if not address:
+                # Hostnames identify the tab without displaying URL paths, query data or credentials.
+                address = QUrl(shown_url(pid)).host() or ""
+            if state.get("renderer_crashed"):
+                status = "Renderer stopped"
+            elif state.get("loading"):
+                status = f'Loading · {state.get("progress", 0)}%'
+            elif web_page.lifecycleState() == QWebEnginePage.LifecycleState.Frozen:
+                status = "Sleeping"
+            elif state.get("background_loading"):
+                status = "Loading in background"
+            elif state.get("own") == "notice":
+                status = "Page unavailable"
+            else:
+                status = "Ready"
+            renderer = web_page.renderProcessPid()
+            process = f"Renderer PID {renderer}" if renderer > 0 and not state.get("renderer_crashed") else ""
+            return tuple(detail for detail in (address, status, process) if detail)
+
+        page.caption_status = caption_status
+
         def choose(pid):
+            if split_ids and pid not in split_ids:
+                set_split(())
             previous = st.get("previous_active")
             if previous is not None and previous != pid:
                 completer.popup().hide()
@@ -2830,7 +2983,7 @@ def build(win, host, initial_url=None, restore_urls=()):
                 for pid, view in st["views"].items():
                     state = info(pid)
                     engine_page = view.page()
-                    if (pid != pages.current and not state.get("loading") and not state.get("background_loading")
+                    if (pid != pages.current and pid not in split_ids and not state.get("loading") and not state.get("background_loading")
                             and now - state.get("active_at", now) >= 120
                             and engine_page.lifecycleState() == QWebEnginePage.LifecycleState.Active
                             and engine_page.recommendedState() != QWebEnginePage.LifecycleState.Active):
@@ -2849,6 +3002,11 @@ def build(win, host, initial_url=None, restore_urls=()):
 
         def close_page(pid=None):
             pid = pages.current if pid is None else pid
+            QToolTip.hideText()
+            if pid in split_ids:
+                partner = next(other for other in split_ids if other != pid)
+                set_split(())
+                choose(partner)
             at = pages.index(pid)
             groups.remove(pid)
             fresh = pages.close(pid)
@@ -2989,8 +3147,17 @@ def build(win, host, initial_url=None, restore_urls=()):
                     if other != pid:
                         close_page(other)
 
+            if pid in split_ids:
+                split_actions = (
+                    ("Swap split panes", lambda: set_split(tuple(reversed(split_ids))), True),
+                    ("Exit split view", lambda: set_split(()), True),
+                )
+            else:
+                split_actions = (("Split to the right of the active tab", lambda: split_with(pid),
+                                  pid != pages.current),)
             return (
                 ("Reload tab", reload_tab, True),
+                *split_actions,
                 ("Duplicate tab", lambda: open_page(url=address, private=info(pid).get("private", False)), bool(address) and room),
                 ("Reopen closed tab", reopen_page, bool(st.get("last_closed_page")) and room),
                 ("Close other tabs", close_others, len(pages.order) > 1),
@@ -3096,7 +3263,7 @@ def build(win, host, initial_url=None, restore_urls=()):
             refresh_bookmark_bar()
             for pid in list(pages.order):
                 own = st["info"].get(pid, {}).get("own")
-                if own:
+                if own and own != "internal":
                     i = st["info"][pid]
                     show_own(pid, own, i.get("title", ""), i.get("text", ""), i.get("shown", START))
             relayout()
@@ -3488,7 +3655,7 @@ def build(win, host, initial_url=None, restore_urls=()):
             if arrival_focus(own, "" if own else view.url().toString()) == "field":
                 expand()
             else:
-                view.setFocus()
+                focus_content(pages.current)
 
         def set_row_hidden(hidden):
             st["row_hidden"] = bool(hidden)
