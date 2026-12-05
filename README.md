@@ -184,3 +184,18 @@ renderer and draw time.
 On Windows, **Settings → Graphics → Use Vulkan for WebGL** lets you try a
 different hardware renderer for a 3D site that stalls during shader warm-up.
 Restart IGA after changing the setting. [Preview 36 walkthrough](https://iga.acemedia.ninja/blog/themed-setup-and-vulkan/)
+
+## Browser pages and split tabs
+
+Type `iga:about` to see the installed browser and engine versions, check for
+updates, or open Browser graphics. Type `iga:settings` to search browser
+settings. Both pages are also available from the browser menus.
+
+Right-click a second browser tab and choose **Split to the right of the active
+tab**. Drag the divider to resize the panes, click a pane to use its address bar,
+or swap the panes from their tab menu. Hover over a browser tab to see its host,
+page status and renderer process ID when available.
+
+On Windows, open **Settings → New add-on tab** to install compatible unpacked
+Chromium extensions. The add-on tab uses a separate WebView2 profile. Full
+uBlock Origin passed the local blocking test. [Preview 37 walkthrough](https://iga.acemedia.ninja/blog/about-settings-and-split-tabs/)
