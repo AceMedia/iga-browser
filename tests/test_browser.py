@@ -26,6 +26,17 @@ class BrowserTests(unittest.TestCase):
         self.assertIsNone(passwords.site_origin("http://example.org/login"))
         self.assertIsNone(passwords.site_origin("https://user@example.org/login"))
 
+    def test_search_verification_preserves_only_the_search_terms(self):
+        challenge = ("https://www.google.com/sorry/index?continue="
+                     "https%3A%2F%2Fwww.google.com%2Fsearch%3Fq%3Dlocal%2Btest&q=private-token")
+        self.assertEqual(browser.google_verification_terms(challenge), "local test")
+        notice = browser.google_verification_notice(challenge, {})
+        self.assertIn("https://duckduckgo.com/?q=local+test", notice)
+        self.assertNotIn("private-token", notice)
+        self.assertIsNone(browser.google_verification_terms(challenge.replace("www.google.com", "example.com", 1)))
+        self.assertEqual(browser.google_verification_terms(
+            challenge.replace("www.google.com%2Fsearch", "example.com%2Fsearch")), "")
+
     def test_shift_control_t_reopens_rather_than_opening_a_blank_page(self):
         self.assertEqual(browser.key_action("T", ctrl=True, shift=True), "reopen")
         self.assertEqual(browser.key_action("T", ctrl=True), "new")

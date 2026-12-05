@@ -80,6 +80,7 @@ with setup.open("rb") as file:
 if sys.argv[4] == "true":
     settings = QSettings(str(folder / "settings.ini"), QSettings.Format.IniFormat)
     settings.setValue("restore_tabs", True)
+    settings.setValue("browser_setup_seen", True)
     settings.setValue("saved_tabs", [f"https://example.org/?tab={index}" for index in range(4)])
     settings.sync()
 sys.executable = str(install / "runtime" / "pythonw.exe")

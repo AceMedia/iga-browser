@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
-from . import agent, browser, chrome, diagnostics, passwords, pixelicon, single_instance, terminal, tor_browser, tour, updates, wsl
+from . import agent, browser, chrome, diagnostics, onboarding, passwords, pixelicon, single_instance, terminal, tor_browser, tour, updates, wsl
 
 
 def process_has_visible_window(pid):
@@ -103,6 +103,10 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
     preferences = QSettings(str(folder / "settings.ini"), QSettings.Format.IniFormat)
     regular_preferences = (QSettings(str(regular_folder / "settings.ini"), QSettings.Format.IniFormat)
                            if private_mode else preferences)
+    setup_offered = (on_ready is None and not private_mode
+                     and not preferences.value("browser_setup_seen", False, type=bool))
+    if setup_offered:
+        onboarding.open_setup(None, preferences)
 
     def restore_urls():
         if private_mode or not preferences.value("restore_tabs", False, type=bool):
@@ -325,7 +329,8 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             QAbstractItemView#igaAddressSuggestions::item:selected { background: $border; color: $accent; }
             QMenu::separator { height: 1px; background: $border; margin: 4px 8px; }
             QMenu::item:selected, QMenuBar::item:selected { background: $panel; color: $accent; }
-            QWizard QLabel, QDialog QLabel, QDialog#igaTorSettings QCheckBox, QDialog#igaDiagnostics QCheckBox { color: $text; }
+            QWizard QLabel, QDialog QLabel, QDialog#igaTorSettings QCheckBox, QDialog#igaDiagnostics QCheckBox, QWizard#igaOnboarding QRadioButton,
+            QWizard#igaOnboarding QCheckBox { color: $text; }
             QWizard QPushButton { padding: 5px 13px; border-bottom-width: 3px; }
             QWidget#igatabs, QFrame#igapanel, QTabBar::tab { background: $panel; color: $text; }
             QTabBar::tab:selected, QPushButton:hover { background: $border; }
@@ -643,6 +648,19 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
         window.open_ssh_terminal = lambda: new_terminal(remote=True)
     settings = menu.addMenu("Settings")
     if not private_mode:
+        private_key = "Ctrl+Alt+T" if sys.platform in ("win32", "darwin") else "Ctrl+Shift+P"
+        private_shortcut = QShortcut(QKeySequence(private_key), window)
+        private_shortcut.activated.connect(lambda: getattr(view, "open_private_tab", lambda: None)())
+        window.privacy_menu.addAction(
+            "New private tab	" + QKeySequence(private_key).toString(QKeySequence.SequenceFormat.NativeText),
+            lambda: getattr(view, "open_private_tab", lambda: None)())
+
+        def configure_browser():
+            if onboarding.open_setup(window, preferences):
+                window.say("Restart IGA to apply your browser setup.")
+
+        settings.addAction("Browser setup…", configure_browser)
+    if not private_mode:
         settings.addAction("Terminal appearance…", change_terminal_appearance)
     tab_settings = settings.addMenu("Tabs and menus")
     placement = QActionGroup(tab_settings)
@@ -847,7 +865,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
     window.show()
     if tor_worker_cancelled is None:
         QTimer.singleShot(0, lambda: chrome.apply_native_frame(window))
-    if first_launch and on_ready is None and not private_mode and address is None:
+    if first_launch and not setup_offered and on_ready is None and not private_mode and address is None:
         QTimer.singleShot(1800, lambda: tour.open_tour(window) if QApplication.activeModalWidget() is None else None)
     if on_ready:
         on_ready(app, window)

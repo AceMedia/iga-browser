@@ -636,6 +636,34 @@ def start_page(bookmarks, colours, icons=None, *, desktop=False):
     return _page("Start", body, colours)
 
 
+def google_verification_terms(address):
+    """Return a search query only from Google's own verification redirect."""
+    try:
+        url = urlsplit(address)
+        if (url.scheme != "https" or url.hostname not in ("google.com", "www.google.com")
+                or url.username or url.password or url.path not in ("/sorry", "/sorry/", "/sorry/index")):
+            return None
+        destination = urlsplit(parse_qs(url.query).get("continue", [""])[0])
+        if (destination.scheme == "https" and destination.hostname in ("google.com", "www.google.com")
+                and not (destination.username or destination.password) and destination.path == "/search"):
+            return parse_qs(destination.query).get("q", [""])[0][:512]
+        return ""
+    except ValueError:
+        return None
+
+
+def google_verification_notice(address, colours):
+    title = "Google asked for verification"
+    body = (f"<h1>{title}</h1><p>Google returned a verification response for this search. "
+            "Its verification page could not be displayed.</p>")
+    terms = google_verification_terms(address)
+    if terms:
+        fallback = html.escape(DUCKDUCKGO % quote_plus(terms), quote=True)
+        body += f"<p><a href='{fallback}'>Search for the same words with DuckDuckGo</a></p>"
+    body += "<p><a href='https://support.google.com/websearch/answer/86640'>Why does Google ask for verification?</a></p>"
+    return _page(title, body, colours)
+
+
 def notice_page(title, text, colours, address=""):
     """A plain page of the app's own: an address that was refused, or a page that could not be loaded."""
     body = f"<h1>{html.escape(title)}</h1><p>{html.escape(text)}</p>"
@@ -2406,6 +2434,8 @@ def build(win, host, initial_url=None, restore_urls=()):
                 return
             if kind == "start":
                 body = start_page(load_bookmarks(folder), colours(), st["favicons"], desktop=compact)
+            elif kind == "google_verification":
+                body = google_verification_notice(shown, colours())
             else:
                 body = notice_page(title, text, colours(), address=shown if shown != START else "")
             view.setHtml(body, QUrl("about:blank"))
@@ -2556,6 +2586,9 @@ def build(win, host, initial_url=None, restore_urls=()):
                     recorder.record("page", provider=site, state="loaded", domain=0, code=0)
             if ok and view is not None and not (info(pid).get("own") or info(pid).get("private")):
                 visit_url = view.url().toString()
+                if google_verification_terms(visit_url) is not None:
+                    relayout()
+                    return
                 if _web(visit_url):
                     session_visits[:] = [item for item in session_visits if item["url"] != visit_url]
                     session_visits.insert(0, {"url": visit_url, "title": view.title()})
@@ -2576,7 +2609,23 @@ def build(win, host, initial_url=None, restore_urls=()):
                 site = diagnostics.provider(url)
                 if site is not None:
                     recorder.record("page", provider=site, state="failed", domain=li.errorDomain().value, code=li.errorCode())
-            if kind is not None:
+            if kind is not None and google_verification_terms(url) is not None:
+                view = st["views"].get(pid)
+                if view is None:
+                    return
+
+                def preserve_challenge(has_content):
+                    if st["views"].get(pid) is not view:
+                        return
+                    view_url = view.url().toString()
+                    if view_url != url and view.page().requestedUrl().toString() != url:
+                        return
+                    if view_url != url or not has_content:
+                        show_own(pid, "google_verification", "Google verification", shown=url)
+
+                view.page().runJavaScript("Boolean(document.body?.innerText.trim() || document.querySelector('iframe'))",
+                                          1, preserve_challenge)
+            elif kind is not None:
                 show_own(pid, "notice", "Not loaded", load_error_text(kind), shown=url)
 
         def theme_devtools(tools_page):

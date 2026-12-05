@@ -26,6 +26,11 @@ with tempfile.TemporaryDirectory(prefix='iga-suggest-', ignore_cleanup_errors=Tr
                 view.key_act('address')
                 field = view.findChild(QLineEdit, 'tabfield')
                 field.clear()
+                QTest.keyClicks(field, 'youtube')
+                assert field.text() == 'youtube.com' and field.selectedText() == '.com'
+                QTest.keyClicks(field, ' music')
+                assert field.text() == 'youtube music'
+                field.clear()
                 QTest.keyClicks(field, 'cats')
                 app.processEvents()
                 comp = field.completer()
