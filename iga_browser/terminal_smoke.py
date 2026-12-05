@@ -7,13 +7,13 @@ from . import desktop
 
 def run():
     from PyQt6.QtCore import QSettings, QTimer
-    from PyQt6.QtGui import QTextCursor
 
     outcome = []
     with tempfile.TemporaryDirectory(prefix="iga-terminal-smoke-", ignore_cleanup_errors=True) as folder:
         settings = QSettings(str(Path(folder) / "settings.ini"), QSettings.Format.IniFormat)
         settings.setValue("iga_keep_site_data", False)
         settings.setValue("restore_tabs", False)
+        settings.setValue("terminal_opacity", 87)
         settings.sync()
 
         def ready(app, window):
@@ -33,19 +33,16 @@ def run():
                     if len(window.terminal_tabs) != 1:
                         return finish(False)
                     title, pane[0] = window.terminal_tabs[0]
-                    if title != "Local terminal" or pane[0].appearance["opacity"] != 50:
+                    if title != "Local terminal" or pane[0].appearance["opacity"] != 87:
                         return finish(False)
                     pane[0].write("printf '\\033[38;2;18;171;86mIGA_COLOUR_FIXTURE\\033[0m\\n'\r")
-                document = pane[0].document()
-                cursor = document.find("IGA_COLOUR_FIXTURE")
-                while not cursor.isNull():
-                    found_end = cursor.selectionEnd()
-                    probe = QTextCursor(document)
-                    probe.setPosition(cursor.selectionStart() + 1)
-                    if probe.charFormat().foreground().color().name() == "#12ab56":
-                        return finish(True)
-                    cursor.setPosition(found_end)
-                    cursor = document.find("IGA_COLOUR_FIXTURE", cursor)
+                screen = pane[0].screen
+                for row, text in enumerate(screen.display):
+                    column = text.find("IGA_COLOUR_FIXTURE")
+                    if column >= 0:
+                        colour, _background = pane[0].colours_for(screen.buffer[row][column])
+                        if colour.name() == "#12ab56":
+                            return finish(True)
                 if attempts[0] >= 150:
                     finish(False)
 

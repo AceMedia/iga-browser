@@ -2756,7 +2756,11 @@ def build(win, host, initial_url=None, restore_urls=()):
         def place_devtools(placement):
             if placement not in ("left", "right", "bottom", "window"):
                 return
-            st["devtools_placement"] = placement
+            if placement != getattr(win, "devtools_placement", "bottom"):
+                win.devtools_placement = placement
+                save_placement = getattr(win, "save_devtools_placement", None)
+                if save_placement is not None:
+                    save_placement(placement)
             dock = st.get("devtools_docks", {}).get(pages.current)
             if dock is None:
                 open_devtools()
@@ -2815,7 +2819,7 @@ def build(win, host, initial_url=None, restore_urls=()):
                 theme_devtools(tools.page())
                 tools.loadFinished.connect(lambda _ok: theme_devtools(tools.page()))
                 inspected.setDevToolsPage(tools.page())
-                place_devtools(st.get("devtools_placement", "bottom"))
+                place_devtools(getattr(win, "devtools_placement", "bottom"))
                 return
             existing = inspected.devToolsPage()
             if existing is not None and existing.parent() is not None:

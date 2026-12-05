@@ -92,10 +92,28 @@ def local_shell():
     return [shell, "-l"], "Local terminal"
 
 
+APPEARANCE_DEFAULTS = {"font": "", "size": 11, "opacity": 50, "scheme": "system", "opaque_fullscreen": True}
+
+
+def load_appearance(settings):
+    values = {key: settings.value("terminal_" + key, default, type=type(default))
+              for key, default in APPEARANCE_DEFAULTS.items()}
+    values["size"] = max(8, min(28, values["size"]))
+    values["opacity"] = max(0, min(100, values["opacity"]))
+    return values
+
+
+def save_appearance(settings, appearance):
+    for key in APPEARANCE_DEFAULTS:
+        settings.setValue("terminal_" + key, appearance[key])
+    settings.sync()
+    return settings.status() == settings.Status.NoError
+
+
 def appearance_dialog(window, appearance):
     from PyQt6.QtCore import Qt
     from PyQt6.QtGui import QFont, QFontDatabase
-    from PyQt6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFontComboBox, QFormLayout, QLabel,
+    from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFontComboBox, QFormLayout, QLabel,
                                  QSlider, QSpinBox, QVBoxLayout)
 
     dialog = QDialog(window)
@@ -118,11 +136,14 @@ def appearance_dialog(window, appearance):
     for name, value in (("Follow IGA", "system"), ("Dark", "dark"), ("Light", "light")):
         scheme.addItem(name, value)
     scheme.setCurrentIndex(max(0, scheme.findData(appearance["scheme"])))
+    fullscreen = QCheckBox("Solid background for full-screen terminal apps")
+    fullscreen.setChecked(appearance["opaque_fullscreen"])
     form.addRow("Colour scheme", scheme)
     form.addRow("Monospace font", family)
     form.addRow("Font size", size)
     form.addRow("Background opacity", opacity)
     form.addRow("", percentage)
+    form.addRow(fullscreen)
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
@@ -131,7 +152,8 @@ def appearance_dialog(window, appearance):
     layout.addWidget(buttons)
     if dialog.exec() == QDialog.DialogCode.Accepted:
         return {"font": family.currentFont().family(), "size": size.value(),
-                "opacity": opacity.value(), "scheme": scheme.currentData()}
+                "opacity": opacity.value(), "scheme": scheme.currentData(),
+                "opaque_fullscreen": fullscreen.isChecked()}
     return None
 
 
@@ -182,8 +204,9 @@ def build(window, args, appearance=None, cleanup=None):
     cleanup = cleanup or CleanupTracker()
     import pyte
     from PyQt6.QtCore import Qt, QTimer
-    from PyQt6.QtGui import QColor, QFont, QFontDatabase, QKeySequence, QTextCharFormat, QTextCursor
-    from PyQt6.QtWidgets import QApplication, QPlainTextEdit
+    from PyQt6.QtGui import QKeySequence
+    from PyQt6.QtWidgets import QApplication, QMenu, QMessageBox
+    from .terminal_grid import TerminalGrid
 
     process = spawn_pty(args, 24, 80)
     output = queue.Queue(maxsize=128)
@@ -250,20 +273,12 @@ def build(window, args, appearance=None, cleanup=None):
         Qt.Key.Key_PageUp: "\x1b[5~", Qt.Key.Key_PageDown: "\x1b[6~",
     }
 
-    class Pane(QPlainTextEdit):
+    class Pane(TerminalGrid):
         connected = True
 
         def __init__(self):
-            super().__init__(window)
-            self.setObjectName("igaSshTerminal")
-            self.setAccessibleName("Terminal")
-            self.setReadOnly(True)
-            self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-            self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-            self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-            self.setUndoRedoEnabled(False)
-            self.formats = {}
-            self.appearance = appearance or {"font": "", "size": 11, "opacity": 50, "scheme": "system"}
+            super().__init__(window, screen)
+            self.appearance = {**APPEARANCE_DEFAULTS, **(appearance or {})}
             self.timer = QTimer(self)
             self.timer.timeout.connect(self.refresh)
             self.apply_appearance(self.appearance)
@@ -278,39 +293,45 @@ def build(window, args, appearance=None, cleanup=None):
                     self.disconnect()
 
         def keyPressEvent(self, event):
-            if event.matches(QKeySequence.StandardKey.Copy) and self.textCursor().hasSelection():
+            if event.matches(QKeySequence.StandardKey.Copy) and self.selection():
                 self.copy()
                 return
             if event.matches(QKeySequence.StandardKey.Paste) or (
                 event.key() == Qt.Key.Key_V and event.modifiers() ==
                 (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
             ):
-                text = QApplication.clipboard().text()
-                if "\n" not in text and "\r" not in text:
-                    self.write(text)
-                else:
-                    from PyQt6.QtWidgets import QMessageBox
-                    if QMessageBox.question(self, "Paste into SSH terminal?",
-                                             "This paste contains multiple lines and may run commands.") == QMessageBox.StandardButton.Yes:
-                        self.write(text.replace("\r\n", "\r").replace("\n", "\r"))
+                self.paste()
                 return
             text = key_text.get(event.key(), event.text())
             if 1 << 5 in screen.mode and text in ("\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D"):
                 text = "\x1bO" + text[-1]
             self.write(text)
 
+        def paste(self):
+            text = QApplication.clipboard().text()
+            if "\n" not in text and "\r" not in text:
+                self.write(text)
+            elif QMessageBox.question(self, "Paste into terminal?",
+                                      "This paste contains multiple lines and may run commands.") == QMessageBox.StandardButton.Yes:
+                self.write(text.replace("\r\n", "\r").replace("\n", "\r"))
+
+        def contextMenuEvent(self, event):
+            menu = QMenu(self)
+            menu.addAction("Copy", self.copy).setEnabled(bool(self.selection()))
+            menu.addAction("Paste", self.paste).setEnabled(self.connected)
+            menu.exec(event.globalPos())
+
         def resizeEvent(self, event):
             super().resizeEvent(event)
-            self.sync_size()
+            if hasattr(self, "cell_height"):
+                self.sync_size()
 
         def sync_size(self):
-            metrics = self.fontMetrics()
-            viewport = self.viewport().size()
-            rows = max(4, viewport.height() // metrics.lineSpacing())
-            cols = max(12, (viewport.width() - 8) // metrics.horizontalAdvance("M"))
+            rows, cols = self.dimensions()
             if (rows, cols) != (screen.lines, screen.columns):
+                self.start = self.end = None
                 screen.resize(lines=rows, columns=cols)
-                QTimer.singleShot(0, self.render_screen)
+                self.update()
                 if self.connected:
                     try:
                         process.setwinsize(rows, cols)
@@ -318,108 +339,12 @@ def build(window, args, appearance=None, cleanup=None):
                         self.disconnect()
 
         def apply_appearance(self, values):
-            self.appearance = values
-            font = (QFont(values["font"]) if values["font"]
-                    else QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
-            font.setPointSize(values["size"])
-            self.setFont(font)
-            self.formats.clear()
+            self.appearance = dict(values)
             scheme = values.get("scheme", "system")
-            self.dark = getattr(window, "terminal_dark", True) if scheme == "system" else scheme == "dark"
-            self.default_foreground = "#e9edf7" if self.dark else "#172231"
-            self.default_background = "#0b0f17" if self.dark else "#eaf0f6"
-            tint = QColor(self.default_background)
-            alpha = round(values["opacity"] * 255 / 100)
-            self.setStyleSheet(f"QPlainTextEdit {{ background-color: rgba({tint.red()}, {tint.green()}, "
-                               f"{tint.blue()}, {alpha}); color: {self.default_foreground}; border: 0; }}")
+            dark = getattr(window, "terminal_dark", True) if scheme == "system" else scheme == "dark"
+            self.configure_grid(values, dark)
             self.sync_size()
-            self.render_screen(reset=True)
-
-        def cell_format(self, cell):
-            key = tuple(cell)[1:]
-            if key in self.formats:
-                return self.formats[key]
-            colours = {
-                "black": "#11141c", "red": "#ec636c", "green": "#77c991", "brown": "#e4b567",
-                "yellow": "#e4b567", "blue": "#7aabff", "magenta": "#dc8eff",
-                "cyan": "#77d8dc", "white": "#dce2ed", "brightblack": "#778296",
-                "brightred": "#ff8890", "brightgreen": "#a1e8b1", "brightyellow": "#f8dc98",
-                "brightblue": "#a5c5ff", "brightmagenta": "#edb0ff", "brightcyan": "#a1f2f3",
-                "brightwhite": "#ffffff",
-            }
-
-            def colour(name, fallback):
-                if len(name) == 6 and all(char in "0123456789abcdefABCDEF" for char in name):
-                    return QColor("#" + name)
-                return QColor(colours.get(name, fallback))
-
-            if not self.dark:
-                colours.update(red="#a83241", green="#236a36", brown="#795616", yellow="#795616",
-                               blue="#2456a2", magenta="#79357e", cyan="#176473", white="#485268",
-                               brightblack="#5c6674", brightred="#be2f45", brightgreen="#276934",
-                               brightyellow="#795616", brightblue="#2456a2", brightmagenta="#87358e",
-                               brightcyan="#176473", brightwhite="#263447")
-            foreground = colour(cell.fg, self.default_foreground)
-            background = colour(cell.bg, self.default_background)
-            if cell.reverse:
-                foreground, background = background, foreground
-            fmt = QTextCharFormat()
-            fmt.setForeground(foreground)
-            if cell.bg != "default" or cell.reverse:
-                fmt.setBackground(background)
-            fmt.setFontWeight(QFont.Weight.Bold if cell.bold else QFont.Weight.Normal)
-            fmt.setFontItalic(cell.italics)
-            fmt.setFontUnderline(cell.underscore)
-            fmt.setFontStrikeOut(cell.strikethrough)
-            if len(self.formats) > 4096:
-                self.formats.clear()
-            self.formats[key] = fmt
-            return fmt
-
-        def render_screen(self, reset=False):
-            if reset or self.document().blockCount() != screen.lines:
-                self.setPlainText("\n" * (screen.lines - 1))
-                screen.dirty.update(range(screen.lines))
-            selection = self.textCursor()
-            position, anchor = selection.position(), selection.anchor()
-            cursor = QTextCursor(self.document())
-            cursor.beginEditBlock()
-            for row in sorted(screen.dirty):
-                block = self.document().findBlockByNumber(row)
-                if not block.isValid():
-                    continue
-                cursor.setPosition(block.position())
-                cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor)
-                cursor.removeSelectedText()
-                cells = screen.buffer[row]
-                end = max((column + 1 for column, cell in cells.items()
-                           if cell.data.strip() or cell.bg != "default" or cell.reverse), default=0)
-                span, previous = [], None
-                for column in range(min(screen.columns, end)):
-                    cell = cells[column]
-                    if not cell.data:
-                        continue
-                    fmt = self.cell_format(cell)
-                    if span and fmt != previous:
-                        cursor.insertText("".join(span), previous)
-                        span.clear()
-                    span.append(cell.data)
-                    previous = fmt
-                if span:
-                    cursor.insertText("".join(span), previous)
-            cursor.endEditBlock()
-            screen.dirty.clear()
-            if selection.hasSelection():
-                limit = max(0, self.document().characterCount() - 1)
-                selection.setPosition(min(anchor, limit))
-                selection.setPosition(min(position, limit), QTextCursor.MoveMode.KeepAnchor)
-                self.setTextCursor(selection)
-            else:
-                line = self.document().findBlockByNumber(screen.cursor.y)
-                if line.isValid():
-                    selection.setPosition(line.position() + min(screen.cursor.x, line.length() - 1))
-                    self.setTextCursor(selection)
-                    self.ensureCursorVisible()
+            self.update()
 
         def refresh(self):
             changed = False
@@ -437,7 +362,7 @@ def build(window, args, appearance=None, cleanup=None):
                 stream.feed(chunk)
                 changed = True
             if changed:
-                self.render_screen()
+                self.update()
 
         def disconnect(self):
             self.connected = False

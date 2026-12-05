@@ -19,8 +19,8 @@ function Get-ActiveRuntime {
 }
 $setup = (Resolve-Path "dist/IGA-Setup-windows-x64.exe").Path
 $previousSetup = Join-Path $env:RUNNER_TEMP "IGA-Upgrade-Baseline.exe"
-$previousRelease = "https://github.com/AceMedia/iga-browser/releases/download/v0.1.0-preview.36"
-$previousDigest = "0d5a15c10e66e0193dcb24344b5917f5cf53ab1fb9c13e32aeca8e9aedb000e4"
+$previousRelease = "https://github.com/AceMedia/iga-browser/releases/download/v0.1.0-preview.37"
+$previousDigest = "e7806def41f6a8fa182ccad780088846092a935d9d6a14b0c827a3d125754c16"
 $expectedVersion = python -c "from iga_browser.updates import CURRENT; print(CURRENT.removeprefix('v'))"
 if ($LASTEXITCODE -ne 0) { throw "Could not read the candidate version." }
 $setupArguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$destination`""
@@ -78,12 +78,23 @@ setup = folder / updates.WINDOWS_SETUP
 shutil.copyfile(source, setup)
 with setup.open("rb") as file:
     digest = hashlib.file_digest(file, "sha256").hexdigest()
+settings = QSettings(str(folder / "settings.ini"), QSettings.Format.IniFormat)
+for key, value in {
+    "terminal_font": "Consolas",
+    "terminal_size": 15,
+    "terminal_opacity": 86,
+    "terminal_scheme": "light",
+    "devtools_placement": "right",
+    "tab_location": "left",
+    "high_contrast": True,
+    "iga_search": "duckduckgo",
+}.items():
+    settings.setValue(key, value)
 if sys.argv[4] == "true":
-    settings = QSettings(str(folder / "settings.ini"), QSettings.Format.IniFormat)
     settings.setValue("restore_tabs", True)
     settings.setValue("browser_setup_seen", True)
     settings.setValue("saved_tabs", [f"https://example.org/?tab={index}" for index in range(4)])
-    settings.sync()
+settings.sync()
 sys.executable = str(runtime / "pythonw.exe")
 updates.start_install(folder, ("v" + sys.argv[5], digest, setup.stat().st_size), relaunch=sys.argv[4] == "true")
 '@
@@ -123,6 +134,28 @@ updates.start_install(folder, ("v" + sys.argv[5], digest, setup.stat().st_size),
     Run-Checked "$destination/IGA.exe" "--smoke-test"
     $runtime = Get-ActiveRuntime
     if ($runtime -eq $previousRuntime) { throw "The upgrade overwrote the active runtime." }
+    $verifyPreferences = @'
+import sys
+from pathlib import Path
+
+from PyQt6.QtCore import QSettings
+from iga_browser.terminal import load_appearance
+
+settings = QSettings(str(Path(sys.argv[1]) / "settings.ini"), QSettings.Format.IniFormat)
+assert load_appearance(settings) == {
+    "font": "Consolas", "size": 15, "opacity": 86, "scheme": "light", "opaque_fullscreen": True,
+}
+for key, expected in {
+    "devtools_placement": "right",
+    "tab_location": "left",
+    "high_contrast": True,
+    "iga_search": "duckduckgo",
+}.items():
+    assert settings.value(key, type=type(expected)) == expected, key
+print("Verified browser and terminal settings after an in-place upgrade.")
+'@
+    $verifyPreferences | & "$runtime/python.exe" - $staging
+    if ($LASTEXITCODE -ne 0) { throw "The upgrade changed browser or terminal settings." }
     if ($browserProfile) {
         & "$runtime/python.exe" "$runtime/launcher.py" --desktop-services-smoke
         if ($LASTEXITCODE -ne 0) { throw "The installed Tor or Windows Credential Manager check failed." }

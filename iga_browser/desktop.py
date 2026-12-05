@@ -163,14 +163,18 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
     terminal_tabs = []
     auxiliary_tabs = []
     tor_tab_workers = []
-    terminal_appearance = {
-        "font": regular_preferences.value("terminal_font", "", type=str),
-        "size": max(8, min(28, regular_preferences.value("terminal_size", 11, type=int))),
-        "opacity": max(0, min(100, regular_preferences.value("terminal_opacity", 50, type=int))),
-        "scheme": regular_preferences.value("terminal_scheme", "system"),
-    }
+    terminal_appearance = terminal.load_appearance(regular_preferences)
     terminal_stack = None
     window = Window()
+    window.devtools_placement = regular_preferences.value("devtools_placement", "bottom")
+    if window.devtools_placement not in ("left", "right", "bottom", "window"):
+        window.devtools_placement = "bottom"
+
+    def save_devtools_placement(placement):
+        regular_preferences.setValue("devtools_placement", placement)
+        regular_preferences.sync()
+
+    window.save_devtools_placement = save_devtools_placement
     def activate_window():
         target = app.activeModalWidget() or window
         if target.isMinimized():
@@ -524,8 +528,8 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
     if not private_mode:
         window.open_passwords = lambda: passwords.open_manager(window, str(folder))
     window.show_bookmark_bar = preferences.value("show_bookmark_bar", False, type=bool) and not private_mode
-    window.pause_background_tabs = preferences.value("pause_background_tabs", False, type=bool)
-    window.compact_browser_menu = preferences.value("compact_browser_menu", False, type=bool)
+    window.pause_background_tabs = regular_preferences.value("pause_background_tabs", False, type=bool)
+    window.compact_browser_menu = regular_preferences.value("compact_browser_menu", False, type=bool)
     window.setCentralWidget(view)
     app.aboutToQuit.connect(lambda: view.shutdown_engine())
     escape = QShortcut(QKeySequence(Qt.Key.Key_Escape), window)
@@ -535,8 +539,8 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
     chrome.install_edge_resize(window)
 
     def set_tab_location(where):
-        preferences.setValue("tab_location", where)
-        preferences.sync()
+        regular_preferences.setValue("tab_location", where)
+        regular_preferences.sync()
         window.place_tabs(where)
 
     def toggle_bookmark_bar():
@@ -549,7 +553,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
 
     window.set_tab_location = set_tab_location
     window.toggle_bookmark_bar = toggle_bookmark_bar
-    window.place_tabs(preferences.value("tab_location", "top"))
+    window.place_tabs(regular_preferences.value("tab_location", "top"))
     def active_auxiliary():
         return auxiliary_tabs.index(terminal_stack.currentWidget()) if (
             terminal_stack is not None and terminal_stack.currentWidget() in auxiliary_tabs
@@ -659,10 +663,10 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
     def change_terminal_appearance():
         chosen = terminal.appearance_dialog(window, terminal_appearance)
         if chosen is not None:
+            if not terminal.save_appearance(regular_preferences, chosen):
+                QMessageBox.warning(window, "Terminal appearance", "IGA could not save the terminal appearance.")
+                return
             terminal_appearance.update(chosen)
-            for key, value in chosen.items():
-                regular_preferences.setValue("terminal_" + key, value)
-            regular_preferences.sync()
             for _title, pane in terminal_tabs:
                 pane.apply_appearance(terminal_appearance)
 
@@ -705,7 +709,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
     for label, value in (("Tabs at top", "top"), ("Tabs on left", "left"), ("Tabs on right", "right")):
         action = tab_settings.addAction(label)
         action.setCheckable(True)
-        action.setChecked(preferences.value("tab_location", "top") == value)
+        action.setChecked(regular_preferences.value("tab_location", "top") == value)
         action.triggered.connect(lambda _checked, where=value: set_tab_location(where))
         placement.addAction(action)
     tab_settings.addAction("Toggle bookmarks bar", toggle_bookmark_bar)
@@ -717,8 +721,8 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
 
         def save_option(checked):
             setattr(window, attribute, checked)
-            preferences.setValue(key, checked)
-            preferences.sync()
+            regular_preferences.setValue(key, checked)
+            regular_preferences.sync()
 
         action.toggled.connect(save_option)
 
@@ -801,7 +805,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
     appearance_option(themes, "theme", (("system", "Follow system"), ("dark", "Dark"), ("light", "Light")), choice)
     appearance_option(themes.addMenu("Accent colour"), "accent",
                       (("system", "Follow system"), ("rose", "Ace pink"), ("amber", "Amber"), ("cyan", "Cyan")),
-                      preferences.value("accent", "rose"))
+                      regular_preferences.value("accent", "rose"))
     accessibility = settings.addMenu("Accessibility")
     contrast_action = accessibility.addAction("High contrast interface")
     contrast_action.setCheckable(True)
