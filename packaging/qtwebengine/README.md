@@ -47,3 +47,11 @@ Before enabling either extension in a release, run the loopback checks described
 in [CONTRIBUTING.md](../../CONTRIBUTING.md) and verify the unmodified vendor
 packages in IGA’s ordinary tabs. Verify NordVPN sign-in, traffic egress,
 disconnect and the private and Tor routing boundaries.
+
+On Windows, `test-windows.ps1` copies the selected IGA runtime to a fresh
+test directory and overlays the compiled WebEngine DLLs, helper process
+and resources. It runs the Manifest V3 ruleset fixture, the unmodified
+uBlock Origin Lite package and the authenticated proxy fixture through
+IGA itself. Use the separate results directory for the logs and the
+disposable runtime. The proxy fixture uses loopback credentials. Vendor
+sign-in and egress verification are a separate release check.

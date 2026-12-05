@@ -1,4 +1,4 @@
-"""Run a native extension network check using only loopback servers."""
+"""Run a native extension network check in IGA tabs using loopback servers."""
 import argparse
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -9,7 +9,6 @@ from socketserver import TCPServer
 import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
-from uuid import uuid4
 
 
 @contextmanager
@@ -138,103 +137,138 @@ def run(mode, addon, port, check):
     if mode == "dnr":
         os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] += " --no-proxy-server"
 
-    from PyQt6.QtCore import QCoreApplication, QEvent, QStandardPaths, Qt, QTimer, QUrl
-    from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, qWebEngineChromiumVersion
-    from PyQt6.QtWidgets import QApplication
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from PyQt6.QtCore import QSettings, QStandardPaths, QTimer, QUrl
+    from PyQt6.QtWebEngineCore import qWebEngineChromiumVersion
+    from PyQt6.QtWebEngineWidgets import QWebEngineView
+    from iga_browser import desktop, extensions
 
     print(f"Chromium {qWebEngineChromiumVersion()}", flush=True)
     QStandardPaths.setTestModeEnabled(True)
-    QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
-    app = QApplication([sys.argv[0]])
-    app.setOrganizationName("IGA network smoke")
-    app.setApplicationName("Native extensions")
-    regular = QWebEngineProfile(f"network-{uuid4().hex}", app)
-    private = QWebEngineProfile(app)
-    manager = regular.extensionManager()
-    pages = {name: QWebEnginePage(profile, app) for name, profile in (
-        ("regular", regular), ("private", private), ("controls", regular)
-    )}
     results = {}
     errors = []
 
-    def visit(phase, next_step, scope="regular"):
-        page = pages[scope]
-        expression = ("document.documentElement.dataset.adRan ?? null" if mode == "dnr"
-                      else "document.body.textContent.trim()")
+    def ready(app, window):
+        browser = window.centralWidget()
+        timeout = QTimer(window, singleShot=True)
 
-        def loaded(success):
-            page.loadFinished.disconnect(loaded)
-            if success:
-                page.runJavaScript(expression, collect)
-            else:
-                errors.append(f"{phase} page did not load")
-                app.quit()
+        def finish(error=None):
+            if error:
+                errors.append(error)
+            timeout.stop()
+            window.close()
+            app.quit()
 
-        def collect(value):
-            results[phase] = value
-            QTimer.singleShot(0, next_step)
+        def visit(view, phase, next_step):
+            expected = QUrl(f"http://regular.iga.test:{port}/{phase}")
+            expression = ("document.documentElement.dataset.adRan ?? null" if mode == "dnr"
+                          else "document.body.textContent.trim()")
 
-        page.loadFinished.connect(loaded)
-        page.load(QUrl(f"http://regular.iga.test:{port}/{phase}"))
+            def loaded(success):
+                if view.url() != expected:
+                    return
+                view.loadFinished.disconnect(loaded)
+                if success:
+                    view.page().runJavaScript(expression, collect)
+                else:
+                    finish(f"{phase} page did not load")
 
-    def disabled():
-        manager.setExtensionEnabled(extension, False)
-        QTimer.singleShot(500, lambda: visit("disabled", app.quit))
+            def collect(value):
+                results[phase] = value
+                QTimer.singleShot(0, next_step)
 
-    def enabled():
-        visit("enabled", lambda: visit("private", disabled, "private"))
+            view.loadFinished.connect(loaded)
+            view.setUrl(expected)
 
-    def open_controls():
-        controls = pages["controls"]
-        controls.load(extension.actionPopupUrl())
+        def start():
+            if not browser.session_ready():
+                QTimer.singleShot(50, start)
+                return
+            controller = browser.chrome_extensions
+            if controller is None:
+                finish("IGA's native extension profile did not start")
+                return
+            manager = controller.manager
+            regular = browser.agent_view()
+            browser.open_private_tab()
+            private = browser.agent_view()
+            if not private.page().profile().isOffTheRecord() or regular.page().profile().isOffTheRecord():
+                finish("The fixture did not obtain distinct regular and private IGA tabs")
+                return
+            browser.select_caption_tab(0)
+            extension = None
 
-        def wait_for_config(attempts=30):
-            def poll(value):
+            def disabled():
+                manager.setExtensionEnabled(extension, False)
+                QTimer.singleShot(500, lambda: visit(regular, "disabled", finish))
+
+            def enabled():
+                visit(regular, "enabled", lambda: visit(private, "private", disabled))
+
+            def open_controls():
+                controller.open_controls(window, extension, browser.open_external)
+                dialog = controller.control_dialogs.get(extension.id())
+                view = dialog.findChild(QWebEngineView) if dialog is not None else None
+                if view is None:
+                    finish("IGA could not open the extension controls")
+                    return
+                wait_for_config(view, dialog)
+
+            def activate(key):
+                nonlocal extension
+                extension = next((item for item in manager.extensions() if item.isLoaded()
+                                  and item.id() == key), None)
+                if extension is None:
+                    finish("Loaded extension is absent from the profile")
+                    return
+                manager.setExtensionEnabled(extension, True)
+                QTimer.singleShot(700, enabled if mode == "dnr" else open_controls)
+
+            def loaded(info):
+                manager.loadFinished.disconnect(loaded)
+                if not info.isLoaded():
+                    finish(info.error() or "Could not load the extension")
+                    return
+                key = info.id()
+                QTimer.singleShot(0, lambda: activate(key))
+
+            manager.loadFinished.connect(loaded)
+            visit(regular, "baseline", lambda: manager.loadExtension(str(addon)))
+
+            def poll_controls(view, dialog, attempts):
+                if view.url().scheme() != "chrome-extension" and attempts > 1:
+                    QTimer.singleShot(100, lambda: poll_controls(view, dialog, attempts - 1))
+                    return
+                view.page().runJavaScript("document.body?.textContent.trim()",
+                                          lambda value: report_controls(value, view, dialog, attempts))
+
+            def report_controls(value, view, dialog, attempts):
                 if value or attempts <= 1:
-                    results["proxy_api"] = json.loads(value) if value else None
+                    try:
+                        results["proxy_api"] = json.loads(value) if value else None
+                    except ValueError:
+                        finish("Extension controls returned invalid fixture output")
+                        return
+                    dialog.close()
                     enabled()
                 else:
-                    QTimer.singleShot(100, lambda: wait_for_config(attempts - 1))
+                    QTimer.singleShot(100, lambda: poll_controls(view, dialog, attempts - 1))
 
-            controls.runJavaScript("document.body?.textContent.trim()", poll)
+            def wait_for_config(view, dialog):
+                QTimer.singleShot(100, lambda: poll_controls(view, dialog, 50))
 
-        QTimer.singleShot(100, wait_for_config)
+        timeout.timeout.connect(lambda: finish("Timed out"))
+        timeout.start(22000)
+        QTimer.singleShot(50, start)
 
-    def activate(key):
-        nonlocal extension
-        extension = next((item for item in manager.extensions() if item.isLoaded() and item.id() == key), None)
-        if extension is None:
-            errors.append("Loaded extension is absent from the profile")
-            app.quit()
-            return
-        manager.setExtensionEnabled(extension, True)
-        QTimer.singleShot(700, enabled if mode == "dnr" else open_controls)
-
-    def loaded(info):
-        if not info.isLoaded():
-            errors.append(info.error())
-            app.quit()
-            return
-        key = info.id()
-        QTimer.singleShot(0, lambda: activate(key))
-
-    extension = None
-    manager.loadFinished.connect(loaded)
-    QTimer.singleShot(0, lambda: visit("baseline", lambda: manager.loadExtension(str(addon))))
-    timeout = QTimer()
-    timeout.setSingleShot(True)
-
-    def timed_out():
-        errors.append("Timed out")
-        app.quit()
-
-    timeout.timeout.connect(timed_out)
-    timeout.start(16000)
-    app.exec()
-    timeout.stop()
-    for page in pages.values():
-        page.deleteLater()
-    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+    with TemporaryDirectory(prefix="iga-extension-network-", ignore_cleanup_errors=True) as folder:
+        profile = Path(folder)
+        prefs = QSettings(str(profile / "settings.ini"), QSettings.Format.IniFormat)
+        prefs.setValue("iga_keep_site_data", True)
+        prefs.setValue("iga_allow_tracking", True)
+        prefs.setValue(extensions.PROFILE_SETTING, True)
+        prefs.sync()
+        desktop.main([], folder=profile, on_ready=ready)
     print(json.dumps({"pages": results, "errors": errors}), flush=True)
     return not errors and check(results)
 
