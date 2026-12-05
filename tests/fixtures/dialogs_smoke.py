@@ -2,6 +2,7 @@
 import faulthandler
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from socketserver import TCPServer
 import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -28,7 +29,13 @@ class Page(BaseHTTPRequestHandler):
         pass
 
 
-with ThreadingHTTPServer(("127.0.0.1", 0), Page) as server:
+class LoopbackServer(ThreadingHTTPServer):
+    def server_bind(self):
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
+
+
+with LoopbackServer(("127.0.0.1", 0), Page) as server:
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
     origin = f"http://127.0.0.1:{server.server_port}"
