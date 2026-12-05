@@ -2,7 +2,8 @@ function Install-IgaQtWebEngine {
     param(
         [Parameter(Mandatory)] [string] $Build,
         [Parameter(Mandatory)] [string] $Runtime,
-        [Parameter(Mandatory)] [string] $QtVersion
+        [Parameter(Mandatory)] [string] $QtVersion,
+        [ValidateSet('Release', 'RelWithDebInfo')] [string] $Configuration = 'RelWithDebInfo'
     )
 
     $buildPath = (Resolve-Path -LiteralPath $Build).Path
@@ -14,7 +15,7 @@ function Install-IgaQtWebEngine {
         throw "Patch build targets Qt $QtVersion, but the IGA runtime reports Qt $runtimeVersion."
     }
 
-    $chromium = Join-Path $buildPath 'src/core/RelWithDebInfo/AMD64'
+    $chromium = Join-Path $buildPath "src/core/$Configuration/AMD64"
     $files = [ordered]@{}
     foreach ($name in 'Qt6WebEngineCore.dll', 'Qt6WebEngineWidgets.dll', 'Qt6WebEngineQuick.dll',
                       'Qt6WebEngineQuickDelegatesQml.dll', 'QtWebEngineProcess.exe') {
@@ -30,7 +31,7 @@ function Install-IgaQtWebEngine {
         $files["qml/$name"] = Join-Path $buildPath "qml/$name"
     }
     $releaseResources = Join-Path $buildPath 'src/core/Release/AMD64'
-    $resourcePaths = @($chromium, $releaseResources)
+    $resourcePaths = @($chromium, $releaseResources) | Select-Object -Unique
     $icu = $resourcePaths | ForEach-Object { Join-Path $_ 'icudtl.dat' } |
         Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
     $locales = $resourcePaths | ForEach-Object { Join-Path $_ 'qtwebengine_locales' } |

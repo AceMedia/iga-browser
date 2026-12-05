@@ -54,7 +54,8 @@ disconnect and the private and Tor routing boundaries.
 On Windows, `test-windows.ps1` copies the selected IGA runtime to a fresh
 test directory and overlays the compiled WebEngine DLLs, helper process
 and resources. Build the `WebEngineWidgets`, `WebEngineQuick` and
-`WebEngineQuickDelegatesQml` targets using `RelWithDebInfo`. If the copied
+`WebEngineQuickDelegatesQml` targets. Use `-QtConfiguration Release` for a
+`Release` build. The scripts default to `RelWithDebInfo`. If the copied
 runtime uses a different Qt patch release, pass `-QtVersion`,
 `-QtWheelDirectory` and `-PipPython` with the matching Windows runtime wheels
 and a Python executable with pip. It runs the Manifest V3 ruleset fixture, the unmodified
@@ -78,7 +79,8 @@ Verify the Tor route separately before release.
 
 To build a Windows installer with a validated WebEngine build, pass
 `-QtWebEngineBuild` and `-QtVersion` to `packaging/windows/build.ps1` in a fresh
-packaging checkout with the IGA wheel ready. The installer bundles matching
+packaging checkout with the IGA wheel ready. Pass `-QtConfiguration` if the
+engine was built as `Release`. The installer bundles matching
 Qt runtime wheels and the patched engine, and carries the source references
 and patches under `runtime/qtwebengine-source`.
 In an isolated Windows test environment, run `packaging/windows/test-installer.ps1`

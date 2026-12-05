@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory)] [string] $ResultsDirectory,
     [string] $NordVPNPackage,
     [string] $QtVersion = '6.11.0',
+    [ValidateSet('Release', 'RelWithDebInfo')] [string] $QtConfiguration = 'RelWithDebInfo',
     [string] $QtWheelDirectory,
     [string] $PipPython = 'python'
 )
@@ -52,7 +53,7 @@ if ($runtimeVersion -ne $QtVersion) {
     Move-Item -LiteralPath $qt -Destination (Join-Path $runtime 'original-Qt6')
     Move-Item -LiteralPath $matchingQt -Destination $qt
 }
-Install-IgaQtWebEngine -Build $buildPath -Runtime $runtime -QtVersion $QtVersion
+Install-IgaQtWebEngine -Build $buildPath -Runtime $runtime -QtVersion $QtVersion -Configuration $QtConfiguration
 
 $fixture = Join-Path $browserSource 'tests/fixtures/native_extension_network.py'
 $checks = @(

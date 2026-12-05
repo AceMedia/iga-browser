@@ -1,6 +1,7 @@
 param(
     [string] $QtWebEngineBuild,
     [string] $QtVersion,
+    [ValidateSet('Release', 'RelWithDebInfo')] [string] $QtConfiguration = 'RelWithDebInfo',
     [string] $InnoCompiler = "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe"
 )
 
@@ -43,7 +44,7 @@ Assert-Command "Bundled Python dependencies"
 if ($QtWebEngineBuild) {
     $engineSource = Join-Path $root 'packaging/qtwebengine'
     . (Join-Path $engineSource 'windows-runtime.ps1')
-    Install-IgaQtWebEngine -Build $QtWebEngineBuild -Runtime $runtime -QtVersion $QtVersion
+    Install-IgaQtWebEngine -Build $QtWebEngineBuild -Runtime $runtime -QtVersion $QtVersion -Configuration $QtConfiguration
     $engineNotes = New-Item -ItemType Directory -Path (Join-Path $runtime 'qtwebengine-source') -Force
     Copy-Item -LiteralPath (Join-Path $engineSource 'README.md') -Destination $engineNotes.FullName
     Get-ChildItem -LiteralPath $engineSource -Filter '*.patch' -File |
