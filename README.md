@@ -201,3 +201,8 @@ page status and renderer process ID when available.
 On Windows, open **Settings → New add-on tab** to install compatible unpacked
 Chromium extensions. The add-on tab uses a separate WebView2 profile. Full
 uBlock Origin passed the local blocking test. [Preview 37 walkthrough](https://iga.acemedia.ninja/blog/about-settings-and-split-tabs/)
+
+Use **Settings → New NordVPN tab** for the official NordVPN extension on Windows.
+Confirm the optional download, then select **Open NordVPN**. The extension uses a
+separate browser profile. Verification of a signed-in connection to a live VPN server
+is still pending. [Preview 39 walkthrough](https://iga.acemedia.ninja/blog/nordvpn-tab-on-windows/)
