@@ -166,6 +166,7 @@ class TorTab(QWidget):
         super().__init__(parent)
         self.setAccessibleName("Tor tab")
         self.colours = colours
+        self.diagnostics = getattr(parent, "diagnostics", None)
         self.loading = False
         address_panel = TorAddressFrame(self)
         address_panel.setObjectName("igaTorAddress")
@@ -250,7 +251,9 @@ class TorTab(QWidget):
             )
         except OSError:
             self.status_directory.cleanup()
+            self.record_connection("failed")
             raise
+        self.record_connection("opening")
         Thread(target=self.read_worker, daemon=True).start()
         Thread(target=self.write_worker, daemon=True).start()
         self.poll = QTimer(self, interval=25)
@@ -291,6 +294,10 @@ class TorTab(QWidget):
                 self.process.kill()
                 self.process.wait()
             self.status_directory.cleanup()
+
+    def record_connection(self, state):
+        if self.diagnostics is not None:
+            self.diagnostics.record("tor", state=state)
 
     def connection_status(self):
         if self.closed.is_set():
@@ -391,6 +398,7 @@ class TorTab(QWidget):
             kind = message.get("type")
             if kind == "ready":
                 self.ready = True
+                self.record_connection("ready")
                 self.navigation_buttons["reload"].setEnabled(True)
                 self.set_status("Connected through Tor")
                 self.send("visible", value=self.isVisible())
@@ -423,6 +431,7 @@ class TorTab(QWidget):
                 self.canvas.update()
                 self.send("ack-frame")
         if self.closed.is_set():
+            self.record_connection("disconnected" if self.ready else "failed")
             self.poll.stop()
             self.canvas.image = QImage()
             self.canvas.update()
@@ -440,5 +449,7 @@ class TorTab(QWidget):
         self.send("visible", value=False)
 
     def stop(self):
+        if not self.closed.is_set():
+            self.record_connection("closed")
         self.closed.set()
         self.poll.stop()

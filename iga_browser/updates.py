@@ -17,7 +17,7 @@ RELEASES = "https://github.com/AceMedia/iga-browser/releases"
 FEED = "https://api.github.com/repos/AceMedia/iga-browser/releases?per_page=10"
 WINDOWS_FEED = "https://iga.acemedia.ninja/updates.json"
 TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)(?:-preview\.(\d+))?")
-CURRENT = "v0.1.0-preview.33"
+CURRENT = "v0.1.0-preview.34"
 CHANGELOG = "https://iga.acemedia.ninja/changelog/"
 WINDOWS_SETUP = "IGA-Setup-windows-x64.exe"
 MAX_SETUP_BYTES = 500 * 1024 * 1024
@@ -335,7 +335,7 @@ def update_failure_message(result):
     return "IGA could not finish the update. If it is still ready, choose Restart to update; otherwise check for updates."
 
 
-def release_notice(preferences, folder):
+def release_notice(preferences, folder, recorder=None):
     """Consume one install result and show release notes once per known upgrade."""
     restart_tag = os.environ.pop("IGA_UPDATE_RESTART_TAG", None)
     previous = version(preferences.value("last_opened_version", ""))
@@ -350,10 +350,14 @@ def release_notice(preferences, folder):
     if isinstance(result, dict) and result:
         if result.get("ok") is not True or result.get("tag") != CURRENT:
             message = update_failure_message(result)
+            if recorder is not None:
+                recorder.record("update", state="setup_failed")
             preferences.setValue("last_update_failure", message)
             preferences.sync()
             log_update(folder, "Update did not complete: " + message)
             return "failed"
+        if recorder is not None:
+            recorder.record("update", state="setup_ok")
         log_update(folder, f"Setup installed IGA {CURRENT}.")
         if restart_tag == CURRENT:
             log_update(folder, f"The updater relaunched IGA {CURRENT}.")
@@ -373,6 +377,12 @@ def add_menu(window, menu, preferences, folder, enabled=True):
     from PyQt6.QtCore import QTimer, QUrl
     from PyQt6.QtGui import QDesktopServices
     from PyQt6.QtWidgets import QMessageBox
+
+    recorder = getattr(window, "diagnostics", None)
+
+    def record(state):
+        if recorder is not None:
+            recorder.record("update", state=state)
 
     help_menu = menu.addMenu("Help")
     manual = help_menu.addAction("Check for updates")
@@ -410,14 +420,18 @@ def add_menu(window, menu, preferences, folder, enabled=True):
         if staged is None:
             return True
         if window.separate_private_window_open():
+            record("restart_blocked")
             window.say("Close the other private or Tor IGA window before applying the update.")
             return False
         if not window.close_tor_tabs_for_update():
+            record("restart_blocked")
             window.say("A Tor tab is still shutting down. Choose Restart to update again in a moment.")
             return False
         try:
             start_install(folder, staged, reopen)
+            record("setup_started")
         except OSError:
+            record("setup_failed")
             QMessageBox.warning(window, "IGA update", "IGA could not start the update. You can try again from Help.")
             return not reopen
         return True
@@ -451,6 +465,7 @@ def add_menu(window, menu, preferences, folder, enabled=True):
         if pending is not None:
             return
         verifying = manual_check
+        record("check")
         submit(check, CURRENT, native_setup, verifying, repair and manual_check)
 
     def diagnostics(message):
@@ -485,8 +500,10 @@ def add_menu(window, menu, preferences, folder, enabled=True):
             except Exception as error:
                 window.set_transfer_progress("update")
                 diagnostics(type(error).__name__)
+                record("download_failed")
                 QMessageBox.warning(window, "IGA update", "IGA could not download or verify the update.")
                 return
+            record("staged")
             window.complete_transfer_progress("update")
             restart.setVisible(True)
             result = QMessageBox.question(
@@ -501,11 +518,13 @@ def add_menu(window, menu, preferences, folder, enabled=True):
             release = completed.result()
         except Exception as error:
             diagnostics(type(error).__name__)
+            record("check_failed")
             if show_result:
                 window.say("Could not check for IGA updates. Try again later.")
             return
         diagnostics(f"Latest offered release {release[0]}" if release else "No newer release")
         if not release:
+            record("current")
             if show_result:
                 if native_setup and not verifying:
                     requested = verifying = True
@@ -514,6 +533,7 @@ def add_menu(window, menu, preferences, folder, enabled=True):
                 window.say(f"IGA {CURRENT} is up to date.")
             return
         tag, setup = release
+        record("available")
         if tag == announced and not show_result:
             return
         announced = tag

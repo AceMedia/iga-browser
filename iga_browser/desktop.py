@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
-from . import agent, browser, chrome, passwords, pixelicon, single_instance, terminal, tor_browser, tour, updates, wsl
+from . import agent, browser, chrome, diagnostics, passwords, pixelicon, single_instance, terminal, tor_browser, tour, updates, wsl
 
 
 def process_has_visible_window(pid):
@@ -177,6 +177,8 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
     if window.terminal_glass:
         window.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
     window.private_mode = private_mode
+    window.diagnostics = None if private_mode else diagnostics.Recorder(
+        folder, preferences.value("local_diagnostics", False, type=bool))
     window.tor_mode = tor_mode
     window.setWindowTitle("IGA Browser · Tor" if tor_mode else "IGA Browser · Private" if private_mode else "IGA Browser")
     private_sessions = []
@@ -323,7 +325,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             QAbstractItemView#igaAddressSuggestions::item:selected { background: $border; color: $accent; }
             QMenu::separator { height: 1px; background: $border; margin: 4px 8px; }
             QMenu::item:selected, QMenuBar::item:selected { background: $panel; color: $accent; }
-            QWizard QLabel, QDialog QLabel, QDialog#igaTorSettings QCheckBox { color: $text; }
+            QWizard QLabel, QDialog QLabel, QDialog#igaTorSettings QCheckBox, QDialog#igaDiagnostics QCheckBox { color: $text; }
             QWizard QPushButton { padding: 5px 13px; border-bottom-width: 3px; }
             QWidget#igatabs, QFrame#igapanel, QTabBar::tab { background: $panel; color: $text; }
             QTabBar::tab:selected, QPushButton:hover { background: $border; }
@@ -785,12 +787,14 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
     graphics_action.triggered.connect(lambda: view.open_graphics())
     if not tor_mode:
         wsl.add_menu(window, menu)
+    if window.diagnostics is not None:
+        diagnostics.add_settings(window, settings, preferences, window.diagnostics, updates.CURRENT)
     tor_browser.add_settings(window, settings, regular_preferences, regular_folder)
     tor_browser.add_menu(window, menu, regular_preferences)
     settings.addMenu(window.privacy_menu)
     help_menu = updates.add_menu(window, menu, preferences, folder, enabled=on_ready is None and not private_mode)
     if on_ready is None and not private_mode:
-        notice = updates.release_notice(preferences, folder)
+        notice = updates.release_notice(preferences, folder, window.diagnostics)
         if notice == "updated":
             changelog_timeout = QTimer(window)
             changelog_timeout.setSingleShot(True)

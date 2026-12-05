@@ -17,6 +17,24 @@ SNAPSHOT_SCRIPT = """(() => {
 })()
 """
 
+DIAGNOSTIC_SCRIPT = """(() => {
+  const elements = Array.from(document.querySelectorAll('video,audio'));
+  const el = elements.find(item => !item.paused && !item.ended)
+    || elements.find(item => item.error) || elements.find(item => item.currentSrc);
+  if (!el) return null;
+  const seconds = value => Number.isFinite(value) ? Math.min(86400, Math.max(0, Math.floor(value))) : 0;
+  let state = 'playing';
+  if (el.error) state = 'error';
+  else if (el.ended) state = 'ended';
+  else if (el.paused) state = 'paused';
+  else if (el.readyState < 3 || el.seeking) state = 'buffering';
+  const quality = el.getVideoPlaybackQuality?.();
+  const frames = value => Number.isSafeInteger(value) ? Math.min(100000000, Math.max(0, value)) : 0;
+  return {state, error: el.error?.code || 0, ready: el.readyState, network: el.networkState,
+          position: seconds(el.currentTime), duration: seconds(el.duration),
+          frames: frames(quality?.totalVideoFrames), dropped: frames(quality?.droppedVideoFrames)};
+})()"""
+
 TOGGLE_SCRIPT = """(async () => {
   const media = Array.from(document.querySelectorAll('audio,video'));
   const active = media.find(item => !item.paused && !item.ended) || media.find(item => item.currentSrc);

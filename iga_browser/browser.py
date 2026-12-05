@@ -1134,7 +1134,7 @@ def build(win, host, initial_url=None, restore_urls=()):
     and fonts; only the web page itself is styled by the site. Every decision is a plain function above."""
     import shutil
     import time
-    from . import media
+    from . import diagnostics, media
     from .navigation import ReloadButton
     from PyQt6.QtCore import QCoreApplication, QEvent, QObject, QSignalBlocker, QSize, QStringListModel, Qt, QTimer, QUrl, pyqtSignal
     from PyQt6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QShortcut
@@ -1490,6 +1490,43 @@ def build(win, host, initial_url=None, restore_urls=()):
                     return
             view.page().runJavaScript(media.VIDEO_FRAME_SCRIPT, 1, received)
 
+        def record_media_probe(pid, view, state, generation):
+            recorder = getattr(win, "diagnostics", None)
+            if (not recorder or not recorder.enabled or view is not current()
+                    or state.get("private") or state.get("diagnostic_probe_pending")):
+                return
+            site = diagnostics.provider(view.url().toString())
+            if site is None:
+                return
+            state["diagnostic_probe_pending"] = True
+            recording = recorder.generation
+
+            def received(value):
+                page_state = st["info"].get(pid)
+                if (page_state is None or st["views"].get(pid) is not view
+                        or page_state.get("media_generation", 0) != generation):
+                    return
+                page_state.pop("diagnostic_probe_pending", None)
+                if not recorder.enabled or recorder.generation != recording:
+                    return
+                previous = page_state.get("diagnostic_media")
+                now = time.monotonic()
+                if value is None and previous is not None and previous[0][0] != "missing":
+                    summary = {"state": "missing", "error": 0, "ready": 0,
+                               "network": 0, "position": 0, "duration": 0, "frames": 0, "dropped": 0}
+                elif isinstance(value, dict):
+                    summary = value
+                else:
+                    return
+                if "provider" in summary or not diagnostics.valid_fields("media", {"provider": site, **summary}):
+                    return
+                state_key = tuple(summary[key] for key in ("state", "error", "ready", "network"))
+                if previous is None or previous[0] != state_key or now - previous[1] >= 15:
+                    recorder.record("media", provider=site, **summary)
+                    page_state["diagnostic_media"] = (state_key, now)
+
+            view.page().runJavaScript(media.DIAGNOSTIC_SCRIPT, 1, received)
+
         def poll_media():
             for pid, view in tuple(st["views"].items()):
                 state = st["info"].get(pid)
@@ -1497,6 +1534,7 @@ def build(win, host, initial_url=None, restore_urls=()):
                     continue
                 state["media_pending"] = True
                 generation = state.get("media_generation", 0)
+                record_media_probe(pid, view, state, generation)
 
                 def received(value, key=pid, expected=view, revision=generation):
                     state = st["info"].get(key)
@@ -1537,6 +1575,7 @@ def build(win, host, initial_url=None, restore_urls=()):
                     continue
                 state["meter_pending"] = True
                 generation = state.get("media_generation", 0)
+                record_media_probe(pid, view, state, generation)
 
                 def received(value, key=pid, expected=view, revision=generation):
                     state = st["info"].get(key)
@@ -2380,6 +2419,10 @@ def build(win, host, initial_url=None, restore_urls=()):
                 view.iconChanged.connect(lambda icon: got_icon(pid, icon))
             if hasattr(wp, "loadingChanged"):
                 wp.loadingChanged.connect(lambda li: failed(pid, li))
+            recorder = getattr(win, "diagnostics", None)
+            if recorder is not None and not private:
+                wp.renderProcessTerminated.connect(
+                    lambda status, code: recorder.record("renderer", status=status.value, exit_code=code))
             if hasattr(wp, "fullScreenRequested"):
                 wp.fullScreenRequested.connect(page_fullscreen)
             st["views"][pid] = view
@@ -2430,6 +2473,8 @@ def build(win, host, initial_url=None, restore_urls=()):
         def url_changed(pid, url):
             i = st["info"].setdefault(pid, {})
             i["media_generation"] = i.get("media_generation", 0) + 1
+            i.pop("diagnostic_probe_pending", None)
+            i.pop("diagnostic_media", None)
             previous_media = i.pop("media", None)
             for item in ("media_pending", "meter_pending", "art_pending", "media_art_icon", "media_art_for", "art_failed_for", "media_frame_icon", "frame_pending", "frame_protected"):
                 i.pop(item, None)
@@ -2471,6 +2516,11 @@ def build(win, host, initial_url=None, restore_urls=()):
         def finished(pid, ok):
             loading(pid, False)
             view = st["views"].get(pid)
+            recorder = getattr(win, "diagnostics", None)
+            if ok and view is not None and recorder is not None and recorder.enabled and not info(pid).get("private"):
+                site = diagnostics.provider(view.url().toString())
+                if site is not None:
+                    recorder.record("page", provider=site, state="loaded", domain=0, code=0)
             if ok and view is not None and not (info(pid).get("own") or info(pid).get("private")):
                 visit_url = view.url().toString()
                 if _web(visit_url):
@@ -2488,6 +2538,11 @@ def build(win, host, initial_url=None, restore_urls=()):
                 url = li.url().toString()
             except Exception:
                 return
+            recorder = getattr(win, "diagnostics", None)
+            if recorder is not None and recorder.enabled and not st["info"].get(pid, {}).get("private"):
+                site = diagnostics.provider(url)
+                if site is not None:
+                    recorder.record("page", provider=site, state="failed", domain=li.errorDomain().value, code=li.errorCode())
             if kind is not None:
                 show_own(pid, "notice", "Not loaded", load_error_text(kind), shown=url)
 

@@ -35,8 +35,8 @@ I built IGA so I could open a manual or follow a link on my uConsole while I had
 
 | Platform | Where to start |
 | --- | --- |
-| Windows x64 | Download the [Windows Preview 19 setup](https://github.com/AceMedia/iga-browser/releases/tag/v0.1.0-preview.19). It includes its runtime and installs per user. The preview is unsigned and Windows may show a warning. |
-| Linux x64 and macOS | Choose your architecture in the [Preview 19 release](https://github.com/AceMedia/iga-browser/releases/tag/v0.1.0-preview.19). macOS builds are ad-hoc signed and await notarisation. |
+| Windows x64 | Download the [Windows setup](https://iga.acemedia.ninja/#builds). It includes its runtime and installs per user. The preview is unsigned and Windows may show a warning. |
+| Linux x64 and macOS | Choose your architecture in the [current downloads](https://iga.acemedia.ninja/#builds). macOS builds are ad-hoc signed and await notarisation. |
 | WSL 2 | Install Linux IGA inside Ubuntu with WSLg. The native Windows app can then open it from its **WSL** menu. [WSL guide](https://github.com/AceMedia/iga-browser/wiki/Windows-and-WSL) |
 | uConsole and Ace OS | Enable the optional Browser feature in AIO or use the optional Ace OS package where available. [Integration guide](https://github.com/AceMedia/iga-browser/wiki/AIO-and-Ace-OS) |
 
@@ -62,6 +62,16 @@ verified download ready for a retry instead of starting setup over files in use.
 After a successful upgrade, IGA opens its changelog in a new tab. Automatic
 checks can be turned off in Help. **Help → Update log** keeps the last 40 update
 entries locally, including setup, browser startup and changelog loading.
+
+### Browser diagnostics
+
+Open **Settings → Diagnostics** and turn on **Record local diagnostics** to
+capture browser load failures, renderer exits, media playback and the state of
+updates and Tor connections. This starts off. The last 250 events are stored
+locally, and **Save log** exports a JSON file for you to review and share.
+The export excludes URLs, page and media titles, site data, and activity inside
+private or Tor pages. Known media services are identified only by service name.
+Separate Chromium DevTools and Windows Setup logs do not enter this export.
 
 ### Reopen tabs and browse privately
 

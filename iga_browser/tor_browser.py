@@ -211,6 +211,11 @@ def add_settings(window, settings, preferences, folder):
 
     def show(address=None):
         running = [False]
+        recorder = getattr(window, "diagnostics", None)
+
+        def record(state):
+            if recorder is not None:
+                recorder.record("tor", state=state)
 
         class SettingsDialog(QDialog):
             def reject(self):
@@ -303,6 +308,7 @@ def add_settings(window, settings, preferences, folder):
                                     "Download and verify the Tor Project expert bundle for this device?") != QMessageBox.StandardButton.Yes:
                 return
             running[0] = True
+            record("install_started")
             install.setEnabled(False)
             buttons.setEnabled(False)
             enabled.setEnabled(False)
@@ -319,6 +325,8 @@ def add_settings(window, settings, preferences, folder):
             install.setEnabled(True)
             buttons.setEnabled(True)
             enabled.setEnabled(True)
+            record("install_failed" if isinstance(completed, Exception) and not isinstance(completed, FileExistsError)
+                   else "installed")
             if isinstance(completed, FileExistsError):
                 refresh()
                 QMessageBox.information(dialog, "Tor", "The current Tor Project bundle is already installed.")
