@@ -51,7 +51,7 @@ update for profiles that have yet to run it. **Regular browsing** keeps site log
 and enables local history suggestions. **Private-focused browsing** uses temporary
 site data and turns off history and tab restoration. **Custom setup** lets you
 choose how IGA handles site data, history, tracking and searches.
-**Settings → Browser setup** reopens the wizard. [Preview 35 walkthrough](https://iga.acemedia.ninja/blog/safer-updates-and-browser-setup/)
+**Settings → Browser setup** reopens the wizard. Both launch paths use the active IGA theme. [Setup walkthrough (GIF)](https://iga.acemedia.ninja/assets/preview36/setup.gif)
 
 ### First launch on macOS
 
@@ -177,6 +177,10 @@ IGA’s source keeps its original MIT licence and copyright notice. The bundled 
 
 ### Browser graphics
 
-Open **Developer → Browser graphics** to run the local Ace OS graphics checks in IGA.
-The page reports WebGL pixel readback and WebGPU compute support for the current
-browser session. It sends no results over the network.
+Open **Developer → Browser graphics** to check WebGL 1, WebGL 2 and WebGPU locally.
+The WebGL tests link a shader, draw it and read back a pixel. Results include the
+renderer and draw time.
+
+On Windows, **Settings → Graphics → Use Vulkan for WebGL** lets you try a
+different hardware renderer for a 3D site that stalls during shader warm-up.
+Restart IGA after changing the setting. [Preview 36 walkthrough](https://iga.acemedia.ninja/blog/themed-setup-and-vulkan/)
