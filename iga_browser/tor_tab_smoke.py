@@ -29,11 +29,13 @@ def run():
             closed = False
             timed_out = QTimer(window, interval=95000, singleShot=True)
 
-            def fail(reason):
-                outcome.append(reason)
+            def finish(result):
+                poll.stop()
+                timed_out.stop()
+                outcome.append(result)
                 window.close()
 
-            timed_out.timeout.connect(lambda: fail("Timed out loading the Tor Project onion service"))
+            timed_out.timeout.connect(lambda: finish("Timed out loading the Tor Project onion service"))
             timed_out.start()
 
             def check():
@@ -43,12 +45,12 @@ def run():
                         return
                     window.open_onion(ONION)
                     if window.active_auxiliary() < 0:
-                        return fail("IGA did not open a Tor tab")
+                        return finish("IGA did not open a Tor tab")
                     pane = window.centralWidget().currentWidget()
                     if not isinstance(pane, TorTab):
-                        return fail("The onion address did not open in the isolated view")
+                        return finish("The onion address did not open in the isolated view")
                     if window.caption_tabs.count() != 2 or window.caption_tabs.tabData(1) != "tor":
-                        return fail("The Tor tab is not in the regular browser window")
+                        return finish("The Tor tab is not in the regular browser window")
                     process = pane.process
                     regular_back = next(button for button in regular.findChildren(QPushButton, "igaNavigationButton")
                                         if button.accessibleName() == "Back (Alt+Left)")
@@ -57,7 +59,7 @@ def run():
                     if (tor_back.size() != regular_back.size() or tor_back.isEnabled()
                             or tor_back.icon().pixmap(icon_size, QIcon.Mode.Disabled).toImage()
                             != regular_back.icon().pixmap(icon_size, QIcon.Mode.Disabled).toImage()):
-                        return fail("The Tor toolbar doesn't match the regular navigation controls")
+                        return finish("The Tor toolbar doesn't match the regular navigation controls")
                     panel = pane.address.parentWidget()
                     for focus in (False, True):
                         if focus:
@@ -65,25 +67,24 @@ def run():
                         background = panel.grab().toImage()
                         sample = background.pixelColor(background.width() // 2, background.height() - 5)
                         if sample != QColor(pane.colours["tor_address"]):
-                            return fail("The Tor address bar is transparent or changes colour on focus")
+                            return finish("The Tor address bar is transparent or changes colour on focus")
                     pane.canvas.setFocus()
                     return
                 if closed:
                     if process.poll() is not None:
                         if process.returncode or window.private_window_open():
-                            return fail("The isolated worker did not exit cleanly")
-                        outcome.append("PASS")
-                        window.close()
+                            return finish("The isolated worker did not exit cleanly")
+                        finish("PASS")
                     return
                 if pane.closed.is_set():
-                    return fail(pane.connection_status())
+                    return finish(pane.connection_status())
                 if pane.frame_address != ONION or "Tor Project" not in pane.tab_title or pane.canvas.image.isNull():
                     return
                 if regular.agent_view().url().host().endswith(".onion") or not window.private_window_open():
-                    return fail("The Tor session is not separated from the regular browser")
+                    return finish("The Tor session is not separated from the regular browser")
                 window.close_auxiliary(window.active_auxiliary())
                 if window.centralWidget().currentWidget() is not regular:
-                    return fail("Closing the Tor tab did not return to the normal page")
+                    return finish("Closing the Tor tab did not return to the normal page")
                 closed = True
 
             poll = QTimer(window, interval=100)
