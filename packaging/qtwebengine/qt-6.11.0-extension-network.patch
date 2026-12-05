@@ -66,12 +66,14 @@ index 9d2559e..5433cd0 100644
  
  void ExtensionInstaller::uninstallExtension(scoped_refptr<const Extension> extension)
 diff --git a/src/core/extensions/extension_loader.cpp b/src/core/extensions/extension_loader.cpp
-index eafb641..a894a62 100644
+index eafb641..095940e 100644
 --- a/src/core/extensions/extension_loader.cpp
 +++ b/src/core/extensions/extension_loader.cpp
-@@ -12,12 +12,17 @@
+@@ -11,13 +11,19 @@
+ #include "base/files/file_path.h"
  #include "base/files/file_util.h"
  #include "base/task/sequenced_task_runner.h"
++#include "components/sync/model/string_ordinal.h"
  #include "content/public/browser/browser_context.h"
 +#include "extensions/browser/api/declarative_net_request/install_index_helper.h"
 +#include "extensions/browser/api/declarative_net_request/rules_monitor_service.h"
@@ -87,7 +89,7 @@ index eafb641..a894a62 100644
  
  using namespace extensions;
  
-@@ -65,7 +70,15 @@ ExtensionLoader::LoadingInfo ExtensionLoader::loadExtensionOnFileThread(const ba
+@@ -65,7 +71,15 @@ ExtensionLoader::LoadingInfo ExtensionLoader::loadExtensionOnFileThread(const ba
          return result;
      }
  
@@ -104,7 +106,7 @@ index eafb641..a894a62 100644
      return result;
  }
  
-@@ -80,12 +93,21 @@ void ExtensionLoader::loadExtension(const base::FilePath &path)
+@@ -80,12 +94,28 @@ void ExtensionLoader::loadExtension(const base::FilePath &path)
              base::BindOnce(&ExtensionLoader::loadExtensionFinished, m_weakFactory.GetWeakPtr()));
  }
  
@@ -120,17 +122,24 @@ index eafb641..a894a62 100644
 +        return;
 +    }
 +
-+    if (!rulesetInstallPrefs.empty()) {
-+        ExtensionPrefs::Get(m_browserContext)->UpdateExtensionPref(
-+                extension->id(), ExtensionPrefs::kDNRStaticRulesetPref,
-+                base::Value(rulesetInstallPrefs.Clone()));
++    auto *prefs = ExtensionPrefs::Get(m_browserContext);
++    if (!prefs->GetInstalledExtensionInfo(extension->id())) {
++        prefs->OnExtensionInstalled(
++                extension.get(), {disable_reason::DISABLE_USER_ACTION},
++                syncer::StringOrdinal(), kInstallFlagNone, {}, rulesetInstallPrefs.Clone());
++    } else {
++        prefs->AddDisableReason(extension->id(), disable_reason::DISABLE_USER_ACTION);
++        if (!rulesetInstallPrefs.empty()) {
++            prefs->UpdateExtensionPref(extension->id(), ExtensionPrefs::kDNRStaticRulesetPref,
++                                       base::Value(rulesetInstallPrefs.Clone()));
++        }
 +    }
 +
 +    m_extensionRegistry->AddDisabled(extension);
  }
  
  void ExtensionLoader::reloadExtension(const std::string &id)
-@@ -103,7 +125,7 @@ void ExtensionLoader::loadExtensionFinished(const LoadingInfo &loadingInfo)
+@@ -103,7 +133,7 @@ void ExtensionLoader::loadExtensionFinished(const LoadingInfo &loadingInfo)
      scoped_refptr<const Extension> extension = loadingInfo.extension;
      Q_ASSERT(extension);
  
@@ -139,7 +148,7 @@ index eafb641..a894a62 100644
      m_manager->onExtensionLoaded(extension.get());
  }
  
-@@ -125,8 +147,13 @@ void ExtensionLoader::disableExtension(const std::string &id)
+@@ -125,8 +155,13 @@ void ExtensionLoader::disableExtension(const std::string &id)
  
  void ExtensionLoader::enableExtension(const std::string &id)
  {
