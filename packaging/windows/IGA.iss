@@ -42,7 +42,7 @@ Source: "{#Payload}\IGA.exe"; DestDir: "{code:InactiveRuntimeDirectory}"; DestNa
 Name: "{autoprograms}\IGA Browser"; Filename: "{app}\IGA.exe"; WorkingDir: "{app}"
 
 [Run]
-Filename: "{app}\IGA.exe"; Description: "Launch IGA Browser"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\IGA.exe"; Description: "Launch IGA Browser"; Flags: nowait postinstall skipifsilent; Check: RuntimeActivated
 
 [UninstallDelete]
 Type: files; Name: "{app}\IGA.exe"
@@ -54,9 +54,29 @@ const
   MoveReplaceExisting = 1;
   MoveWriteThrough = 8;
   ReparsePoint = $400;
+  RuntimeActivationFailed = 20;
 
 var
   RuntimeSlot: String;
+  Activated: Boolean;
+
+function RuntimeActivated: Boolean;
+begin
+  Result := Activated;
+end;
+
+function GetCustomSetupExitCode: Integer;
+begin
+  Result := 0;
+  if not Activated then
+    Result := RuntimeActivationFailed;
+end;
+
+procedure FailActivation(Message: String);
+begin
+  Log(Message);
+  RaiseException(Message);
+end;
 
 function ActivateFile(OldName, NewName: String; Flags: Longword): Boolean;
   external 'MoveFileExW@kernel32.dll stdcall';
@@ -100,13 +120,14 @@ begin
   end;
   if not Exec(Stage + '\pythonw.exe', AddQuotes(Stage + '\launcher.py') + ' --smoke-test', Stage,
               SW_HIDE, ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then
-    RaiseException('The new IGA runtime could not start.');
+    FailActivation('The new IGA runtime could not start.');
   MarkerTemp := AppDir + '\active-runtime.pending';
   if not SaveStringToFile(MarkerTemp, AnsiString(RuntimeSlot), False) then
-    RaiseException('Setup could not prepare the IGA runtime selector.');
+    FailActivation('Setup could not prepare the IGA runtime selector.');
   if not ActivateFile(Stage + '\IGA-staged.exe', AppDir + '\IGA.exe', MoveReplaceExisting or MoveWriteThrough) then
-    RaiseException('Setup could not replace the IGA launcher.');
+    FailActivation('Setup could not replace the IGA launcher.');
   if not ActivateFile(MarkerTemp, AppDir + '\active-runtime.txt', MoveReplaceExisting or MoveWriteThrough) then
-    RaiseException('Setup could not switch the active IGA runtime.');
+    FailActivation('Setup could not switch the active IGA runtime.');
+  Activated := True;
   Log('Activated IGA runtime ' + RuntimeSlot);
 end;
