@@ -83,6 +83,7 @@ class Extensions:
         from PyQt6.QtWebEngineWidgets import QWebEngineView
         from PyQt6.QtCore import QTimer, Qt
         from PyQt6.QtWidgets import QDialog, QVBoxLayout
+        from .browser import deny_permissions
 
         popup = info.actionPopupUrl()
         extension_id = info.id()
@@ -104,7 +105,9 @@ class Extensions:
         dialog.resize(440, 520)
         layout = QVBoxLayout(dialog)
         view = QWebEngineView(dialog)
-        view.setPage(ControlsPage(self.profile, view))
+        page = ControlsPage(self.profile, view)
+        deny_permissions(page, QWebEnginePage)
+        view.setPage(page)
         layout.addWidget(view)
         view.setUrl(popup)
         dialog.open()
