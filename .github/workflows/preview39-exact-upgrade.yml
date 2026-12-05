@@ -1,0 +1,102 @@
+name: Preview 37 to 39 exact upgrade
+on:
+  push:
+    branches:
+      - codex/preview39-exact-upgrade
+
+permissions:
+  contents: read
+
+jobs:
+  published-upgrade:
+    runs-on: windows-2022
+    timeout-minutes: 9
+    steps:
+      - name: Install published Preview 37 and seed preferences
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Join-Path $env:RUNNER_TEMP 'IGA-Preview37.exe'
+          $dir = Join-Path $env:RUNNER_TEMP 'IGA Exact Published Upgrade'
+          $uri = 'https://github.com/AceMedia/iga-browser/releases/download/v0.1.0-preview.37/IGA-Setup-windows-x64.exe'
+          curl.exe --fail --location --retry 2 --silent --show-error $uri --output $setup
+          if ($LASTEXITCODE -ne 0) { throw 'Preview 37 download failed.' }
+          if ((Get-FileHash $setup -Algorithm SHA256).Hash -ine 'e7806def41f6a8fa182ccad780088846092a935d9d6a14b0c827a3d125754c16') { throw 'Preview 37 digest mismatch.' }
+          $process = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dir`"" -Wait -PassThru
+          if ($process.ExitCode) { throw "Preview 37 setup failed with $($process.ExitCode)." }
+          $selector = Join-Path $dir 'active-runtime.txt'
+          $slot = (Get-Content -Raw $selector).Trim()
+          $old = Join-Path $dir $slot
+          @'
+          import sys
+          from pathlib import Path
+          from PyQt6.QtCore import QCoreApplication, QSettings, QStandardPaths
+          from iga_browser import updates
+          assert updates.CURRENT == "v0.1.0-preview.37", updates.CURRENT
+          app = QCoreApplication([])
+          app.setOrganizationName("AceMedia")
+          app.setApplicationName("IGA Browser")
+          folder = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))
+          folder.mkdir(parents=True, exist_ok=True)
+          settings = QSettings(str(folder / "settings.ini"), QSettings.Format.IniFormat)
+          settings.setValue("browser_setup_seen", True)
+          settings.setValue("restore_tabs", True)
+          settings.setValue("saved_tabs", ["https://example.org/?exact_upgrade=1"])
+          settings.setValue("terminal_opacity", 86)
+          settings.setValue("iga_search", "duckduckgo")
+          settings.sync()
+          print(folder)
+          '@ | Set-Content -Encoding utf8 (Join-Path $env:RUNNER_TEMP 'iga-seed.py')
+          $igaTestProfile = & "$old/python.exe" (Join-Path $env:RUNNER_TEMP 'iga-seed.py')
+          if ($LASTEXITCODE -ne 0 -or !$igaTestProfile) { throw 'Preview 37 profile seed failed.' }
+          "IGA_TEST_DIR=$dir","IGA_TEST_PROFILE=$igaTestProfile","IGA_TEST_OLD=$old" | Out-File -Encoding utf8 -Append $env:GITHUB_ENV
+      - name: Apply the exact published Preview 39 through the Preview 37 updater
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          @'
+          from pathlib import Path
+          import sys
+          from iga_browser import updates
+          folder, runtime = map(Path, sys.argv[1:3])
+          tag, asset = updates.check(windows=True)
+          assert tag == "v0.1.0-preview.39", tag
+          assert asset[1:] == ("26050ab421f27f0eecdef139cf947465ebdae2931d4033ef34d32e5f7e9b121a", 207998314)
+          updates.stage_update(folder, tag, asset)
+          candidate = updates.pending_update(folder)
+          assert candidate == (tag, *asset[1:]), candidate
+          print("PASS Preview 37 verified the released Preview 39 installer and staged it.")
+          sys.executable = str(runtime / "pythonw.exe")
+          updates.start_install(folder, candidate, relaunch=True)
+          '@ | & "$env:IGA_TEST_OLD/python.exe" - $env:IGA_TEST_PROFILE $env:IGA_TEST_OLD
+          if ($LASTEXITCODE -ne 0) { throw 'Preview 37 could not start the staged update.' }
+          $logPath = Join-Path $env:IGA_TEST_PROFILE 'update-log.txt'
+          $limit = (Get-Date).AddSeconds(150)
+          $log = ''
+          do {
+            if (Test-Path $logPath) { $log = Get-Content -Raw $logPath }
+            if ($log -match 'Changelog loaded in IGA\.' -and $log -match 'Restored 1 regular tabs\.') { break }
+            Start-Sleep -Milliseconds 300
+          } while ((Get-Date) -lt $limit)
+          if ($log) { Write-Host $log }
+          if ($log -notmatch 'Setup installed IGA v0\.1\.0-preview\.39\.' -or
+              $log -notmatch 'The updater relaunched IGA v0\.1\.0-preview\.39\.' -or
+              $log -notmatch 'Restored 1 regular tabs\.' -or
+              $log -notmatch 'Changelog loaded in IGA\.') { throw 'Preview 39 did not finish the in-place upgrade and relaunch.' }
+          $slot = (Get-Content -Raw (Join-Path $env:IGA_TEST_DIR 'active-runtime.txt')).Trim()
+          $runtime = Join-Path $env:IGA_TEST_DIR $slot
+          if ($runtime -eq $env:IGA_TEST_OLD) { throw 'Setup overwrote the old active runtime.' }
+          $registered = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AceMedia.IGABrowser_is1').DisplayVersion
+          if ($registered -ne '0.1.0-preview.39') { throw 'Windows registration did not advance to Preview 39.' }
+          @'
+          from pathlib import Path
+          import sys
+          from PyQt6.QtCore import QSettings
+          from iga_browser import terminal, updates
+          settings = QSettings(str(Path(sys.argv[1]) / "settings.ini"), QSettings.Format.IniFormat)
+          assert updates.CURRENT == "v0.1.0-preview.39", updates.CURRENT
+          assert terminal.load_appearance(settings)["opacity"] == 86
+          assert settings.value("iga_search") == "duckduckgo"
+          print("PASS published Preview 37 to Preview 39, runtime switched and preferences survived.")
+          '@ | & "$runtime/python.exe" - $env:IGA_TEST_PROFILE
+          if ($LASTEXITCODE -ne 0) { throw 'Preview 39 preferences check failed.' }
