@@ -19,8 +19,8 @@ function Get-ActiveRuntime {
 }
 $setup = (Resolve-Path "dist/IGA-Setup-windows-x64.exe").Path
 $previousSetup = Join-Path $env:RUNNER_TEMP "IGA-Upgrade-Baseline.exe"
-$previousRelease = "https://github.com/AceMedia/iga-browser/releases/download/v0.1.0-preview.38"
-$previousDigest = "2c98d667605b10c896348a91fe1188c39768c73a8582ba00c7c2fd46a37c29ff"
+$previousRelease = "https://github.com/AceMedia/iga-browser/releases/download/v0.1.0-preview.39"
+$previousDigest = "26050ab421f27f0eecdef139cf947465ebdae2931d4033ef34d32e5f7e9b121a"
 $expectedVersion = python -c "from iga_browser.updates import CURRENT; print(CURRENT.removeprefix('v'))"
 if ($LASTEXITCODE -ne 0) { throw "Could not read the candidate version." }
 $setupArguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$destination`""

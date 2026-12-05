@@ -7,7 +7,7 @@ import re
 import shutil
 from urllib.parse import parse_qs, quote_plus, unquote, urlsplit
 
-from . import internal_pages
+from . import dialogs, internal_pages
 from .tab_groups import TabStrip
 
 TAB = "IGA"
@@ -2523,6 +2523,32 @@ def build(win, host, initial_url=None, restore_urls=()):
                     return False
                 return super().acceptNavigationRequest(url, navigation_type, is_main_frame)
 
+            def _website_dialog(self, show):
+                if st.get("website_dialog_open"):
+                    return None
+                st["website_dialog_open"] = True
+                try:
+                    return show()
+                finally:
+                    st["website_dialog_open"] = False
+
+            def javaScriptAlert(self, origin, message):
+                self._website_dialog(lambda: dialogs.website_alert(win, message, origin))
+
+            def javaScriptConfirm(self, origin, message):
+                answer = self._website_dialog(lambda: dialogs.question(
+                    win, "Website confirmation", message, origin=dialogs.website_origin(origin),
+                    accept="OK", decline="Cancel",
+                ))
+                return answer == QMessageBox.StandardButton.Yes
+
+            def javaScriptPrompt(self, origin, message, default_value):
+                response = self._website_dialog(lambda: dialogs.get_text(
+                    win, "Website prompt", message, text=default_value, origin=dialogs.website_origin(origin),
+                ))
+                value, accepted = response or ("", False)
+                return accepted, value
+
             def javaScriptConsoleMessage(self, level, message, line, source):
                 if caption_tabs and message in ("IGA_PAGE_TRANSFER_START", "IGA_PAGE_TRANSFER_END"):
                     pid = self.iga_page_id
@@ -3413,7 +3439,7 @@ def build(win, host, initial_url=None, restore_urls=()):
                     refresh()
 
             def clear_visits():
-                if QMessageBox.question(dialog, "Clear history?", "Delete all recorded visits on this device?") == QMessageBox.StandardButton.Yes:
+                if dialogs.question(dialog, "Clear history?", "Delete all recorded visits on this device?") == QMessageBox.StandardButton.Yes:
                     clear_history(folder)
                     session_visits.clear()
                     refresh()

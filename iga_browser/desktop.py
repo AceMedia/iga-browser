@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
-from . import agent, browser, chrome, diagnostics, onboarding, passwords, pixelicon, single_instance, terminal, tor_browser, tour, updates, wsl
+from . import agent, browser, chrome, diagnostics, dialogs, onboarding, passwords, pixelicon, single_instance, terminal, tor_browser, tour, updates, wsl
 
 
 def process_has_visible_window(pid):
@@ -89,15 +89,15 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
         single_instance.allow_foreground(lock)
         activated = single_instance.activate_existing(folder)
         if not activated:
-            QMessageBox.information(None, "IGA is already open",
+            dialogs.information(None, "IGA is already open",
                 "IGA is already using this profile. Find its existing window or update warning and close it before trying again.")
         elif address:
-            QMessageBox.information(None, "IGA is already open",
+            dialogs.information(None, "IGA is already open",
                 "IGA is already open. Enter the address in its existing window.")
         return 1
 
     if on_ready is None and updates.update_in_progress(folder):
-        QMessageBox.information(None, "IGA update", "IGA is applying an update. Open it again when setup finishes.")
+        dialogs.information(None, "IGA update", "IGA is applying an update. Open it again when setup finishes.")
         return 0
 
     preferences = QSettings(str(folder / "settings.ini"), QSettings.Format.IniFormat)
@@ -142,7 +142,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
 
     class Window(QMainWindow):
         def closeEvent(self, event):
-            if any(pane.connected for _title, pane in terminal_tabs) and QMessageBox.question(
+            if any(pane.connected for _title, pane in terminal_tabs) and dialogs.question(
                 self, "Close terminal sessions?", "Closing IGA will close active terminal sessions."
             ) != QMessageBox.StandardButton.Yes:
                 event.ignore()
@@ -269,7 +269,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             if not private_mode:
                 window.show_tor_settings(address)
             else:
-                QMessageBox.information(window, "Tor required", "Enable Tor in the regular window under Settings → Tor.")
+                dialogs.information(window, "Tor required", "Enable Tor in the regular window under Settings → Tor.")
             return
         if private_mode:
             window.say("Opening this .onion address in an isolated Tor window.")
@@ -317,6 +317,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
         window.caption_text = palette["text"]
         if hasattr(window, "recolour_caption"):
             window.recolour_caption(palette["accent"])
+        menu_highlight = "#5a525f" if dark else "#ffffff"
         app.setStyleSheet("""
             QMainWindow, QMenuBar, QMenu, QStatusBar, QDialog, QWizard {
                 background: $bg; color: $text;
@@ -343,8 +344,8 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             QAbstractItemView#igaAddressSuggestions::item:selected { background: $border; color: $accent; }
             QMenu::separator { height: 1px; background: $border; margin: 4px 8px; }
             QMenu::item:selected, QMenuBar::item:selected { background: $panel; color: $accent; }
-            QWizard QLabel, QDialog QLabel, QDialog#igaTorSettings QCheckBox, QDialog#igaDiagnostics QCheckBox, QWizard#igaOnboarding QRadioButton,
-            QWizard#igaOnboarding QCheckBox { color: $text; }
+            QWizard QLabel, QDialog QLabel, QDialog QCheckBox, QDialog QRadioButton,
+            QWizard#igaOnboarding QRadioButton, QWizard#igaOnboarding QCheckBox { color: $text; }
             QWizard#igaOnboarding QRadioButton::indicator {
                 width: 13px; height: 13px; border-radius: 7px;
                 background: $panel; border: 1px solid $muted;
@@ -395,6 +396,16 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
                 background: $panel;
             }
             QPushButton:focus, QLineEdit:focus { border: 1px solid $accent; }
+            QDialog QDialogButtonBox QPushButton { padding: 6px 13px; }
+            QDialog QDialogButtonBox QPushButton:default { border: 1px solid $accent; }
+            QDialog QLineEdit, QDialog QComboBox, QDialog QPlainTextEdit,
+            QDialog QSpinBox, QDialog QFontComboBox {
+                background: $panel; color: $text; border: 1px solid $border; padding: 4px;
+            }
+            QDialog QComboBox QAbstractItemView {
+                background: $panel; color: $text; border: 1px solid $border;
+                selection-background-color: $border; selection-color: $text;
+            }
             QLineEdit#tabfield, QLineEdit#tabfield:focus { color: $text; border: none; padding: 0; background: transparent; }
             QWidget#igaBookmarkBar { background: $bg; border-bottom: 1px solid $border; }
             QPushButton#igaBookmarkTab { background: $bg; color: $text; border: none; border-right: 1px solid $border; padding: 0 10px; }
@@ -427,7 +438,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             .replace("$panel", palette["card"]).replace("$border", palette["border"])
             .replace("$accent", palette["accent"]).replace("$muted", palette["muted"])
             .replace("$torAddress", palette["tor_address"])
-            .replace("$menuHighlight", "#5a525f" if dark else "#ffffff"))
+            .replace("$menuHighlight", menu_highlight) + dialogs.style_sheet(palette, menu_highlight))
         for _label, pane in terminal_tabs:
             pane.apply_appearance(terminal_appearance)
         for pane in auxiliary_tabs:
@@ -477,7 +488,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
                 lock.unlock()
                 temporary.cleanup()
                 raise
-            QMessageBox.warning(window, "Tor could not connect", str(error))
+            dialogs.warning(window, "Tor could not connect", str(error))
             connected = None
         if connected is None:
             lock.unlock()
@@ -503,7 +514,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
     if saved_urls and not reopening_update:
         count = len(saved_urls)
         noun = "tab" if count == 1 else "tabs"
-        reopen_answer = QMessageBox.question(
+        reopen_answer = dialogs.question(
             window, "Reopen previous tabs?", f"Reopen {count} regular {noun} from your previous IGA session?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
         if reopen_answer != QMessageBox.StandardButton.Yes:
@@ -584,7 +595,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
         pane = auxiliary_tabs[index]
         is_tor = getattr(pane, "is_tor_tab", False)
         is_terminal = not is_tor and not getattr(pane, "is_addon_tab", False)
-        if is_terminal and pane.connected and QMessageBox.question(
+        if is_terminal and pane.connected and dialogs.question(
             window, "Close terminal?", "Close this terminal and end its session?"
         ) != QMessageBox.StandardButton.Yes:
             return
@@ -655,7 +666,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
                 args, title = local
             pane = terminal.build(window, args, terminal_appearance, cleanup=terminal_cleanup)
         except (ImportError, ValueError, OSError) as error:
-            QMessageBox.warning(window, "Could not open terminal", str(error))
+            dialogs.warning(window, "Could not open terminal", str(error))
             return
         terminal_tabs.append((title, pane))
         add_auxiliary(pane)
@@ -664,7 +675,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
         chosen = terminal.appearance_dialog(window, terminal_appearance)
         if chosen is not None:
             if not terminal.save_appearance(regular_preferences, chosen):
-                QMessageBox.warning(window, "Terminal appearance", "IGA could not save the terminal appearance.")
+                dialogs.warning(window, "Terminal appearance", "IGA could not save the terminal appearance.")
                 return
             terminal_appearance.update(chosen)
             for _title, pane in terminal_tabs:
@@ -735,7 +746,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
     restore.setChecked(not private_mode and preferences.value("restore_tabs", False, type=bool))
 
     def change_restore(checked):
-        if checked and QMessageBox.question(
+        if checked and dialogs.question(
             window, "Reopen tabs on startup?",
             "IGA will save regular tab addresses on this device so it can reopen them. "
             "Anyone who can access your profile can read those addresses. Private-window tabs are excluded.",
@@ -751,7 +762,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
         preferences.sync()
         if preferences.status() != QSettings.Status.NoError:
             restore.setChecked(preferences.value("restore_tabs", False, type=bool))
-            QMessageBox.warning(window, "Tab restoration", "IGA could not save the tab restore setting.")
+            dialogs.warning(window, "Tab restoration", "IGA could not save the tab restore setting.")
 
     restore.triggered.connect(change_restore)
 
@@ -884,7 +895,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             view.open_external(updates.CHANGELOG, on_load=changelog_loaded, release_note=True)
             QTimer.singleShot(0, lambda: window.say(f"Updated to IGA {updates.CURRENT}."))
         elif notice == "failed":
-            QTimer.singleShot(0, lambda: QMessageBox.warning(
+            QTimer.singleShot(0, lambda: dialogs.warning(
                 window, "IGA update", preferences.value("last_update_failure", "IGA could not finish the update. Check for updates to try again.")))
 
     def show_about():
@@ -892,12 +903,8 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
 
     def show_update_log():
         lines = updates.read_update_log(folder)
-        dialog = QMessageBox(window)
-        dialog.setWindowTitle("IGA update log")
-        dialog.setText(lines[-1] if lines else "No updates have been recorded yet.")
-        if lines:
-            dialog.setDetailedText("\n".join(lines))
-        dialog.exec()
+        dialogs.information(window, "IGA update log", lines[-1] if lines else "No updates have been recorded yet.",
+                            details="\n".join(lines))
 
     update_log = help_menu.addAction("Update log")
     update_log.triggered.connect(show_update_log)

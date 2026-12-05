@@ -3,6 +3,8 @@ import os
 import sys
 from urllib.parse import urlsplit
 
+from . import dialogs
+
 from .browser import _read_list, _write_private, external_address
 
 SERVICE = "AceMedia IGA Browser"
@@ -46,11 +48,11 @@ def open_manager(window, folder):
         if storage.priority <= 0:
             raise RuntimeError("No operating-system vault")
     except Exception:
-        QMessageBox.information(window, "Saved passwords", "No operating-system password vault is available.")
+        dialogs.information(window, "Saved passwords", "No operating-system password vault is available.")
         return
     entries, readable = _read_list(path)
     if not readable:
-        QMessageBox.warning(window, "Saved passwords", "IGA could not read the password directory.")
+        dialogs.warning(window, "Saved passwords", "IGA could not read the password directory.")
         return
     entries = [row for row in entries if isinstance(row, dict)
                and isinstance(row.get("site"), str) and isinstance(row.get("user"), str)]
@@ -140,7 +142,7 @@ def open_manager(window, folder):
 
     def remove():
         row = selected()
-        if not row or QMessageBox.question(dialog, "Delete saved password?",
+        if not row or dialogs.question(dialog, "Delete saved password?",
                                            "Remove this login from your device’s vault?") != QMessageBox.StandardButton.Yes:
             return
         key = account(row["site"], row["user"])

@@ -6,6 +6,8 @@ import secrets
 import sys
 from pathlib import Path
 
+from . import dialogs
+
 from .browser import external_address
 
 LIMIT = 65536
@@ -53,7 +55,7 @@ def attach(window, menu, browser):
     from PyQt6.QtCore import QBuffer, QEvent, QIODevice, QObject, Qt, QTimer
     from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPixmap
     from PyQt6.QtNetwork import QLocalServer
-    from PyQt6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QWidget
+    from PyQt6.QtWidgets import QApplication, QMenu, QMessageBox, QWidget
 
     from .pixelicon import bitmap_image
 
@@ -316,18 +318,18 @@ def attach(window, menu, browser):
 
     def start():
         nonlocal token, agent_label
-        label, selected = QInputDialog.getItem(window, "Agent access", "Agent controlling this browser:",
-                                               tuple(marks), editable=False)
+        label, selected = dialogs.get_item(window, "Agent access", "Agent controlling this browser:",
+                                               tuple(marks), current=0)
         if not selected:
             return
-        answer = QMessageBox.question(
+        answer = dialogs.question(
             window, "Allow browser control?",
             "The agent can read and interact with signed-in pages in this window. "
             "Only share the temporary token with a client you trust. Access stays enabled until you stop it or close IGA.")
         if answer != QMessageBox.StandardButton.Yes:
             return
         if not server.listen(socket_name()):
-            QMessageBox.warning(window, "Agent access", "Could not open the local agent connection.")
+            dialogs.warning(window, "Agent access", "Could not open the local agent connection.")
             return
         token = secrets.token_urlsafe(24)
         agent_label = label

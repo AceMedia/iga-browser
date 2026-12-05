@@ -3,6 +3,8 @@ import os
 import sys
 from pathlib import Path
 
+from . import dialogs
+
 
 def installed_distributions():
     """Read WSL 2 registrations without starting a distribution."""
@@ -36,8 +38,7 @@ def add_menu(window, menu_bar):
     if not executable.is_file():
         return
 
-    from PyQt6.QtCore import QProcess, Qt
-    from PyQt6.QtWidgets import QMessageBox
+    from PyQt6.QtCore import QProcess
 
     menu = menu_bar.addMenu("WSL")
 
@@ -54,12 +55,9 @@ def add_menu(window, menu_bar):
             window._iga_wsl_process = None
             process.deleteLater()
             if not ok:
-                detail = QMessageBox(window)
-                detail.setWindowTitle("IGA in WSL")
-                detail.setTextFormat(Qt.TextFormat.PlainText)
-                detail.setText(f"Could not run Linux IGA in {name}. Check that WSLg is available and "
-                               "Linux IGA is installed in that distribution.")
-                detail.exec()
+                dialogs.warning(window, "IGA in WSL",
+                                f"Could not run Linux IGA in {name}. Check that WSLg is available and "
+                                "Linux IGA is installed in that distribution.")
 
         process.finished.connect(
             lambda code, status: finished(code == 0 and status == QProcess.ExitStatus.NormalExit))

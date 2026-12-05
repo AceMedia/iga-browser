@@ -11,7 +11,7 @@ from PyQt6.QtCore import QEventLoop, QProcess, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QWindow
 from PyQt6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QVBoxLayout, QWidget
 
-from . import addon_host, updates
+from . import addon_host, dialogs, updates
 from .browser import is_onion_address, search_template, to_url
 
 
@@ -33,7 +33,7 @@ def add_action(window, menu, folder, tabs, show_tab, add_tab):
             action.setEnabled(True)
             window.set_transfer_progress("addon")
             if kind == "error":
-                QMessageBox.warning(window, "Could not open add-on tab", value)
+                dialogs.warning(window, "Could not open add-on tab", value)
                 return
             pane = AddonTab(window, value, folder / "addon-browser")
             def update_title(title):
@@ -48,7 +48,7 @@ def add_action(window, menu, folder, tabs, show_tab, add_tab):
                 show_tab(number)
                 return
         cached = folder / "addon-host" / updates.CURRENT / addon_host.NAME
-        if not cached.is_file() and QMessageBox.question(
+        if not cached.is_file() and dialogs.question(
             window, "Download add-on support?",
             "IGA will download its optional Windows add-on renderer. Add-on tabs use their own browser profile."
         ) != QMessageBox.StandardButton.Yes:
@@ -147,7 +147,7 @@ class AddonTab(QWidget):
 
     def _choose_addon(self):
         folder = QFileDialog.getExistingDirectory(self, "Choose an unpacked add-on folder")
-        if folder and (Path(folder) / "manifest.json").is_file() and QMessageBox.question(
+        if folder and (Path(folder) / "manifest.json").is_file() and dialogs.question(
             self, "Load this add-on?",
             "An add-on can read or change the pages it has permission to access. Load it from this folder?"
         ) == QMessageBox.StandardButton.Yes:

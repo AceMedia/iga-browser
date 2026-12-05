@@ -8,6 +8,8 @@ import re
 import tempfile
 from urllib.parse import urlsplit
 
+from . import dialogs
+
 MAX_EVENTS = 250
 TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 ENGINE_VERSION = re.compile(r"[0-9.]{1,24}")
@@ -199,16 +201,16 @@ def add_settings(window, menu, preferences, recorder, current):
                 try:
                     Path(path).write_text(recorder.text(), encoding="utf-8")
                 except OSError:
-                    QMessageBox.warning(dialog, "Save diagnostic log", "IGA could not save the file.")
+                    dialogs.warning(dialog, "Save diagnostic log", "IGA could not save the file.")
 
         def erase():
-            if QMessageBox.question(dialog, "Clear diagnostic log?", "Delete the saved diagnostic events?",
+            if dialogs.question(dialog, "Clear diagnostic log?", "Delete the saved diagnostic events?",
                                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                     QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
                 try:
                     recorder.clear()
                 except OSError:
-                    QMessageBox.warning(dialog, "Clear diagnostic log", "IGA could not clear the saved log.")
+                    dialogs.warning(dialog, "Clear diagnostic log", "IGA could not clear the saved log.")
                 render()
 
         enabled.toggled.connect(toggle)

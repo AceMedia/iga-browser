@@ -13,11 +13,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.request import Request, urlopen
 
+from . import dialogs
+
 RELEASES = "https://github.com/AceMedia/iga-browser/releases"
 FEED = "https://api.github.com/repos/AceMedia/iga-browser/releases?per_page=10"
 WINDOWS_FEED = "https://iga.acemedia.ninja/updates.json"
 TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)(?:-preview\.(\d+))?")
-CURRENT = "v0.1.0-preview.39"
+CURRENT = "v0.1.0-preview.40"
 CHANGELOG = "https://iga.acemedia.ninja/changelog/"
 WINDOWS_SETUP = "IGA-Setup-windows-x64.exe"
 MAX_SETUP_BYTES = 500 * 1024 * 1024
@@ -438,7 +440,7 @@ def add_menu(window, menu, preferences, folder, enabled=True):
             record("setup_started")
         except OSError:
             record("setup_failed")
-            QMessageBox.warning(window, "IGA update", "IGA could not start the update. You can try again from Help.")
+            dialogs.warning(window, "IGA update", "IGA could not start the update. You can try again from Help.")
             return not reopen
         return True
 
@@ -507,14 +509,15 @@ def add_menu(window, menu, preferences, folder, enabled=True):
                 window.set_transfer_progress("update")
                 diagnostics(type(error).__name__)
                 record("download_failed")
-                QMessageBox.warning(window, "IGA update", "IGA could not download or verify the update.")
+                dialogs.warning(window, "IGA update", "IGA could not download or verify the update.")
                 return
             record("staged")
             window.complete_transfer_progress("update")
             restart.setVisible(True)
-            result = QMessageBox.question(
+            result = dialogs.question(
                 window, "IGA update ready",
                 "Restart IGA now? If you keep browsing, the update will apply when you close IGA.",
+                accept="Restart to update", decline="Later",
             )
             if result == QMessageBox.StandardButton.Yes:
                 restart_now()
@@ -543,10 +546,12 @@ def add_menu(window, menu, preferences, folder, enabled=True):
         if tag == announced and not show_result:
             return
         announced = tag
-        action = "Download it in the background and apply it when IGA closes?" if setup else "Open its release and downloads?"
+        action = ("The update downloads in the background and applies when IGA closes."
+                  if setup else "The release page has downloads and release notes.")
         message = (f"The previous installation of IGA {tag} did not finish."
                    if tag == CURRENT else f"IGA {tag} is available.")
-        result = QMessageBox.question(window, "IGA update available", f"{message} {action}")
+        result = dialogs.question(window, "IGA update available", f"{message} {action}",
+                                  accept="Download update" if setup else "Open release", decline="Later")
         if result == QMessageBox.StandardButton.Yes:
             if setup:
                 downloading = True

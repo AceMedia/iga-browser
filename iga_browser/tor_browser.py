@@ -12,7 +12,7 @@ import tempfile
 import threading
 import time
 
-from . import tor_install
+from . import dialogs, tor_install
 
 
 def proxy_flags(port):
@@ -287,7 +287,7 @@ def add_settings(window, settings, preferences, folder):
                            "A Tor daemon is available on PATH." if path else "Tor is not installed.")
 
         def toggle(checked):
-            if checked and QMessageBox.question(
+            if checked and dialogs.question(
                 dialog, "Enable Tor browsing?",
                 "IGA does not provide Tor Browser’s fingerprinting protections. Enable isolated Tor browsing?",
             ) != QMessageBox.StandardButton.Yes:
@@ -304,7 +304,7 @@ def add_settings(window, settings, preferences, folder):
                 result.put(error)
 
         def start():
-            if QMessageBox.question(dialog, "Install Tor?",
+            if dialogs.question(dialog, "Install Tor?",
                                     "Download and verify the Tor Project expert bundle for this device?") != QMessageBox.StandardButton.Yes:
                 return
             running[0] = True
@@ -329,13 +329,13 @@ def add_settings(window, settings, preferences, folder):
                    else "installed")
             if isinstance(completed, FileExistsError):
                 refresh()
-                QMessageBox.information(dialog, "Tor", "The current Tor Project bundle is already installed.")
+                dialogs.information(dialog, "Tor", "The current Tor Project bundle is already installed.")
             elif isinstance(completed, Exception):
                 refresh()
-                QMessageBox.warning(dialog, "Tor installation", f"Tor could not be installed: {completed}")
+                dialogs.warning(dialog, "Tor installation", f"Tor could not be installed: {completed}")
             else:
                 refresh()
-                QMessageBox.information(dialog, "Tor", "The verified Tor Project bundle is installed.")
+                dialogs.information(dialog, "Tor", "The verified Tor Project bundle is installed.")
 
         timer = QTimer(dialog)
         timer.timeout.connect(poll)

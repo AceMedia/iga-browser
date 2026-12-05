@@ -11,7 +11,7 @@ from PyQt6.QtCore import QProcess, QTimer, Qt
 from PyQt6.QtGui import QWindow
 from PyQt6.QtWidgets import QLabel, QMessageBox, QVBoxLayout, QWidget
 
-from . import nordvpn_host
+from . import dialogs, nordvpn_host
 
 
 def _process_windows(pid):
@@ -186,12 +186,12 @@ def add_action(window, menu, folder, tabs, show_tab, add_tab):
             action.setEnabled(True)
             window.set_transfer_progress("nordvpn")
             if kind == "error":
-                QMessageBox.warning(window, "Could not open NordVPN", value)
+                dialogs.warning(window, "Could not open NordVPN", value)
             else:
                 try:
                     add_tab(NordVpnTab(window, value, folder / "nordvpn-profile"))
                 except OSError as error:
-                    QMessageBox.warning(window, "Could not open NordVPN", str(error))
+                    dialogs.warning(window, "Could not open NordVPN", str(error))
 
     def start():
         for index, pane in enumerate(tabs):
@@ -199,7 +199,7 @@ def add_action(window, menu, folder, tabs, show_tab, add_tab):
                 show_tab(index)
                 return
         cached = nordvpn_host.cache_path(folder)
-        if not nordvpn_host.installed(cached) and QMessageBox.question(
+        if not nordvpn_host.installed(cached) and dialogs.question(
             window, "Download NordVPN support?",
             "Download the optional browser runtime (about 180 MB) and the official NordVPN add-on. "
             "NordVPN covers only pages opened in its separate browser profile.",

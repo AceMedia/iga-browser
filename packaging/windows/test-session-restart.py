@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from PyQt6.QtCore import QSettings, QTimer
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import QMessageBox
-from iga_browser import desktop
+from iga_browser import dialogs, desktop
 
 
 class Site(BaseHTTPRequestHandler):
@@ -52,7 +52,7 @@ def ready(app, window):
                 action = next(item for item in window.findChildren(QAction)
                               if item.text().startswith("Reopen tabs on startup"))
                 assert not action.isChecked()
-                with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes) as confirm:
+                with patch.object(dialogs, "question", return_value=QMessageBox.StandardButton.Yes) as confirm:
                     action.trigger()
                     assert confirm.called
                 assert action.isChecked()
@@ -82,7 +82,7 @@ if phase == "enable":
     assert desktop.main([address], folder=folder, on_ready=ready) == 0
 else:
     answer = QMessageBox.StandardButton.Yes if phase == "restore" else QMessageBox.StandardButton.No
-    with patch.object(QMessageBox, "question", return_value=answer) as prompt:
+    with patch.object(dialogs, "question", return_value=answer) as prompt:
         assert desktop.main([], folder=folder, on_ready=ready) == 0
         prompt.assert_called_once()
         assert "Reopen 1 regular tab " in prompt.call_args.args[2]

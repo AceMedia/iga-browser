@@ -1,6 +1,8 @@
 """IGA's desktop caption, tab strip and drop-down menus."""
 import sys
 
+from . import dialogs
+
 from .browser import CHROME_CONTROL_SIZE, CHROME_ICON_SIZE, ROW_HEIGHT
 from .pixelicon import bitmap_icon, bitmap_image
 
@@ -196,7 +198,7 @@ def build_menu_bar(window, browser_view):
 
     from PyQt6.QtCore import QEvent, QMimeData, QPoint, QSignalBlocker, QSize, Qt, QTimer
     from PyQt6.QtGui import QColor, QDrag, QIcon, QPainter, QPixmap
-    from PyQt6.QtWidgets import (QApplication, QDockWidget, QFrame, QHBoxLayout, QInputDialog, QLabel, QListWidget, QListWidgetItem,
+    from PyQt6.QtWidgets import (QApplication, QDockWidget, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
                                  QMenu, QPushButton, QSizePolicy, QTabBar, QToolButton, QToolTip, QVBoxLayout, QWidget)
 
     custom_frame = sys.platform != "darwin"
@@ -1046,7 +1048,7 @@ def build_menu_bar(window, browser_view):
             group = group_entries[index] if index < len(group_entries) else None
             group_menu = popup.addMenu("Tab group")
             def create_group():
-                name, accepted = QInputDialog.getText(window, "New tab group", "Group name:")
+                name, accepted = dialogs.get_text(window, "New tab group", "Group name:")
                 if accepted and name.strip():
                     colours = ("#ff799e", "#e5ad59", "#72c6e8", "#a68be0", "#7bc992")
                     existing = {item.key for item in group_entries if item is not None}
@@ -1061,7 +1063,7 @@ def build_menu_bar(window, browser_view):
             if group is not None:
                 group_menu.addSeparator()
                 def rename_group():
-                    name, accepted = QInputDialog.getText(window, "Rename tab group", "Group name:", text=group.name)
+                    name, accepted = dialogs.get_text(window, "Rename tab group", "Group name:", text=group.name)
                     if accepted and name.strip():
                         browser_view.rename_caption_group(group.key, name.strip()[:80])
                 group_menu.addAction("Rename group…", rename_group)

@@ -10,6 +10,8 @@ import sys
 from threading import Event, Thread
 import time
 
+from . import dialogs
+
 
 
 class CleanupTracker:
@@ -311,7 +313,7 @@ def build(window, args, appearance=None, cleanup=None):
             text = QApplication.clipboard().text()
             if "\n" not in text and "\r" not in text:
                 self.write(text)
-            elif QMessageBox.question(self, "Paste into terminal?",
+            elif dialogs.question(self, "Paste into terminal?",
                                       "This paste contains multiple lines and may run commands.") == QMessageBox.StandardButton.Yes:
                 self.write(text.replace("\r\n", "\r").replace("\n", "\r"))
 
