@@ -1,6 +1,6 @@
 # Qt WebEngine extension network development
 
-The patch in this directory applies to Qt WebEngine `v6.11.0`
+The patches in this directory apply to Qt WebEngine `v6.11.0`
 (`60e3a868616b7122c0f6faa605e3d1a56474b2f9`) and its pinned Chromium
 submodule (`2794a524285bd7ae6eaecd9b9545eed7adf2d05d`). It is a source
 candidate awaiting compilation and runtime validation.
@@ -13,16 +13,24 @@ candidate awaiting compilation and runtime validation.
   extension declines the challenge.
 - The profile’s network contexts follow live changes to an extension-controlled
   proxy preference and return to the regular proxy configuration when it clears.
+  The extension preference store attaches to regular profiles, and the proxy
+  monitor rebinds when Qt replaces a profile’s preference service.
+- Chromium’s permissions port reports granted permissions through `getAll` and
+  `contains` and routes permission changes through `onAdded` and `onRemoved`.
+  It uses the permission set of the calling extension and dispatches events to
+  that extension in its own profile.
 
-In a clean Qt WebEngine checkout at the pinned tag, run
-`git apply --check PATH_TO_PATCH` before `git apply PATH_TO_PATCH`. Follow the
+In a clean Qt WebEngine checkout at the pinned tag, apply
+`qt-6.11.0-extension-network.patch` from its root and
+`qt-chromium-140-extension-permissions.patch` from `src/3rdparty/chromium`.
+Use `git apply --check` before applying each patch. Follow the
 [Qt WebEngine build requirements](https://doc.qt.io/qt-6.11/qtwebengine-platform-notes.html)
 and use a matching Qt runtime and PyQt binding in an isolated Windows build.
 
-The API work still includes exposing the permissions functions and events used
-by uBlock Origin Lite, and wiring the proxy, privacy and window APIs used by
-NordVPN to the IGA profile and window model. This patch supplies the underlying
-network integration points.
+The permission port covers inspection and events. Optional permission requests
+still need an IGA consent prompt and permission removal needs Chromium’s
+permission updater. NordVPN still needs proxy and privacy bindings plus
+the browser window, tab and sign-in APIs used by the vendor package.
 
 Before enabling either extension in a release, run the loopback checks described
 in [CONTRIBUTING.md](../../CONTRIBUTING.md) and verify the unmodified vendor

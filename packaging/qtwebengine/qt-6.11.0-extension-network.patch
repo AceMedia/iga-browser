@@ -66,10 +66,10 @@ index 9d2559e..5433cd0 100644
  
  void ExtensionInstaller::uninstallExtension(scoped_refptr<const Extension> extension)
 diff --git a/src/core/extensions/extension_loader.cpp b/src/core/extensions/extension_loader.cpp
-index eafb641..373796f 100644
+index eafb641..a894a62 100644
 --- a/src/core/extensions/extension_loader.cpp
 +++ b/src/core/extensions/extension_loader.cpp
-@@ -12,6 +12,10 @@
+@@ -12,12 +12,17 @@
  #include "base/files/file_util.h"
  #include "base/task/sequenced_task_runner.h"
  #include "content/public/browser/browser_context.h"
@@ -80,7 +80,14 @@ index eafb641..373796f 100644
  #include "extensions/browser/extension_file_task_runner.h"
  #include "extensions/browser/extension_prefs.h"
  #include "extensions/browser/extension_registrar.h"
-@@ -65,7 +69,15 @@ ExtensionLoader::LoadingInfo ExtensionLoader::loadExtensionOnFileThread(const ba
+ #include "extensions/browser/extension_registry.h"
+ #include "extensions/browser/extension_registry_observer.h"
+ #include "extensions/common/file_util.h"
++#include "qtwebengine/browser/extensions/api/permissions/permissions_api.h"
+ 
+ using namespace extensions;
+ 
+@@ -65,7 +70,15 @@ ExtensionLoader::LoadingInfo ExtensionLoader::loadExtensionOnFileThread(const ba
          return result;
      }
  
@@ -97,7 +104,7 @@ index eafb641..373796f 100644
      return result;
  }
  
-@@ -80,12 +92,21 @@ void ExtensionLoader::loadExtension(const base::FilePath &path)
+@@ -80,12 +93,21 @@ void ExtensionLoader::loadExtension(const base::FilePath &path)
              base::BindOnce(&ExtensionLoader::loadExtensionFinished, m_weakFactory.GetWeakPtr()));
  }
  
@@ -123,7 +130,7 @@ index eafb641..373796f 100644
  }
  
  void ExtensionLoader::reloadExtension(const std::string &id)
-@@ -103,7 +124,7 @@ void ExtensionLoader::loadExtensionFinished(const LoadingInfo &loadingInfo)
+@@ -103,7 +125,7 @@ void ExtensionLoader::loadExtensionFinished(const LoadingInfo &loadingInfo)
      scoped_refptr<const Extension> extension = loadingInfo.extension;
      Q_ASSERT(extension);
  
@@ -132,7 +139,7 @@ index eafb641..373796f 100644
      m_manager->onExtensionLoaded(extension.get());
  }
  
-@@ -125,8 +146,12 @@ void ExtensionLoader::disableExtension(const std::string &id)
+@@ -125,8 +147,13 @@ void ExtensionLoader::disableExtension(const std::string &id)
  
  void ExtensionLoader::enableExtension(const std::string &id)
  {
@@ -141,6 +148,7 @@ index eafb641..373796f 100644
 +        // Start observing before EnableExtension dispatches OnExtensionLoaded.
 +        declarative_net_request::RulesMonitorService::Get(m_browserContext);
 +        BrowserContextKeyedAPIFactory<WebRequestAPI>::Get(m_browserContext);
++        EnsureQtPermissionsEventRouter(m_browserContext);
          m_extensionRegistrar->EnableExtension(id);
 +    }
  }
@@ -331,8 +339,36 @@ index c6e28ce..c5f6fd2 100644
      base::WeakPtrFactory<LoginDelegateQt> m_weakFactory;
  
      // This member is used to keep authentication dialog controller alive until
+diff --git a/src/core/net/proxy_config_monitor.cpp b/src/core/net/proxy_config_monitor.cpp
+index d564f55..2306ed2 100644
+--- a/src/core/net/proxy_config_monitor.cpp
++++ b/src/core/net/proxy_config_monitor.cpp
+@@ -38,6 +38,11 @@ ProxyConfigMonitor::~ProxyConfigMonitor()
+     proxy_config_service_->RemoveObserver(this);
+ }
+ 
++void ProxyConfigMonitor::SetProfilePrefService(PrefService *prefs)
++{
++    proxy_config_service_->SetProfilePrefService(prefs);
++}
++
+ void ProxyConfigMonitor::AddToNetworkContextParams(
+         network::mojom::NetworkContextParams *network_context_params)
+ {
+diff --git a/src/core/net/proxy_config_monitor.h b/src/core/net/proxy_config_monitor.h
+index 514e892..c48950f 100644
+--- a/src/core/net/proxy_config_monitor.h
++++ b/src/core/net/proxy_config_monitor.h
+@@ -34,6 +34,7 @@ class ProxyConfigMonitor : public net::ProxyConfigService::Observer,
+ {
+ public:
+     explicit ProxyConfigMonitor(PrefService *prefs = nullptr);
++    void SetProfilePrefService(PrefService *prefs);
+ 
+     ~ProxyConfigMonitor() override;
+ 
 diff --git a/src/core/net/proxy_config_service_qt.cpp b/src/core/net/proxy_config_service_qt.cpp
-index 9d43467..6991b16 100644
+index 9d43467..72c57cf 100644
 --- a/src/core/net/proxy_config_service_qt.cpp
 +++ b/src/core/net/proxy_config_service_qt.cpp
 @@ -10,7 +10,9 @@
@@ -345,20 +381,35 @@ index 9d43467..6991b16 100644
  #include "net/base/proxy_server.h"
  
  #include <QNetworkProxy>
-@@ -43,6 +45,12 @@ ProxyConfigServiceQt::ProxyConfigServiceQt(PrefService *prefService,
-                   : ProxyPrefs::CONFIG_UNSET)
+@@ -38,11 +40,24 @@ ProxyConfigServiceQt::ProxyConfigServiceQt(PrefService *prefService,
+     : m_baseService(net::ProxyConfigService::CreateSystemProxyConfigService(taskRunner))
+     , m_usesSystemConfiguration(false)
+     , m_registeredObserver(false)
+-    , m_prefState(prefService
+-                  ? PrefProxyConfigTrackerImpl::ReadPrefConfig(prefService, &m_prefConfig)
+-                  : ProxyPrefs::CONFIG_UNSET)
  {
      DETACH_FROM_SEQUENCE(m_sequenceChecker);
++    SetProfilePrefService(prefService);
++}
++
++void ProxyConfigServiceQt::SetProfilePrefService(PrefService *prefService)
++{
++    DCHECK_CALLED_ON_VALID_SEQUENCE(m_sequenceChecker);
++    m_prefChangeRegistrar.Reset();
 +    if (prefService) {
 +        m_prefChangeRegistrar.Init(prefService);
 +        m_prefChangeRegistrar.Add(proxy_config::prefs::kProxy,
 +                base::BindRepeating(&ProxyConfigServiceQt::OnProfileProxyPrefChanged,
 +                                    base::Unretained(this)));
++        OnProfileProxyPrefChanged();
++    } else {
++        m_prefState = ProxyPrefs::CONFIG_UNSET;
 +    }
  }
  
  ProxyConfigServiceQt::~ProxyConfigServiceQt()
-@@ -68,6 +76,12 @@ net::ProxyConfigService::ConfigAvailability ProxyConfigServiceQt::GetLatestProxy
+@@ -68,6 +83,12 @@ net::ProxyConfigService::ConfigAvailability ProxyConfigServiceQt::GetLatestProxy
  {
      DCHECK_CALLED_ON_VALID_SEQUENCE(m_sequenceChecker);
      m_usesSystemConfiguration = QNetworkProxyFactory::usesSystemConfiguration();
@@ -371,7 +422,7 @@ index 9d43467..6991b16 100644
      if (m_usesSystemConfiguration) {
          // Use Chromium's base service to retrieve system settings
          net::ProxyConfigWithAnnotation systemConfig;
-@@ -135,6 +149,14 @@ void ProxyConfigServiceQt::OnLazyPoll()
+@@ -135,6 +156,14 @@ void ProxyConfigServiceQt::OnLazyPoll()
      }
  }
  
@@ -387,7 +438,7 @@ index 9d43467..6991b16 100644
  void ProxyConfigServiceQt::OnProxyConfigChanged(const net::ProxyConfigWithAnnotation &config, ConfigAvailability availability)
  {
 diff --git a/src/core/net/proxy_config_service_qt.h b/src/core/net/proxy_config_service_qt.h
-index b3ec0ca..2a8eed0 100644
+index b3ec0ca..d07f794 100644
 --- a/src/core/net/proxy_config_service_qt.h
 +++ b/src/core/net/proxy_config_service_qt.h
 @@ -7,6 +7,7 @@
@@ -398,7 +449,15 @@ index b3ec0ca..2a8eed0 100644
  #include "net/proxy_resolution/proxy_config.h"
  #include "net/proxy_resolution/proxy_config_service.h"
  #include "net/proxy_resolution/proxy_config_with_annotation.h"
-@@ -40,6 +41,7 @@ private:
+@@ -26,6 +27,7 @@ public:
+     explicit ProxyConfigServiceQt(PrefService *prefService,
+                                   const scoped_refptr<base::SequencedTaskRunner> &taskRunner);
+     ~ProxyConfigServiceQt() override;
++    void SetProfilePrefService(PrefService *prefService);
+ 
+     // ProxyConfigService implementation:
+     void AddObserver(net::ProxyConfigService::Observer *observer) override;
+@@ -40,6 +42,7 @@ private:
  
      // Retrieve new proxy settings and notify observers.
      void Update();
@@ -406,11 +465,91 @@ index b3ec0ca..2a8eed0 100644
  
      // Makes sure that the observer registration with the base service is set up.
      void RegisterObserver();
-@@ -58,6 +60,7 @@ private:
+@@ -57,7 +60,8 @@ private:
+ 
      // Configuration as defined by prefs.
      net::ProxyConfigWithAnnotation m_prefConfig;
-     ProxyPrefs::ConfigState m_prefState;
+-    ProxyPrefs::ConfigState m_prefState;
++    ProxyPrefs::ConfigState m_prefState = ProxyPrefs::CONFIG_UNSET;
 +    PrefChangeRegistrar m_prefChangeRegistrar;
  
      SEQUENCE_CHECKER(m_sequenceChecker);
  };
+diff --git a/src/core/profile_io_data_qt.cpp b/src/core/profile_io_data_qt.cpp
+index b3c51ad..db4f0dd 100644
+--- a/src/core/profile_io_data_qt.cpp
++++ b/src/core/profile_io_data_qt.cpp
+@@ -83,6 +83,13 @@ void ProfileIODataQt::initializeOnUIThread()
+     m_proxyConfigMonitor.reset(new ProxyConfigMonitor(m_profile->GetPrefs()));
+ }
+ 
++void ProfileIODataQt::setProxyConfigPrefService(PrefService *prefs)
++{
++    DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
++    if (m_proxyConfigMonitor)
++        m_proxyConfigMonitor->SetProfilePrefService(prefs);
++}
++
+ void ProfileIODataQt::clearHttpCache()
+ {
+     Q_ASSERT(content::BrowserThread::CurrentlyOn(content::BrowserThread::UI));
+diff --git a/src/core/profile_io_data_qt.h b/src/core/profile_io_data_qt.h
+index 05c12c5..943bd5e 100644
+--- a/src/core/profile_io_data_qt.h
++++ b/src/core/profile_io_data_qt.h
+@@ -62,6 +62,7 @@ public:
+ 
+     void initializeOnUIThread(); // runs on ui thread
+     void shutdownOnUIThread(); // runs on ui thread
++    void setProxyConfigPrefService(PrefService *prefs);
+ 
+     bool canGetCookies(const QUrl &firstPartyUrl, const QUrl &url) const;
+ 
+diff --git a/src/core/profile_qt.cpp b/src/core/profile_qt.cpp
+index c0fdad2..2300aa7 100644
+--- a/src/core/profile_qt.cpp
++++ b/src/core/profile_qt.cpp
+@@ -36,6 +36,7 @@
+ #include "components/guest_view/browser/guest_view_manager.h"
+ #include "extensions/browser/extension_pref_value_map_factory.h"
+ #include "extensions/browser/extension_prefs.h"
++#include "extensions/browser/extension_pref_store.h"
+ #include "extensions/browser/extension_prefs_factory.h"
+ #include "extensions/browser/extensions_browser_client.h"
+ 
+@@ -67,6 +68,11 @@ ProfileQt::ProfileQt(ProfileAdapter *profileAdapter)
+     BrowserContextDependencyManager::GetInstance()->MarkBrowserContextLive(this);
+ 
+ #if BUILDFLAG(ENABLE_EXTENSIONS)
++    if (!IsOffTheRecord()) {
++        const auto store = base::MakeRefCounted<ExtensionPrefStore>(
++                ExtensionPrefValueMapFactory::GetForBrowserContext(this), false);
++        GetPrefs()->UpdateExtensionPrefStore(store.get());
++    }
+     static_cast<extensions::ExtensionSystemQt*>(extensions::ExtensionSystem::Get(this))->InitForRegularProfile(true);
+ #endif
+ 
+@@ -231,6 +237,7 @@ void ProfileQt::setupPrefService()
+     // Remove previous handler before we set a new one or we will assert
+     // TODO: Remove in Qt6
+     if (recreation) {
++        m_profileIOData->setProxyConfigPrefService(nullptr);
+         user_prefs::UserPrefs::Remove(this);
+         m_prefServiceAdapter.commit();
+     }
+@@ -250,8 +257,15 @@ void ProfileQt::setupPrefService()
+             client->AreExtensionsDisabled(*base::CommandLine::ForCurrentProcess(), this),
+             prefsObservers);
+         extensions::ExtensionPrefsFactory::GetInstance()->SetInstanceForTesting(this, std::move(extensionPrefs));
++        if (!IsOffTheRecord()) {
++            const auto store = base::MakeRefCounted<ExtensionPrefStore>(
++                    ExtensionPrefValueMapFactory::GetForBrowserContext(this), false);
++            GetPrefs()->UpdateExtensionPrefStore(store.get());
++        }
+     }
+ #endif
++    if (recreation)
++        m_profileIOData->setProxyConfigPrefService(GetPrefs());
+ }
+ 
+ void ProfileQt::setupStoragePath()
