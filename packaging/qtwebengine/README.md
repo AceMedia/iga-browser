@@ -81,3 +81,7 @@ To build a Windows installer with a validated WebEngine build, pass
 packaging checkout with the IGA wheel ready. The installer bundles matching
 Qt runtime wheels and the patched engine, and carries the source references
 and patches under `runtime/qtwebengine-source`.
+In an isolated Windows test environment, run `packaging/windows/test-installer.ps1`
+with `-ExpectedQtVersion` and `-ExpectedWebEngineSha256` from the verified
+runtime. This checks that an in-place upgrade installs the engine that passed
+the vendor tests.
