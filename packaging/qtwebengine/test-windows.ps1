@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory)] [string] $Build,
     [Parameter(Mandatory)] [string] $InstalledRuntime,
     [Parameter(Mandatory)] [string] $UBlockPackage,
-    [Parameter(Mandatory)] [string] $ResultsDirectory
+    [Parameter(Mandatory)] [string] $ResultsDirectory,
+    [string] $NordVPNPackage
 )
 
 $ErrorActionPreference = 'Stop'
@@ -65,6 +66,16 @@ foreach ($check in $checks) {
 }
 if ($failed.Count) {
     throw "Windows native extension checks failed: $($failed -join ', ')"
+}
+if ($NordVPNPackage) {
+    $preflight = Join-Path $browserSource 'tests/fixtures/native_nordvpn_preflight.py'
+    $log = Join-Path $resultsPath 'nordvpn-sign-in-entry.log'
+    & $python $preflight (Resolve-Path -LiteralPath $NordVPNPackage).Path 2>&1 |
+        Out-File -LiteralPath $log -Encoding utf8
+    if ($LASTEXITCODE -ne 0) {
+        throw "NordVPN could not open the vendor sign-in page in IGA. See $log"
+    }
+    Write-Output "PASS NordVPN sign-in entry ($log)"
 }
 Write-Output "Isolated test runtime: $runtime"
 Write-Output 'Vendor NordVPN sign-in and egress verification are still required.'

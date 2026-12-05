@@ -55,3 +55,7 @@ uBlock Origin Lite package and the authenticated proxy fixture through
 IGA itself. Use the separate results directory for the logs and the
 disposable runtime. The proxy fixture uses loopback credentials. Vendor
 sign-in and egress verification are a separate release check.
+
+With `-NordVPNPackage`, the same runner also checks the pinned vendor
+extension can open a loaded Nord Account sign-in page in a regular IGA
+tab. It uses a fresh profile and stops before account credentials.
