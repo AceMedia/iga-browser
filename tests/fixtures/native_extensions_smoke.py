@@ -1,0 +1,195 @@
+"""Install a compatible extension through IGA and verify native tab scope."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import os
+from pathlib import Path
+from socketserver import TCPServer
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from threading import Thread
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+
+class LoopbackServer(ThreadingHTTPServer):
+    def server_bind(self):
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
+
+
+class Fixture(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(b"<title>IGA extension test</title><p>Native IGA tab</p>")
+
+    def log_message(self, *_args):
+        pass
+
+
+if len(sys.argv) == 1:
+    with TemporaryDirectory(prefix="iga-extensions-test-", ignore_cleanup_errors=True) as root, \
+         LoopbackServer(("127.0.0.1", 0), Fixture) as server:
+        root = Path(root)
+        (root / "addon").mkdir()
+        (root / "addon" / "manifest.json").write_text("""
+        {
+          "manifest_version": 3, "name": "IGA native scope test", "version": "1.0",
+          "content_scripts": [{"matches": ["http://127.0.0.1/*"], "js": ["mark.js"], "run_at": "document_end"}],
+          "action": {"default_popup": "controls.html"}
+        }
+        """, encoding="utf-8")
+        (root / "addon" / "mark.js").write_text("document.documentElement.dataset.igaAddon = 'enabled';",
+                                               encoding="utf-8")
+        (root / "addon" / "controls.html").write_text("<title>Extension controls</title>", encoding="utf-8")
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            for mode in ("install", "reopen", "off"):
+                subprocess.run([sys.executable, __file__, str(root), str(server.server_port), mode],
+                               check=True, timeout=25)
+        finally:
+            server.shutdown()
+            thread.join()
+    raise SystemExit(0)
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = "--disable-gpu"
+if sys.platform.startswith("linux"):
+    os.environ.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
+
+from PyQt6.QtCore import QSettings, QStandardPaths, QTimer, QUrl
+from PyQt6.QtWebEngineWidgets import QWebEngineView
+from PyQt6.QtWidgets import QFileDialog, QListWidget, QMessageBox, QPushButton
+
+from iga_browser import desktop, dialogs, extensions
+
+root = Path(sys.argv[1])
+origin = "http://127.0.0.1:" + sys.argv[2]
+mode = sys.argv[3]
+profile = root / "profile"
+profile.mkdir(exist_ok=True)
+prefs = QSettings(str(profile / "settings.ini"), QSettings.Format.IniFormat)
+prefs.setValue("iga_keep_site_data", True)
+prefs.setValue(extensions.PROFILE_SETTING, mode != "off")
+prefs.sync()
+QStandardPaths.setTestModeEnabled(True)
+results = {}
+errors = []
+
+
+def ready(app, window):
+    page = window.centralWidget()
+
+    def finish():
+        timer.stop()
+        window.close()
+        app.quit()
+
+    def start():
+        if not page.session_ready():
+            QTimer.singleShot(50, start)
+            return
+        if mode == "install":
+            def interact():
+                dialog = app.activeModalWidget()
+                if dialog is None:
+                    return
+                try:
+                    buttons = {button.text(): button for button in dialog.findChildren(QPushButton)}
+                    listing = dialog.findChild(QListWidget)
+                    if listing.count() and listing.currentRow() != 0:
+                        listing.setCurrentRow(0)
+                        buttons["Enable"].click()
+                        assert "Enabled" in listing.item(0).text()
+                        buttons["Open controls"].click()
+                    elif not getattr(dialog, "requested", False):
+                        dialog.requested = True
+                        buttons["Install unpacked…"].click()
+                except Exception as error:
+                    errors.append(repr(error))
+                    dialog.reject()
+                    QTimer.singleShot(0, finish)
+
+            timer.timeout.connect(interact)
+            timer.start(50)
+            action = next(action for item in window.iga_settings_menu.actions() if item.text() == "Chrome extensions"
+                          for action in item.menu().actions() if action.text() == "Manage extensions…")
+            with (patch.object(QFileDialog, "getExistingDirectory", return_value=str(root / "addon")),
+                  patch.object(dialogs, "question", return_value=QMessageBox.StandardButton.Yes)):
+                action.trigger()
+            timer.stop()
+            if errors:
+                return
+
+            def verify_controls():
+                popup = next((dialog for dialog in app.topLevelWidgets()
+                              if dialog.windowTitle() == "IGA native scope test"), None)
+                if popup is None:
+                    errors.append("Extension controls did not open in IGA")
+                    finish()
+                    return
+                controls_view = popup.findChild(QWebEngineView)
+                if controls_view.url().scheme() != "chrome-extension":
+                    QTimer.singleShot(50, verify_controls)
+                    return
+                popup.close()
+                verify_tabs()
+
+            QTimer.singleShot(50, verify_controls)
+        elif mode == "reopen":
+            controller = page.chrome_extensions
+            if not any(info.isEnabled() for info in controller.installed().values()):
+                QTimer.singleShot(50, start)
+                return
+            verify_tabs()
+        else:
+            assert page.chrome_extensions is None
+            verify_tabs()
+
+    def verify_tabs():
+        def check(view, label, *, navigate=True):
+            url = QUrl(origin + "/" + label)
+
+            def loaded(ok):
+                if view.url() != url:
+                    return
+                view.loadFinished.disconnect(loaded)
+                view.page().runJavaScript("document.documentElement.dataset.igaAddon || null",
+                                          lambda value: store(label, value, ok))
+
+            view.loadFinished.connect(loaded)
+            if navigate:
+                view.setUrl(url)
+
+        def store(label, value, ok):
+            results[label] = value
+            if not ok:
+                errors.append(f"{label} failed to load")
+            if len(results) == 3:
+                QTimer.singleShot(0, finish)
+
+        check(page.agent_view(), "first")
+        page.open_external(origin + "/second")
+        check(page.agent_view(), "second", navigate=False)
+        page.open_private_tab()
+        check(page.agent_view(), "private")
+
+    def timeout():
+        errors.append(f"Timed out in {mode}: {results!r}")
+        if dialog := app.activeModalWidget():
+            dialog.reject()
+        finish()
+
+    timer = QTimer(window)
+    QTimer.singleShot(100, start)
+    QTimer.singleShot(17000, timeout)
+
+
+desktop.main([], folder=profile, on_ready=ready)
+expected = "enabled" if mode != "off" else None
+assert not errors, errors
+assert results == {"first": expected, "second": expected, "private": None}, results
+print(f"{mode}: {results}", flush=True)

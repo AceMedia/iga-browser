@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
-from . import agent, browser, chrome, diagnostics, dialogs, onboarding, passwords, pixelicon, single_instance, terminal, tor_browser, tour, updates, wsl
+from . import agent, browser, chrome, diagnostics, dialogs, extensions, onboarding, passwords, pixelicon, single_instance, terminal, tor_browser, tour, updates, wsl
 
 
 def process_has_visible_window(pid):
@@ -281,6 +281,8 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
     window.separate_private_window_open = separate_private_window_open
     window.close_tor_tabs_for_update = close_tor_tabs_for_update
     window.settings = load_settings()
+    if not private_mode and preferences.value(extensions.PROFILE_SETTING, False, type=bool):
+        window.chrome_extension_settings = preferences
     palettes = {
         "dark": {"bg": "#1c1a20", "card": "#24212a", "text": "#f0ebf1", "muted": "#b0a9b6",
                  "border": "#3a3540", "accent": "#ff799e"},
@@ -710,11 +712,37 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
         settings.addAction("Browser setup…", configure_browser)
     if not private_mode:
         settings.addAction("Terminal appearance…", change_terminal_appearance)
-        settings.addAction("Add-on compatibility…", lambda: dialogs.information(
-            window, "Add-on compatibility",
-            "Chrome extension support in IGA’s regular tabs is in development. "
-            "The current engine does not provide the browser APIs required by NordVPN.",
-        ))
+        addons = settings.addMenu("Chrome extensions")
+
+        def manage_extensions():
+            if view.chrome_extensions is not None:
+                view.chrome_extensions.show(window, view.open_external)
+            elif not browser.use_disk_profile(window.settings):
+                dialogs.information(window, "Chrome extensions",
+                                    "Chrome extensions require a regular profile that keeps site data.")
+            else:
+                dialogs.information(window, "Chrome extensions",
+                                    "Enable the extension profile and restart IGA to load compatible extensions.")
+
+        extensions_mode = addons.addAction("Use extension profile")
+        extensions_mode.setCheckable(True)
+        extensions_mode.setChecked(preferences.value(extensions.PROFILE_SETTING, False, type=bool))
+
+        def change_extension_mode(enabled):
+            if enabled and dialogs.question(
+                window, "Use an extension profile?",
+                "After restarting, regular tabs will use a profile with separate site logins and data. "
+                "Your existing browsing profile is available by turning this setting off and restarting again.",
+                accept="Use extension profile", decline="Cancel",
+            ) != QMessageBox.StandardButton.Yes:
+                extensions_mode.setChecked(False)
+                return
+            preferences.setValue(extensions.PROFILE_SETTING, enabled)
+            preferences.sync()
+            window.say("Restart IGA to switch browsing profiles.")
+
+        extensions_mode.triggered.connect(change_extension_mode)
+        addons.addAction("Manage extensions…", manage_extensions)
     tab_settings = settings.addMenu("Tabs and menus")
     placement = QActionGroup(tab_settings)
     placement.setExclusive(True)

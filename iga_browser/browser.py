@@ -1298,6 +1298,7 @@ def build(win, host, initial_url=None, restore_urls=()):
     page.refresh_bookmark_bar = lambda: None
     page.agent_is_private = lambda: False
     page.set_reduce_motion = lambda _enabled: None
+    page.chrome_extensions = None
 
     def start():
         try:
@@ -1322,11 +1323,19 @@ def build(win, host, initial_url=None, restore_urls=()):
         _private_folder(folder)
         _private_folder(pending)
         startup_prefs = prefs()
+        extension_settings = getattr(win, "chrome_extension_settings", None)
         if use_disk_profile(startup_prefs):
-            _private_folder(browser_profile)
-            profile = QWebEngineProfile("aiov2-iga", page)
-            profile.setPersistentStoragePath(browser_profile)
-            profile.setCachePath(os.path.join(browser_profile, "cache"))
+            if extension_settings is not None and hasattr(QWebEngineProfile, "extensionManager"):
+                from .extensions import Extensions, profile_name
+
+                # Qt initializes extension services against the named profile's default storage.
+                profile = QWebEngineProfile(profile_name(folder), page)
+                page.chrome_extensions = Extensions(profile, extension_settings)
+            else:
+                _private_folder(browser_profile)
+                profile = QWebEngineProfile("aiov2-iga", page)
+                profile.setPersistentStoragePath(browser_profile)
+                profile.setCachePath(os.path.join(browser_profile, "cache"))
             profile.setHttpCacheMaximumSize(DISK_CACHE_BYTES)
         else:
             profile = QWebEngineProfile(page)
