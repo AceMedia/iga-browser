@@ -2610,7 +2610,9 @@ def build(win, host, initial_url=None, restore_urls=()):
                 hook("page_on" if on else "page_off")
 
         def url_changed(pid, url):
-            i = st["info"].setdefault(pid, {})
+            if pid not in st["views"]:
+                return
+            i = info(pid)
             i["media_generation"] = i.get("media_generation", 0) + 1
             i.pop("diagnostic_probe_pending", None)
             i.pop("diagnostic_media", None)
@@ -2659,6 +2661,8 @@ def build(win, host, initial_url=None, restore_urls=()):
                     refresh_progress()
 
         def loading(pid, on):
+            if pid not in st["views"]:
+                return
             state = info(pid)
             state["loading"] = on
             if on:
@@ -2688,6 +2692,8 @@ def build(win, host, initial_url=None, restore_urls=()):
             relayout()
 
         def failed(pid, li):
+            if pid not in st["views"]:
+                return
             try:
                 if li.status() != li.LoadStatus.LoadFailedStatus:
                     return
