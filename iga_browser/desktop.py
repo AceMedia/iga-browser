@@ -653,12 +653,12 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
         pane.close_requested.connect(lambda: close_auxiliary(auxiliary_tabs.index(pane)))
         add_auxiliary(pane)
 
-    def new_terminal(remote=False):
+    def new_terminal(remote=False, *, command=None, cwd=None, environment=None):
         if len(terminal_tabs) >= 4:
             window.say("Close a terminal tab before opening another.")
             return
         try:
-            local = None if remote else terminal.local_shell()
+            local = command if command is not None else (None if remote else terminal.local_shell())
             if local is None:
                 connection = terminal.connect_dialog(window)
                 if connection is None:
@@ -667,7 +667,8 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
                 title = "SSH · " + args[-1]
             else:
                 args, title = local
-            pane = terminal.build(window, args, terminal_appearance, cleanup=terminal_cleanup)
+            pane = terminal.build(window, args, terminal_appearance, cleanup=terminal_cleanup,
+                                  cwd=cwd, environment=environment)
         except (ImportError, ValueError, OSError) as error:
             dialogs.warning(window, "Could not open terminal", str(error))
             return
@@ -888,6 +889,13 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
     if not private_mode:
         tools_menu.addAction("New terminal tab", lambda: new_terminal())
         tools_menu.addAction("New SSH tab…", window.open_ssh_terminal)
+        from . import terminal_environments
+
+        def open_environment_terminal(args, title, **options):
+            new_terminal(command=(args, title), **options)
+
+        terminal_environments.add_menu(window, tools_menu, regular_preferences,
+                                       open_environment_terminal, view.open_external)
         agent.attach(window, tools_menu, view)
     inspect_action = tools_menu.addAction("Developer Tools")
     inspect_action.setShortcut(QKeySequence("Ctrl+Shift+I"))

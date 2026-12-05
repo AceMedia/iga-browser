@@ -29,13 +29,18 @@ def installed_distributions():
     return tuple(sorted(found, key=str.casefold))
 
 
-def add_menu(window, menu_bar):
-    distributions = installed_distributions()
+def executable_path():
     system = os.environ.get("SystemRoot")
-    if not distributions or not system:
+    if sys.platform != "win32" or not system:
         return
     executable = Path(system) / "System32" / "wsl.exe"
-    if not executable.is_file():
+    return executable if executable.is_file() else None
+
+
+def add_menu(window, menu_bar):
+    distributions = installed_distributions()
+    executable = executable_path()
+    if not distributions or executable is None:
         return
 
     from PyQt6.QtCore import QProcess
