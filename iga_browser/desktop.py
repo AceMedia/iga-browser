@@ -103,6 +103,10 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
     preferences = QSettings(str(folder / "settings.ini"), QSettings.Format.IniFormat)
     regular_preferences = (QSettings(str(regular_folder / "settings.ini"), QSettings.Format.IniFormat)
                            if private_mode else preferences)
+    vulkan_graphics = sys.platform == "win32" and not tor_mode
+    if vulkan_graphics and regular_preferences.value("webgl_vulkan", False, type=bool):
+        flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS")
+        os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = browser.vulkan_graphics_flags(flags)
     setup_offered = (on_ready is None and not private_mode
                      and not preferences.value("browser_setup_seen", False, type=bool))
     if setup_offered:
@@ -788,6 +792,20 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             view.set_reduce_motion(enabled)
     motion_action.toggled.connect(set_reduced_motion)
     set_reduced_motion(motion_action.isChecked())
+    if vulkan_graphics and not private_mode:
+        graphics_settings = settings.addMenu("Graphics")
+        compatibility = graphics_settings.addAction("Use Vulkan for WebGL (restart required)")
+        compatibility.setCheckable(True)
+        compatibility.setChecked(regular_preferences.value("webgl_vulkan", False, type=bool))
+        compatibility.setToolTip("Try Vulkan if a 3D site stalls while loading. Restart IGA after changing this setting.")
+
+        def set_vulkan_graphics(enabled):
+            regular_preferences.setValue("webgl_vulkan", enabled)
+            regular_preferences.sync()
+            window.say("Restart IGA to apply the graphics setting.")
+
+        compatibility.toggled.connect(set_vulkan_graphics)
+        graphics_settings.addAction("Browser graphics", lambda: view.open_graphics())
     tools_menu = menu.addMenu("Developer")
     if not private_mode:
         tools_menu.addAction("New terminal tab", lambda: new_terminal())

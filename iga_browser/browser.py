@@ -1130,6 +1130,18 @@ def chromium_flags(existing):
     return " ".join(words)
 
 
+def vulkan_graphics_flags(existing):
+    """Use hardware Vulkan for WebGL with the Qt widget's software compositor path."""
+    flags = (existing or "").split()
+    overrides = {"--use-gl", "--use-angle", "--disable-gpu", "--disable-webgl"}
+    if any(flag.partition("=")[0] in overrides for flag in flags):
+        return existing
+    flags.append("--use-angle=vulkan")
+    if "--disable-gpu-compositing" not in flags:
+        flags.append("--disable-gpu-compositing")
+    return " ".join(flags)
+
+
 def error_kind(code):
     """A Chromium network error number in IGA's words: 'dns', 'refused', 'timeout', 'certificate', 'other', or None
     for a load the person stopped or left (which needs no page)."""
