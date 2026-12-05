@@ -16,12 +16,31 @@ from . import addon_host, dialogs, updates
 from .browser import is_onion_address, search_template, to_url
 
 
+def _choose_package(window):
+    folder = QFileDialog.getExistingDirectory(window, "Choose an unpacked add-on folder")
+    if not folder:
+        return None
+    if not (Path(folder) / "manifest.json").is_file():
+        dialogs.warning(window, "Add-on folder", "Choose the folder that contains the add-on’s manifest.json.")
+        return None
+    if dialogs.question(
+        window, "Install this add-on?",
+        "The add-on can read or change the pages it has permission to access in the add-on tab.",
+        accept="Install add-on", decline="Cancel",
+    ) == QMessageBox.StandardButton.Yes:
+        return folder
+    return None
+
+
 def add_action(window, menu, folder, tabs, show_tab, add_tab):
     events = SimpleQueue()
     poll = QTimer(window, interval=100)
     action = menu.addAction("New add-on tab")
+    install = menu.addAction("Install unpacked add-on…")
+    requested_package = None
 
     def finish():
+        nonlocal requested_package
         while True:
             try:
                 kind, value = events.get_nowait()
@@ -32,6 +51,8 @@ def add_action(window, menu, folder, tabs, show_tab, add_tab):
                 continue
             poll.stop()
             action.setEnabled(True)
+            install.setEnabled(True)
+            package, requested_package = requested_package, None
             window.set_transfer_progress("addon")
             if kind == "error":
                 dialogs.warning(window, "Could not open add-on tab", value)
@@ -42,11 +63,16 @@ def add_action(window, menu, folder, tabs, show_tab, add_tab):
                 window.refresh_caption_tabs()
             pane.title_changed.connect(update_title)
             add_tab(pane)
+            if package is not None:
+                pane.send("install", package)
 
-    def start():
+    def start(package=None):
+        nonlocal requested_package
         for number, pane in enumerate(tabs):
             if isinstance(pane, AddonTab):
                 show_tab(number)
+                if package is not None:
+                    pane.send("install", package)
                 return
         cached = folder / "addon-host" / updates.CURRENT / addon_host.NAME
         if not cached.is_file() and dialogs.question(
@@ -54,6 +80,7 @@ def add_action(window, menu, folder, tabs, show_tab, add_tab):
             "IGA will download its optional Windows add-on renderer. Add-on tabs use their own browser profile."
         ) != QMessageBox.StandardButton.Yes:
             return
+        requested_package = package
         def prepare():
             try:
                 executable = addon_host.prepare(folder, lambda done, size: events.put(("progress", (done, size))))
@@ -61,11 +88,19 @@ def add_action(window, menu, folder, tabs, show_tab, add_tab):
             except (OSError, ValueError) as error:
                 events.put(("error", str(error)))
         action.setEnabled(False)
+        install.setEnabled(False)
         poll.start()
         Thread(target=prepare, daemon=True).start()
 
     poll.timeout.connect(finish)
-    action.triggered.connect(start)
+    action.triggered.connect(lambda: start())
+
+    def install_package():
+        package = _choose_package(window)
+        if package is not None:
+            start(package)
+
+    install.triggered.connect(install_package)
 
 
 class AddonTab(QWidget):
@@ -147,12 +182,9 @@ class AddonTab(QWidget):
             self._show_error("The add-on browser closed. Reopen the tab to retry.")
 
     def _choose_addon(self):
-        folder = QFileDialog.getExistingDirectory(self, "Choose an unpacked add-on folder")
-        if folder and (Path(folder) / "manifest.json").is_file() and dialogs.question(
-            self, "Load this add-on?",
-            "An add-on can read or change the pages it has permission to access. Load it from this folder?"
-        ) == QMessageBox.StandardButton.Yes:
-            self.send("install", folder)
+        package = _choose_package(self)
+        if package is not None:
+            self.send("install", package)
 
     def _populate_menu(self, entries):
         self.menu.clear()

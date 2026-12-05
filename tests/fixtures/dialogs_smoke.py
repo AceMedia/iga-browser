@@ -1,4 +1,5 @@
 """Exercise IGA message boxes and live JavaScript dialogs through the browser."""
+import faulthandler
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import sys
@@ -14,6 +15,7 @@ from PyQt6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QLabel, QLi
 
 from iga_browser import desktop, dialogs
 
+faulthandler.dump_traceback_later(15)
 
 class Page(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -74,12 +76,16 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Page) as server:
                 dialog.reject()
 
         def completed(result):
+            faulthandler.cancel_dump_traceback_later()
             outcome.append(result)
             timer.stop()
             window.close()
             app.quit()
 
         def browse():
+            if window.centralWidget().agent_view() is None:
+                QTimer.singleShot(50, browse)
+                return
             answer = dialogs.question(window, "IGA update available", "Preview is ready.",
                                       accept="Download update", decline="Later")
             assert answer == QMessageBox.StandardButton.No

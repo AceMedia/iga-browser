@@ -628,10 +628,10 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
         from .tor_tab import TorTab
 
         if not regular_preferences.value("tor_windows", False, type=bool):
-            window.show_tor_settings(address)
+            window.show_tor_settings(address, open_tab=True)
             return
         if tor_browser.tor_install.installed(regular_folder / "tor-bundles") is None and not which("tor"):
-            window.show_tor_settings(address)
+            window.show_tor_settings(address, open_tab=True)
             return
         if sum(getattr(pane, "is_tor_tab", False) for pane in auxiliary_tabs) >= 4:
             window.say("Close a Tor tab before opening another.")
@@ -711,10 +711,15 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
     if not private_mode:
         settings.addAction("Terminal appearance…", change_terminal_appearance)
         if sys.platform == "win32":
-            from . import addon_tab, nordvpn_tab
+            from . import addon_tab
 
             addon_tab.add_action(window, settings, regular_folder, auxiliary_tabs, select_auxiliary, add_auxiliary)
-            nordvpn_tab.add_action(window, settings, regular_folder, auxiliary_tabs, select_auxiliary, add_auxiliary)
+        settings.addAction("Add-on compatibility…", lambda: dialogs.information(
+            window, "Add-on compatibility",
+            "Windows can load compatible unpacked extensions in an add-on tab. "
+            "The NordVPN extension needs browser APIs IGA’s main engine does not provide. "
+            "The separate NordVPN browser from Preview 39 has been retired.",
+        ))
     tab_settings = settings.addMenu("Tabs and menus")
     placement = QActionGroup(tab_settings)
     placement.setExclusive(True)

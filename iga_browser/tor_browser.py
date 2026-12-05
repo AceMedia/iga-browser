@@ -209,7 +209,8 @@ def add_settings(window, settings, preferences, folder):
     from .chrome import TOR_GLYPH
     from .pixelicon import bitmap_icon
 
-    def show(address=None):
+    def show(address=None, *, open_tab=False):
+        guided = bool(address or open_tab)
         running = [False]
         recorder = getattr(window, "diagnostics", None)
 
@@ -230,17 +231,19 @@ def add_settings(window, settings, preferences, folder):
 
         dialog = SettingsDialog(window)
         dialog.setObjectName("igaTorSettings")
-        dialog.setWindowTitle("Tor settings")
+        dialog.setWindowTitle("Set up Tor" if guided else "Tor settings")
         dialog.setMinimumWidth(400)
         layout = QVBoxLayout(dialog)
         layout.setSpacing(8)
-        if address:
-            guidance = QLabel("Enable Tor and install its daemon to open the requested onion address.")
+        if guided:
+            guidance = QLabel("Open the requested onion address in a Tor tab." if address
+                              else "Set up an isolated Tor tab in IGA.")
             guidance.setWordWrap(True)
             layout.addWidget(guidance)
         enabled = QCheckBox("Enable Tor browsing")
         enabled.setChecked(preferences.value("tor_windows", False, type=bool))
         layout.addWidget(enabled)
+        enabled.setVisible(not guided)
         note = QLabel("IGA routes Tor browsing through a separate process. It does not provide "
                       "Tor Browser’s fingerprinting protections.")
         note.setWordWrap(True)
@@ -253,18 +256,20 @@ def add_settings(window, settings, preferences, folder):
         layout.addWidget(connection)
         install = QPushButton("Install or update Tor…")
         layout.addWidget(install)
+        install.setVisible(not guided)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         tab = buttons.addButton("Open Tor tab", QDialogButtonBox.ButtonRole.ActionRole)
         tab.setIcon(bitmap_icon(TOR_GLYPH, QColor("#a775df")))
         window_button = buttons.addButton("Open Tor window", QDialogButtonBox.ButtonRole.ActionRole)
         selected = [None]
+        open_after_install = False
 
         def choose(action):
             selected[0] = action
             dialog.accept()
 
-        tab.clicked.connect(lambda: choose(window.open_tor_tab))
         window_button.clicked.connect(lambda: choose(window.open_tor_window))
+        window_button.setVisible(not guided)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
         root = Path(folder) / "tor-bundles"
@@ -277,14 +282,22 @@ def add_settings(window, settings, preferences, folder):
             can_open = bool((managed or path) and enabled.isChecked() and not running[0])
             tab.setEnabled(can_open and hasattr(window, "open_tor_tab"))
             window_button.setEnabled(can_open)
+            installable = True
             try:
                 tor_install.platform_names()
             except ValueError as error:
-                status.setText(str(error))
-                install.setEnabled(False)
-                return
-            status.setText(f"Tor Project bundle {managed[0]} is installed." if managed else
-                           "A Tor daemon is available on PATH." if path else "Tor is not installed.")
+                installable = False
+                status.setText(str(error) if not (managed or path) else "Tor is available.")
+            else:
+                status.setText(f"Tor Project bundle {managed[0]} is installed." if managed else
+                               "A Tor daemon is available on PATH." if path else
+                               "IGA will download and verify the Tor Project bundle." if guided else
+                               "Tor is not installed.")
+            install.setEnabled(installable and not running[0])
+            if guided:
+                tab.setEnabled(hasattr(window, "open_tor_tab") and bool(managed or path or installable) and not running[0])
+                tab.setText("Open Tor tab" if can_open else "Enable Tor and open tab" if (managed or path)
+                            else "Install Tor and open tab")
 
         def toggle(checked):
             if checked and dialogs.question(
@@ -303,10 +316,12 @@ def add_settings(window, settings, preferences, folder):
             except Exception as error:
                 result.put(error)
 
-        def start():
-            if dialogs.question(dialog, "Install Tor?",
-                                    "Download and verify the Tor Project expert bundle for this device?") != QMessageBox.StandardButton.Yes:
+        def start(follow_through=False):
+            nonlocal open_after_install
+            if not follow_through and dialogs.question(dialog, "Install Tor?",
+                    "Download and verify the Tor Project expert bundle for this device?") != QMessageBox.StandardButton.Yes:
                 return
+            open_after_install = follow_through
             running[0] = True
             record("install_started")
             install.setEnabled(False)
@@ -314,6 +329,19 @@ def add_settings(window, settings, preferences, folder):
             enabled.setEnabled(False)
             threading.Thread(target=work, daemon=True).start()
             timer.start(150)
+
+        def complete_guided():
+            preferences.setValue("tor_windows", True)
+            preferences.sync()
+            choose(window.open_tor_tab)
+
+        def open_guided():
+            if tor_install.installed(root) or which("tor"):
+                complete_guided()
+            else:
+                start(follow_through=True)
+
+        tab.clicked.connect(open_guided if guided else lambda: choose(window.open_tor_tab))
 
         def poll():
             if result.empty():
@@ -325,6 +353,12 @@ def add_settings(window, settings, preferences, folder):
             install.setEnabled(True)
             buttons.setEnabled(True)
             enabled.setEnabled(True)
+            if open_after_install and (not isinstance(completed, Exception) or isinstance(completed, FileExistsError)):
+                if tor_install.installed(root) or which("tor"):
+                    record("installed")
+                    complete_guided()
+                    return
+                completed = OSError("The verified Tor bundle could not be found.")
             record("install_failed" if isinstance(completed, Exception) and not isinstance(completed, FileExistsError)
                    else "installed")
             if isinstance(completed, FileExistsError):
@@ -340,7 +374,7 @@ def add_settings(window, settings, preferences, folder):
         timer = QTimer(dialog)
         timer.timeout.connect(poll)
         enabled.toggled.connect(toggle)
-        install.clicked.connect(start)
+        install.clicked.connect(lambda: start())
         status_timer = QTimer(dialog)
         def refresh_connection():
             states = window.tor_session_states()

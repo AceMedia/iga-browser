@@ -16,6 +16,9 @@ class DialogTests(unittest.TestCase):
         environment["QT_QPA_PLATFORM"] = "offscreen"
         if sys.platform.startswith("linux"):
             environment.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
-        process = subprocess.run([sys.executable, str(fixture)], env=environment,
-                                 capture_output=True, text=True, timeout=28)
+        try:
+            process = subprocess.run([sys.executable, str(fixture)], env=environment,
+                                     capture_output=True, text=True, timeout=28)
+        except subprocess.TimeoutExpired as error:
+            self.fail((error.stderr or error.stdout or b"Dialog fixture produced no output.").decode(errors="replace"))
         self.assertEqual(process.returncode, 0, process.stdout + process.stderr)

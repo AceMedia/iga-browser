@@ -83,6 +83,28 @@ with tempfile.TemporaryDirectory(prefix='iga-onion-',ignore_cleanup_errors=True)
      QTimer.singleShot(1500,lambda: app.activeModalWidget() and app.activeModalWidget().reject())
      window.show_tor_settings(onion)
      open_tab.assert_called_once_with(onion)
+    prefs.setValue('tor_windows',False);prefs.sync()
+    installed=[]
+    def stage_bundle(_root,_progress):
+     installed.append(('fixture',Path(sys.executable)))
+     return installed[0]
+    def install_from_setup():
+     dialog=app.activeModalWidget()
+     assert dialog.windowTitle()=='Set up Tor'
+     install=next(button for button in dialog.findChildren(QPushButton) if button.text()=='Install Tor and open tab')
+     assert install.isVisible() and install.isEnabled()
+     assert not dialog.findChild(QCheckBox).isVisible()
+     install.click()
+    with patch.object(tor_browser.tor_install,'installed',side_effect=lambda _root: installed[0] if installed else None), \
+         patch.object(tor_browser.tor_install,'stage',side_effect=stage_bundle) as stage, \
+         patch.object(tor_browser,'which',return_value=None), patch.object(window,'open_tor_tab') as open_tab:
+     QTimer.singleShot(70,install_from_setup)
+     QTimer.singleShot(1500,lambda: app.activeModalWidget() and app.activeModalWidget().reject())
+     window.show_tor_settings(onion)
+     stage.assert_called_once()
+     open_tab.assert_called_once_with(onion)
+    prefs.sync()
+    assert prefs.value('tor_windows',False,type=bool)
     handed=[];window.open_onion=handed.append
     view.key_act('address')
     from PyQt6.QtWidgets import QLineEdit
