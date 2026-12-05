@@ -1,16 +1,65 @@
+diff --git a/chrome/browser/extensions/pref_transformer_interface.h b/chrome/browser/extensions/pref_transformer_interface.h
+new file mode 100644
+index 0000000..a9734dd
+--- /dev/null
++++ b/chrome/browser/extensions/pref_transformer_interface.h
+@@ -0,0 +1,42 @@
++// Copyright 2022 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_EXTENSIONS_PREF_TRANSFORMER_INTERFACE_H_
++#define CHROME_BROWSER_EXTENSIONS_PREF_TRANSFORMER_INTERFACE_H_
++
++#include <optional>
++#include <string>
++
++namespace base {
++class Value;
++}
++
++namespace extensions {
++
++class PrefTransformerInterface {
++ public:
++  virtual ~PrefTransformerInterface() = default;
++
++  // Converts the representation of a preference as seen by the extension
++  // into a representation that is used in the pref stores of the browser.
++  // Returns the pref store representation in case of success or sets
++  // `error` and returns std::nullopt otherwise. `bad_message` is passed
++  // to simulate the behavior of EXTENSION_FUNCTION_VALIDATE.
++  virtual std::optional<base::Value> ExtensionToBrowserPref(
++      const base::Value& extension_pref,
++      std::string& error,
++      bool& bad_message) = 0;
++
++  // Converts the representation of the preference as stored in the browser
++  // into a representation that is used by the extension.
++  // Returns the extension representation in case of success or returns
++  // std::nullopt otherwise.
++  virtual std::optional<base::Value> BrowserToExtensionPref(
++      const base::Value& browser_pref,
++      bool is_incognito_profile) = 0;
++};
++
++}  // namespace extensions
++
++#endif  // CHROME_BROWSER_EXTENSIONS_PREF_TRANSFORMER_INTERFACE_H_
 diff --git a/qtwebengine/browser/extensions/api/BUILD.gn b/qtwebengine/browser/extensions/api/BUILD.gn
-index 1b1849c..70d9f3d 100644
+index 1b1849c..bd350cb 100644
 --- a/qtwebengine/browser/extensions/api/BUILD.gn
 +++ b/qtwebengine/browser/extensions/api/BUILD.gn
-@@ -56,6 +56,7 @@ function_registration("api_registration") {
+@@ -56,6 +56,8 @@ function_registration("api_registration") {
    root_namespace = webengine_extensions_api_root_namespace
  
    deps = [
 +    ":permissions",
++    ":proxy_settings",
      ":resources_private",
      ":tabs",
      ":webrtc_desktop_capture_private",
-@@ -65,3 +66,20 @@ function_registration("api_registration") {
+@@ -65,3 +67,40 @@ function_registration("api_registration") {
      "//skia"
    ]
  }
@@ -29,6 +78,26 @@ index 1b1849c..70d9f3d 100644
 +    "//extensions/browser",
 +    "//extensions/common",
 +    "//qtwebengine/common/extensions/api",
++  ]
++}
++
++source_set("proxy_settings") {
++  sources = [
++    "proxy/proxy_settings.cc",
++    "proxy/proxy_settings.h",
++    "//chrome/browser/extensions/api/proxy/proxy_api_constants.cc",
++    "//chrome/browser/extensions/api/proxy/proxy_api_helpers.cc",
++    "//chrome/browser/extensions/api/proxy/proxy_pref_transformer.cc",
++  ]
++  deps = [
++    "//base",
++    "//components/prefs",
++    "//components/proxy_config",
++    "//content/public/browser",
++    "//extensions/browser",
++    "//extensions/common",
++    "//extensions/common/api",
++    "//net",
 +  ]
 +}
 diff --git a/qtwebengine/browser/extensions/api/permissions/permissions_api.cc b/qtwebengine/browser/extensions/api/permissions/permissions_api.cc
@@ -619,6 +688,191 @@ index 0000000..4680abd
 +}  // namespace extensions
 +
 +#endif  // QTWEBENGINE_BROWSER_EXTENSIONS_API_PERMISSIONS_PERMISSIONS_API_HELPERS_H_
+diff --git a/qtwebengine/browser/extensions/api/proxy/proxy_settings.cc b/qtwebengine/browser/extensions/api/proxy/proxy_settings.cc
+new file mode 100644
+index 0000000..d4d3331
+--- /dev/null
++++ b/qtwebengine/browser/extensions/api/proxy/proxy_settings.cc
+@@ -0,0 +1,158 @@
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "qtwebengine/browser/extensions/api/proxy/proxy_settings.h"
++
++#include <optional>
++#include <string>
++#include <utility>
++
++#include "base/values.h"
++#include "chrome/browser/extensions/api/proxy/proxy_pref_transformer.h"
++#include "components/prefs/pref_service.h"
++#include "components/proxy_config/proxy_config_pref_names.h"
++#include "content/public/browser/browser_context.h"
++#include "extensions/browser/extension_function.h"
++#include "extensions/browser/extension_function_registry.h"
++#include "extensions/browser/extension_prefs.h"
++#include "extensions/browser/extension_prefs_helper.h"
++#include "extensions/common/api/types.h"
++#include "extensions/common/extension.h"
++#include "extensions/common/permissions/permissions_data.h"
++
++namespace extensions {
++namespace {
++
++using api::types::ChromeSettingScope;
++using proxy_config::prefs::kProxy;
++
++std::optional<ChromeSettingScope> GetScope(const base::Value::Dict& details) {
++  const std::string* scope = details.FindString("scope");
++  if (!scope || *scope == "regular") {
++    return ChromeSettingScope::kRegular;
++  }
++  if (*scope == "regular_only") {
++    return ChromeSettingScope::kRegularOnly;
++  }
++  return std::nullopt;
++}
++
++class QtProxySettingFunction : public ExtensionFunction {
++ protected:
++  bool CanAccessProxy() {
++    return extension() && !browser_context()->IsOffTheRecord() &&
++           extension()->permissions_data()->HasAPIPermission(
++               mojom::APIPermissionID::kProxy);
++  }
++
++  const PrefService::Preference* GetPreference() {
++    return ExtensionPrefs::Get(browser_context())
++        ->pref_service()
++        ->FindPreference(kProxy);
++  }
++};
++
++class QtProxySettingGetFunction : public QtProxySettingFunction {
++ public:
++  DECLARE_EXTENSION_FUNCTION("types.ChromeSetting.get", TYPES_CHROMESETTING_GET)
++
++ private:
++  ResponseAction Run() override {
++    EXTENSION_FUNCTION_VALIDATE(args().size() == 2 && args()[0].is_string() &&
++                                args()[1].is_dict());
++    if (args()[0].GetString() != kProxy || !CanAccessProxy()) {
++      return RespondNow(Error("This extension cannot read the setting."));
++    }
++    if (args()[1].GetDict().FindBool("incognito").value_or(false)) {
++      return RespondNow(Error("Proxy settings are scoped to regular tabs."));
++    }
++
++    const auto* pref = GetPreference();
++    ProxyPrefTransformer transformer;
++    auto value = transformer.BrowserToExtensionPref(*pref->GetValue(), false);
++    if (!value) {
++      return RespondNow(Error("The proxy setting could not be read."));
++    }
++
++    auto* prefs = ExtensionPrefsHelper::Get(browser_context());
++    const char* level = "not_controllable";
++    if (pref->IsExtensionModifiable()) {
++      if (prefs->DoesExtensionControlPref(extension_id(), kProxy, nullptr)) {
++        level = "controlled_by_this_extension";
++      } else if (prefs->CanExtensionControlPref(extension_id(), kProxy, false)) {
++        level = "controllable_by_this_extension";
++      } else {
++        level = "controlled_by_other_extensions";
++      }
++    }
++    base::Value::Dict result;
++    result.Set("value", std::move(*value));
++    result.Set("levelOfControl", level);
++    return RespondNow(WithArguments(std::move(result)));
++  }
++};
++
++class QtProxySettingSetFunction : public QtProxySettingFunction {
++ public:
++  DECLARE_EXTENSION_FUNCTION("types.ChromeSetting.set", TYPES_CHROMESETTING_SET)
++
++ private:
++  ResponseAction Run() override {
++    EXTENSION_FUNCTION_VALIDATE(args().size() == 2 && args()[0].is_string() &&
++                                args()[1].is_dict());
++    if (args()[0].GetString() != kProxy || !CanAccessProxy() ||
++        !GetPreference()->IsExtensionModifiable()) {
++      return RespondNow(Error("This extension cannot change the setting."));
++    }
++    const auto& details = args()[1].GetDict();
++    const auto scope = GetScope(details);
++    if (!scope) {
++      return RespondNow(Error("Proxy settings are scoped to regular tabs."));
++    }
++    const base::Value* value = details.Find("value");
++    EXTENSION_FUNCTION_VALIDATE(value);
++    ProxyPrefTransformer transformer;
++    std::string error;
++    bool bad_message = false;
++    auto pref = transformer.ExtensionToBrowserPref(*value, error, bad_message);
++    EXTENSION_FUNCTION_VALIDATE(!bad_message);
++    if (!pref) {
++      return RespondNow(Error(error));
++    }
++    ExtensionPrefsHelper::Get(browser_context())->SetExtensionControlledPref(
++        extension_id(), kProxy, *scope, std::move(*pref));
++    return RespondNow(NoArguments());
++  }
++};
++
++class QtProxySettingClearFunction : public QtProxySettingFunction {
++ public:
++  DECLARE_EXTENSION_FUNCTION("types.ChromeSetting.clear",
++                             TYPES_CHROMESETTING_CLEAR)
++
++ private:
++  ResponseAction Run() override {
++    EXTENSION_FUNCTION_VALIDATE(args().size() == 2 && args()[0].is_string() &&
++                                args()[1].is_dict());
++    if (args()[0].GetString() != kProxy || !CanAccessProxy()) {
++      return RespondNow(Error("This extension cannot clear the setting."));
++    }
++    const auto scope = GetScope(args()[1].GetDict());
++    if (!scope) {
++      return RespondNow(Error("Proxy settings are scoped to regular tabs."));
++    }
++    ExtensionPrefsHelper::Get(browser_context())->RemoveExtensionControlledPref(
++        extension_id(), kProxy, *scope);
++    return RespondNow(NoArguments());
++  }
++};
++
++}  // namespace
++
++void RegisterQtProxySettings(ExtensionFunctionRegistry* registry) {
++  registry->RegisterFunction<QtProxySettingGetFunction>();
++  registry->RegisterFunction<QtProxySettingSetFunction>();
++  registry->RegisterFunction<QtProxySettingClearFunction>();
++}
++
++}  // namespace extensions
+diff --git a/qtwebengine/browser/extensions/api/proxy/proxy_settings.h b/qtwebengine/browser/extensions/api/proxy/proxy_settings.h
+new file mode 100644
+index 0000000..853dc46
+--- /dev/null
++++ b/qtwebengine/browser/extensions/api/proxy/proxy_settings.h
+@@ -0,0 +1,15 @@
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef QTWEBENGINE_BROWSER_EXTENSIONS_API_PROXY_SETTINGS_H_
++#define QTWEBENGINE_BROWSER_EXTENSIONS_API_PROXY_SETTINGS_H_
++
++namespace extensions {
++
++class ExtensionFunctionRegistry;
++
++void RegisterQtProxySettings(ExtensionFunctionRegistry* registry);
++
++}  // namespace extensions
++
++#endif  // QTWEBENGINE_BROWSER_EXTENSIONS_API_PROXY_SETTINGS_H_
 diff --git a/qtwebengine/common/extensions/api/permissions.json b/qtwebengine/common/extensions/api/permissions.json
 new file mode 100644
 index 0000000..592e43e
@@ -724,13 +978,125 @@ index 0000000..592e43e
 +    ]
 +  }
 +]
+diff --git a/qtwebengine/common/extensions/api/proxy.json b/qtwebengine/common/extensions/api/proxy.json
+new file mode 100644
+index 0000000..6ee50e3
+--- /dev/null
++++ b/qtwebengine/common/extensions/api/proxy.json
+@@ -0,0 +1,105 @@
++// Copyright 2012 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++[
++  {
++    "namespace": "proxy",
++    "description": "Use the <code>chrome.proxy</code> API to manage Chrome's proxy settings. This API relies on the <a href='reference/api/types#type-ChromeSetting'>ChromeSetting prototype of the type API</a> for getting and setting the proxy configuration.",
++    "types": [
++      {
++        "id": "Scheme",
++        "type": "string",
++        "enum": ["http", "https", "quic", "socks4", "socks5"]
++      },
++      {
++        "id": "Mode",
++        "type": "string",
++        "enum": ["direct", "auto_detect", "pac_script", "fixed_servers", "system"]
++      },
++      {
++        "id": "ProxyServer",
++        "type": "object",
++        "description": "An object encapsulating a single proxy server's specification.",
++        "properties": {
++          "scheme": {"$ref": "Scheme", "optional": true, "description": "The scheme (protocol) of the proxy server itself. Defaults to 'http'."},
++          "host": {"type": "string", "description": "The hostname or IP address of the proxy server. Hostnames must be in ASCII (in Punycode format). IDNA is not supported, yet."},
++          "port": {"type": "integer", "optional": true, "description": "The port of the proxy server. Defaults to a port that depends on the scheme."}
++        }
++      },
++      {
++        "id": "ProxyRules",
++        "type": "object",
++        "description": "An object encapsulating the set of proxy rules for all protocols. Use either 'singleProxy' or (a subset of) 'proxyForHttp', 'proxyForHttps', 'proxyForFtp' and 'fallbackProxy'.",
++        "properties": {
++          "singleProxy": {"$ref": "ProxyServer", "optional": true, "description": "The proxy server to be used for all per-URL requests (that is http, https, and ftp)."},
++          "proxyForHttp": {"$ref": "ProxyServer", "optional": true, "description": "The proxy server to be used for HTTP requests."},
++          "proxyForHttps": {"$ref": "ProxyServer", "optional": true, "description": "The proxy server to be used for HTTPS requests."},
++          "proxyForFtp": {"$ref": "ProxyServer", "optional": true, "description": "The proxy server to be used for FTP requests."},
++          "fallbackProxy": {"$ref": "ProxyServer", "optional": true, "description": "The proxy server to be used for everthing else or if any of the specific proxyFor... is not specified."},
++          "bypassList": {"type": "array", "items": {"type": "string"}, "optional": true, "description": "List of servers to connect to without a proxy server."}
++        }
++      },
++      {
++        "id": "PacScript",
++        "type": "object",
++        "description": "An object holding proxy auto-config information. Exactly one of the fields should be non-empty.",
++        "properties": {
++          "url": {"type": "string", "optional": true, "description": "URL of the PAC file to be used."},
++          "data": {"type": "string", "optional": true, "description": "A PAC script."},
++          "mandatory": {"type": "boolean", "optional": true, "description": "If true, an invalid PAC script will prevent the network stack from falling back to direct connections. Defaults to false."}
++        }
++      },
++      {
++        "id": "ProxyConfig",
++        "type": "object",
++        "description": "An object encapsulating a complete proxy configuration.",
++        "properties": {
++          "rules": {"$ref": "ProxyRules", "optional": true, "description": "The proxy rules describing this configuration. Use this for 'fixed_servers' mode."},
++          "pacScript": {"$ref": "PacScript", "optional": true, "description": "The proxy auto-config (PAC) script for this configuration. Use this for 'pac_script' mode."},
++          "mode": {
++            "$ref": "Mode",
++            "description": "'direct' = Never use a proxy<br>'auto_detect' = Auto detect proxy settings<br>'pac_script' = Use specified PAC script<br>'fixed_servers' = Manually specify proxy servers<br>'system' = Use system proxy settings"
++          }
++        }
++      }
++    ],
++    "properties": {
++      "settings": {
++        "$ref": "types.ChromeSetting",
++        "description": "Proxy settings to be used. The value of this setting is a ProxyConfig object.",
++        "value": [
++          "proxy",
++          {"$ref": "ProxyConfig"}
++        ]
++      }
++    },
++    "events": [
++      {
++        "name": "onProxyError",
++        "type": "function",
++        "description": "Notifies about proxy errors.",
++        "parameters": [
++          {
++            "type": "object",
++            "name": "details",
++            "properties": {
++              "fatal": {
++                "type": "boolean",
++                "description": "If true, the error was fatal and the network transaction was aborted. Otherwise, a direct connection is used instead."
++              },
++              "error": {
++                "type": "string",
++                "description": "The error description."
++              },
++              "details": {
++                "type": "string",
++                "description": "Additional details about the error such as a JavaScript runtime error."
++              }
++            }
++          }
++        ]
++      }
++    ]
++  }
++]
 diff --git a/qtwebengine/common/extensions/api/schema.gni b/qtwebengine/common/extensions/api/schema.gni
-index 06d99b1..b1d9687 100644
+index 06d99b1..b0022da 100644
 --- a/qtwebengine/common/extensions/api/schema.gni
 +++ b/qtwebengine/common/extensions/api/schema.gni
-@@ -1,4 +1,5 @@
+@@ -1,4 +1,6 @@
  webengine_extensions_api_schema_files_ = [
 +  "permissions.json",
++  "proxy.json",
    "pdf_viewer_private.idl",
    "resources_private.idl",
    "tabs.json",

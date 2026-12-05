@@ -234,6 +234,26 @@ index a0e620f..25bf0d4 100644
      void onExtensionUninstalled(const std::string &id);
      void onExtensionLoadError(const QString &path, const std::string &error);
      void onExtensionInstallError(const QString &path, const std::string &error);
+diff --git a/src/core/extensions/extensions_browser_client_qt.cpp b/src/core/extensions/extensions_browser_client_qt.cpp
+index ad62c92..491c17b 100644
+--- a/src/core/extensions/extensions_browser_client_qt.cpp
++++ b/src/core/extensions/extensions_browser_client_qt.cpp
+@@ -35,6 +35,7 @@
+ #include "extensions/common/file_util.h"
+ #include "net/base/mime_util.h"
+ #include "qtwebengine/browser/extensions/api/generated_api_registration.h"
++#include "qtwebengine/browser/extensions/api/proxy/proxy_settings.h"
+ #include "services/network/public/cpp/resource_request.h"
+ #include "services/network/public/mojom/url_loader.mojom.h"
+ #include "services/network/public/mojom/url_response_head.mojom.h"
+@@ -241,6 +242,7 @@ public:
+     {
+         // Generated APIs from QtWebEngine.
+         api::QtWebEngineGeneratedFunctionRegistry::RegisterAll(registry);
++        RegisterQtProxySettings(registry);
+     }
+ };
+ 
 diff --git a/src/core/login_delegate_qt.cpp b/src/core/login_delegate_qt.cpp
 index f8fe9a8..ea1f738 100644
 --- a/src/core/login_delegate_qt.cpp
