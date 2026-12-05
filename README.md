@@ -198,11 +198,11 @@ tab**. Drag the divider to resize the panes, click a pane to use its address bar
 or swap the panes from their tab menu. Hover over a browser tab to see its host,
 page status and renderer process ID when available.
 
-On Windows, open **Settings → New add-on tab** to install compatible unpacked
-Chromium extensions. The add-on tab uses a separate WebView2 profile. Full
-uBlock Origin passed the local blocking test. [Preview 37 walkthrough](https://iga.acemedia.ninja/blog/about-settings-and-split-tabs/)
+Preview 40 guides first-time Tor setup. Enter an onion address, or choose
+**New Tor tab** from the privacy menu. If the Tor Project bundle is missing,
+choose **Install Tor and open tab**. IGA verifies the download and opens the
+address in an isolated IGA tab.
 
-Use **Settings → New NordVPN tab** for the official NordVPN extension on Windows.
-Confirm the optional download, then select **Open NordVPN**. The extension uses a
-separate browser profile. Verification of a signed-in connection to a live VPN server
-is still pending. [Preview 39 walkthrough](https://iga.acemedia.ninja/blog/nordvpn-tab-on-windows/)
+Update and website dialogs follow the IGA theme. Website prompts show the
+requesting origin. Preview 40 retires the separate browser hosts for add-ons.
+Native Chrome extension support is in development. [Preview 40 guide](https://iga.acemedia.ninja/blog/tor-setup-and-browser-dialogs/)
