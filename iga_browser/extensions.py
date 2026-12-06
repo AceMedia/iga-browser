@@ -184,7 +184,7 @@ class Extensions:
         if show_options:
             dialog.resize(730, 590)
         elif extension_id == extension_downloads.UBLOCK_LITE_ID:
-            dialog.resize(280, 390)
+            dialog.resize(280, 440)
         else:
             dialog.resize(440, 530)
         if anchor is not None:
