@@ -1489,7 +1489,7 @@ def build(win, host, initial_url=None, restore_urls=()):
             st.pop("private_cookie_store", None)
             private.destroyed.connect(lambda: temporary.cleanup())
             if last_view is None:
-                private.deleteLater()
+                QTimer.singleShot(0, private.deleteLater)
             else:
                 # Let both the last page and its containing view finish destruction first.
                 last_view.destroyed.connect(private.deleteLater)
@@ -3870,7 +3870,6 @@ def build(win, host, initial_url=None, restore_urls=()):
                 engine_page.deleteLater()
             QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
             end_private_session()
-            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
         def recolour():
             for browser_view in st["views"].values():
