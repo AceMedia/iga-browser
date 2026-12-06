@@ -1,17 +1,19 @@
 """On-demand ad and proxy checks for the active regular WebEngine profile."""
+import json
 from ipaddress import ip_address
 from uuid import uuid4
 
 from PyQt6.QtCore import QObject, QTimer, QUrl
 from PyQt6.QtNetwork import QHostAddress, QTcpServer
 from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
-from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QVBoxLayout
+from PyQt6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QLabel, QVBoxLayout
 
 from .extension_downloads import NORDVPN_ID, UBLOCK_LITE_ID
 
 EGRESS_URL = "https://api.ipify.org/"
 AD_RESULT = "document.documentElement.dataset.control + ':' + document.documentElement.dataset.ad"
 PROXY_STATE_PREFIX = "iga-proxy-check:"
+LOAD_FAILED = object()
 PROXY_QUERY = """
 (() => {
     const report = (value) => { document.title = "iga-proxy-check:" + value; };
@@ -36,17 +38,31 @@ def ad_result(regular, reference):
     return "The sample ad was blocked with uBlock Origin Lite enabled."
 
 
-def vpn_result(state, regular, reference):
+def comparison(regular, reference):
+    if regular is None or reference is None:
+        return "unavailable"
+    return "same" if regular == reference else "different"
+
+
+def parse_address(value):
+    if isinstance(value, str) and len(value) <= 128:
+        try:
+            return ip_address(value.strip())
+        except ValueError:
+            pass
+    return None
+
+
+def vpn_message(state, result):
+    if state == "disabled":
+        return "Install or enable NordVPN in Manage extensions to run this check."
     if state == "inactive":
         return "NordVPN proxy control is inactive. Connect in Open controls and check again."
     if state != "active":
         return "Inconclusive. IGA could not confirm NordVPN proxy control."
-    try:
-        active_ip = ip_address((regular or "").strip())
-        direct_ip = ip_address((reference or "").strip())
-    except ValueError:
+    if result == "unavailable":
         return "NordVPN controls the proxy. The public IP check could not complete."
-    if active_ip == direct_ip:
+    if result == "same":
         return "NordVPN controls the proxy. The test request used the same address as the reference."
     return "Routing confirmed. NordVPN controls the proxy and the test request used a different public IP."
 
@@ -109,7 +125,7 @@ class _ProbePage(QWebEnginePage):
 
 
 class _Check(QObject):
-    def __init__(self, profile, label_ad, label_vpn, finished, parent):
+    def __init__(self, profile, label_ad, label_vpn, finished, report, parent):
         super().__init__(parent)
         self.profile = profile
         self.reference = QWebEngineProfile()
@@ -117,16 +133,19 @@ class _Check(QObject):
         self.server = None
         self.ad_values = {}
         self.ip_values = {}
+        self.sample_states = dict.fromkeys(("regular", "reference"), "not_run")
         self.proxy_state = "unknown"
         self.label_ad = label_ad
         self.label_vpn = label_vpn
         self.finished = finished
+        self.report = report
         self.waiting = set()
         self.closed = False
         self.timer = QTimer(self, interval=15000, singleShot=True)
         self.timer.timeout.connect(self.expired)
 
     def start(self, enabled):
+        self.timer.start()
         if UBLOCK_LITE_ID in enabled:
             self.waiting.add("ad")
             self.label_ad.setText("Checking a local sample ad…")
@@ -138,17 +157,21 @@ class _Check(QObject):
                 self.waiting.remove("ad")
         else:
             self.label_ad.setText("Install or enable uBlock Origin Lite in Manage extensions to run this check.")
-        if NORDVPN_ID in enabled:
+        if nordvpn := enabled.get(NORDVPN_ID):
             self.waiting.add("vpn")
             self.label_vpn.setText("Checking whether NordVPN controls this profile’s proxy…")
-            page = self.new_page(self.profile, QUrl(f"chrome-extension://{NORDVPN_ID}/manifest.json"))
-            page.titleChanged.connect(self.proxy_title)
-            page.loadFinished.connect(lambda ok: self.proxy_loaded(ok, page))
-            page.load(page.expected_url)
+            url = nordvpn.actionPopupUrl()
+            if url.scheme() == "chrome-extension" and url.host() == NORDVPN_ID:
+                page = self.new_page(self.profile, url)
+                page.titleChanged.connect(self.proxy_title)
+                page.loadFinished.connect(lambda ok: self.proxy_loaded(ok, page))
+                page.load(url)
+            else:
+                self.proxy_state = "extension_page_failed"
+                self.report_vpn()
         else:
-            self.label_vpn.setText("Install or enable NordVPN in Manage extensions to run this check.")
-        self.timer.start()
-        self.finish_if_ready()
+            self.proxy_state = "disabled"
+            self.report_vpn()
 
     def new_page(self, profile, url):
         page = _ProbePage(profile, url, self)
@@ -165,7 +188,7 @@ class _Check(QObject):
                 if ok and page.url() == url:
                     page.runJavaScript(expression, lambda value: collect(kind, value))
                 else:
-                    collect(kind, None)
+                    collect(kind, LOAD_FAILED)
 
             page.loadFinished.connect(loaded)
             page.load(url)
@@ -188,15 +211,20 @@ class _Check(QObject):
         if ok and page.url() == page.expected_url:
             page.runJavaScript(PROXY_QUERY)
         else:
+            self.proxy_state = "extension_page_failed"
             self.report_vpn()
 
     def proxy_title(self, title):
         if (self.closed or "vpn" not in self.waiting or self.proxy_state == "active"
                 or not title.startswith(PROXY_STATE_PREFIX)):
             return
-        self.proxy_state = title.removeprefix(PROXY_STATE_PREFIX)
+        state = title.removeprefix(PROXY_STATE_PREFIX)
+        if state not in ("active", "inactive", "unknown"):
+            return
+        self.proxy_state = state
         if self.proxy_state == "active":
             self.label_vpn.setText("Comparing the profile’s route with a temporary reference…")
+            self.sample_states = dict.fromkeys(self.sample_states, "timeout")
             url = QUrl(f"{EGRESS_URL}?iga_check={uuid4().hex}")
             self.fetch_pair(url, "document.body?.innerText", self.collect_ip)
         else:
@@ -205,25 +233,31 @@ class _Check(QObject):
     def collect_ip(self, kind, value):
         if self.closed:
             return
-        # Retain the values only until the comparison completes.
-        self.ip_values[kind] = value if isinstance(value, str) and len(value) <= 128 else None
+        # Retain parsed addresses only until the comparison completes.
+        address = self.ip_values[kind] = parse_address(value)
+        self.sample_states[kind] = ("received" if address is not None else "load_failed"
+                                    if value is LOAD_FAILED else "invalid_response")
         if len(self.ip_values) == 2:
             self.report_vpn()
 
     def report_vpn(self):
-        self.label_vpn.setText(vpn_result(self.proxy_state, self.ip_values.get("regular"),
-                                         self.ip_values.get("reference")))
+        result = comparison(self.ip_values.get("regular"), self.ip_values.get("reference"))
         self.ip_values.clear()
+        self.label_vpn.setText(vpn_message(self.proxy_state, result))
+        self.report(dict(proxy=self.proxy_state, comparison=result, **self.sample_states))
         self.waiting.discard("vpn")
         self.finish_if_ready()
 
     def expired(self):
         if "ad" in self.waiting:
             self.label_ad.setText("Inconclusive. The local ad test timed out.")
+            self.waiting.discard("ad")
         if "vpn" in self.waiting:
-            self.label_vpn.setText(vpn_result(self.proxy_state, None, None))
-        self.waiting.clear()
-        self.finish_if_ready()
+            if self.proxy_state == "unknown":
+                self.proxy_state = "timeout"
+            self.report_vpn()
+        else:
+            self.finish_if_ready()
 
     def finish_if_ready(self):
         if not self.waiting:
@@ -244,7 +278,7 @@ class _Check(QObject):
         self.deleteLater()
 
 
-def show(window, profile, installed):
+def show(window, profile, installed, version):
     dialog = QDialog(window)
     dialog.setWindowTitle("Check current tab")
     dialog.setMinimumWidth(480)
@@ -265,17 +299,34 @@ def show(window, profile, installed):
     layout.addWidget(note)
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
     retry = buttons.addButton("Check again", QDialogButtonBox.ButtonRole.ActionRole)
+    copy = buttons.addButton("Copy routing details", QDialogButtonBox.ButtonRole.ActionRole)
+    copy.setEnabled(False)
     buttons.rejected.connect(dialog.reject)
     layout.addWidget(buttons)
     check = None
+    details = ""
+
+    def report(fields):
+        nonlocal details
+        details = json.dumps({"iga": version, **fields}, indent=2)
+        copy.setText("Copy routing details")
+        copy.setEnabled(True)
+        if window.diagnostics is not None:
+            window.diagnostics.record("extension_route", **fields)
+
+    def copy_details():
+        QApplication.clipboard().setText(details)
+        copy.setText("Routing details copied")
 
     def run():
         nonlocal check
+        copy.setEnabled(False)
         retry.setEnabled(False)
-        check = _Check(profile, ad, vpn, lambda: retry.setEnabled(True), dialog)
-        check.start({key for key, info in installed().items() if info.isEnabled()})
+        check = _Check(profile, ad, vpn, lambda: retry.setEnabled(True), report, dialog)
+        check.start({key: info for key, info in installed().items() if info.isEnabled()})
 
     retry.clicked.connect(run)
+    copy.clicked.connect(copy_details)
     QTimer.singleShot(0, run)
     try:
         dialog.exec()

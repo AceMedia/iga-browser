@@ -251,4 +251,6 @@ In Windows Preview 43, open **Settings → Chrome extensions → Check current t
 
 For NordVPN, sign in and connect from **Open controls**, then choose **Check again**. IGA verifies proxy control and compares the public IP of a sample request with a temporary reference. The dialog shows the result without listing either IP. Individual pages can have bypass rules.
 
+In Preview 46, choose **Copy routing details** to share the proxy-control result, the state of each sample request and whether the addresses matched. The copied report excludes the addresses themselves. IGA also records these outcomes in **Settings → Diagnostics** when local recording is enabled.
+
 [Preview 43 verification guide and GIF](https://iga.acemedia.ninja/blog/check-ad-blocking-and-nordvpn/)

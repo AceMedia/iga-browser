@@ -824,7 +824,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             else:
                 from . import extension_checks
 
-                extension_checks.show(window, current.page().profile(), controller.installed)
+                extension_checks.show(window, current.page().profile(), controller.installed, updates.CURRENT)
 
         addons.addAction("Check current tab…", check_current_tab)
     tab_settings = settings.addMenu("Tabs and menus")

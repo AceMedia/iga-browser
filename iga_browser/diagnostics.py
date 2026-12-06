@@ -14,6 +14,7 @@ MAX_EVENTS = 250
 TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 ENGINE_VERSION = re.compile(r"[0-9.]{1,24}")
 PROVIDERS = ("youtube", "youtube_music", "spotify", "other")
+ROUTING_SAMPLES = ("not_run", "timeout", "received", "load_failed", "invalid_response")
 SCHEMA = {
     "runtime": {"iga": re.compile(r"v[0-9]{1,8}\.[0-9]{1,8}\.[0-9]{1,8}(?:-preview\.[0-9]{1,8})?"), "qt": ENGINE_VERSION,
                 "chromium": ENGINE_VERSION, "os": ("Windows", "Linux", "Darwin", "other"),
@@ -30,6 +31,9 @@ SCHEMA = {
     "media_seek": {"provider": PROVIDERS, "position": range(0, 86401),
                    "seeking": bool, "buffered": bool, "source": ("blob", "direct")},
     "tor": {"state": ("opening", "ready", "failed", "disconnected", "closed", "install_started", "installed", "install_failed")},
+    "extension_route": {"proxy": ("disabled", "inactive", "unknown", "extension_page_failed", "timeout", "active"),
+                        "regular": ROUTING_SAMPLES, "reference": ROUTING_SAMPLES,
+                        "comparison": ("same", "different", "unavailable")},
 }
 
 
@@ -162,8 +166,8 @@ def add_settings(window, menu, preferences, recorder, current):
         layout = QVBoxLayout(dialog)
         enabled = QCheckBox("Record local diagnostics", dialog)
         enabled.setChecked(recorder.enabled)
-        welcome = QLabel("Records browser, playback, update and Tor connection events on this device. "
-                         "The log excludes page addresses, media titles and activity inside private or Tor pages.", dialog)
+        welcome = QLabel("Records browser, playback, update, Tor connection and extension routing check outcomes on this device. "
+                         "The log excludes page addresses, IP addresses, media titles and activity inside private or Tor pages.", dialog)
         welcome.setWordWrap(True)
         status = QLabel(dialog)
         preview = QPlainTextEdit(dialog)
