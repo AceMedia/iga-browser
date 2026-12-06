@@ -181,7 +181,12 @@ class Extensions:
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.setObjectName("igaExtensionPanel")
         dialog.setWindowTitle(info.name())
-        dialog.resize(*((730, 590) if show_options else (440, 530)))
+        if show_options:
+            dialog.resize(730, 590)
+        elif extension_id == extension_downloads.UBLOCK_LITE_ID:
+            dialog.resize(280, 390)
+        else:
+            dialog.resize(440, 530)
         if anchor is not None:
             dialog.setWindowFlags(Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint)
         self.control_dialogs[key] = dialog

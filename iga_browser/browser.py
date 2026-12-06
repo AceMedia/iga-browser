@@ -695,12 +695,14 @@ def disabled_icon_colour(background, foreground):
                     for bg, fg in zip(background.getRgb()[:3], foreground.getRgb()[:3])))
 
 
-def paint_address_inset(widget):
+def paint_address_inset(widget, border=None):
     from PyQt6.QtGui import QColor, QPainter
 
     painter = QPainter(widget)
     painter.fillRect(0, 0, widget.width(), 1, QColor(0, 0, 0, 45))
     painter.fillRect(0, 1, widget.width(), 1, QColor(0, 0, 0, 18))
+    if border:
+        painter.fillRect(widget.width() - 1, 0, 1, widget.height(), QColor(border))
 
 
 def paint_address_scheme(field, colours=None, background=None):
@@ -1719,6 +1721,8 @@ def build(win, host, initial_url=None, restore_urls=()):
                 self.position_address.timeout.connect(lambda: st["place"]())
 
             def tabSizeHint(self, i):
+                if caption_tabs:
+                    return QSize(self.contentsRect().width() if i == self.currentIndex() else 0, ROW_HEIGHT)
                 w = self.widths[i] if 0 <= i < len(self.widths) else ICON_TAB
                 return QSize(max(0, int(w)), ROW_HEIGHT)
 
@@ -1850,7 +1854,7 @@ def build(win, host, initial_url=None, restore_urls=()):
 
                 extension_toolbar = ExtensionToolbar(win, page.chrome_extensions,
                                                      lambda url: page.open_external(url),
-                                                     CHROME_CONTROL_SIZE, right_box)
+                                                     CHROME_CONTROL_SIZE, CHROME_ICON_SIZE, right_box)
                 right_box.layout().insertWidget(1, extension_toolbar)
         rl = QHBoxLayout(row)                    # row_geometry(): inset, buttons, strip, buttons, inset
         inset = 0 if caption_tabs else ROW_INSET
@@ -1864,7 +1868,7 @@ def build(win, host, initial_url=None, restore_urls=()):
         # inside the current page's tab: the mark, the favicon and the address, or the typing box
         class AddressInset(QWidget):
             def paintEvent(self, event):
-                paint_address_inset(self)
+                paint_address_inset(self, colours()["border"])
 
         address_inset = AddressInset(bar)
         address_inset.setObjectName("igaAddressInset")
@@ -2008,6 +2012,8 @@ def build(win, host, initial_url=None, restore_urls=()):
             i = st["info"].get(pid, {})
             if i.get("own"):
                 return i.get("shown", START)
+            if pending := i.get("pending_session_url"):
+                return pending
             view = st["views"].get(pid)
             return view.url().toString() if view is not None else ""
 
@@ -2158,7 +2164,7 @@ def build(win, host, initial_url=None, restore_urls=()):
                     mark_lab.hide()
                     return
                 i = pages.index(pages.current)
-                r = bar.tabRect(i)
+                r = bar.contentsRect() if caption_tabs else bar.tabRect(i)
                 if r.width() <= 0:
                     address.hide()
                     address_inset.hide()
@@ -2216,7 +2222,7 @@ def build(win, host, initial_url=None, restore_urls=()):
                 mark_lab.setVisible(bool(kind))
                 mark_lab.raise_()
                 if caption_tabs:
-                    address_inset.setGeometry(r.x() + bar.inset(), 0, r.width(), 2)
+                    address_inset.setGeometry(address.geometry())
                     address_inset.show()
                     address_inset.raise_()
             except Exception:                     # never let the row's drawing take the tab down
@@ -2919,7 +2925,7 @@ def build(win, host, initial_url=None, restore_urls=()):
         page.place_devtools = place_devtools
 
         def open_page(blank=False, url=None, on_load=None, release_note=False, private=False,
-                      activate=True):
+                      activate=True, deferred_url=None):
             previous = pages.current
             pid, why = pages.open(extra=release_note)
             if pid is None:
@@ -2934,6 +2940,8 @@ def build(win, host, initial_url=None, restore_urls=()):
             make_view(pid, private)
             if release_note:
                 st["info"][pid]["release_note"] = True
+            if deferred_url:
+                info(pid).update(session_url=deferred_url, pending_session_url=deferred_url)
             choose(pid if activate or previous is None else previous)
             page.caption_details_changed.emit()
             if url:
@@ -2946,7 +2954,7 @@ def build(win, host, initial_url=None, restore_urls=()):
 
                     view.loadFinished.connect(loaded)
                 go(url)
-            elif not blank:
+            elif not blank and not deferred_url:
                 show_own(pid, "start")
             return pid
 
@@ -2960,6 +2968,10 @@ def build(win, host, initial_url=None, restore_urls=()):
             open_page(url="iga:graphics")
 
         page.open_graphics = open_graphics
+
+        def load_restored_page(pid):
+            if address := info(pid).pop("pending_session_url", None):
+                st["views"][pid].setUrl(QUrl(address))
 
         def set_split(ids):
             nonlocal split_ids
@@ -2979,6 +2991,7 @@ def build(win, host, initial_url=None, restore_urls=()):
                     engine.setLifecycleState(QWebEnginePage.LifecycleState.Active)
                 split.insertWidget(index, content)
                 content.show()
+                load_restored_page(pid)
             split_ids = ids
             move_top(pages.current)
             if ids:
@@ -3019,6 +3032,8 @@ def build(win, host, initial_url=None, restore_urls=()):
                 address = QUrl(shown_url(pid)).host() or ""
             if state.get("renderer_crashed"):
                 status = "Renderer stopped"
+            elif state.get("pending_session_url"):
+                status = "Loads when selected"
             elif state.get("loading"):
                 status = f'Loading · {state.get("progress", 0)}%'
             elif web_page.lifecycleState() == QWebEnginePage.LifecycleState.Frozen:
@@ -3062,6 +3077,7 @@ def build(win, host, initial_url=None, restore_urls=()):
             tabs.blockSignals(False)
             bar.update()
             move_top(pid)
+            load_restored_page(pid)
             refresh_progress()
             relayout()
 
@@ -3861,7 +3877,7 @@ def build(win, host, initial_url=None, restore_urls=()):
             page.extension_window_closed = extension_tabs.window_closed
         if initial_url:
             page.open_external(initial_url)
-        restored = sum(page.open_external(url) is not None for url in restore_urls)
+        restored = sum(open_page(activate=False, deferred_url=url) is not None for url in restore_urls)
         if restored:
             page.session_restored.emit(restored)
         if queued_urls:

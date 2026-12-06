@@ -554,15 +554,13 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
         tor_watch.timeout.connect(check_tor)
         tor_watch.start(1000)
 
-    reopening_automatically = (not private_mode
-                               and (previous_process or os.environ.get("IGA_UPDATE_RESTART_TAG") == updates.CURRENT))
     saved_urls = restore_urls()[:browser.DESKTOP_PAGES - int(bool(address))]
-    if saved_urls and not reopening_automatically:
+    if saved_urls:
         count = len(saved_urls)
         noun = "tab" if count == 1 else "tabs"
         reopen_answer = dialogs.question(
             window, "Reopen previous tabs?", f"Reopen {count} regular {noun} from your previous IGA session?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+            accept="Reopen tabs", decline="Start fresh")
         if reopen_answer != QMessageBox.StandardButton.Yes:
             saved_urls = ()
     view = browser.build(window, host, initial_url=address, restore_urls=saved_urls)
@@ -790,7 +788,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             message = ("Regular tabs will use the extension profile, which keeps its own site logins and data."
                        if enabled else "Regular tabs will return to your usual profile and its site logins and data.")
             if preferences.value("restore_tabs", False, type=bool):
-                message += " IGA will reopen your regular web tabs."
+                message += " IGA will ask whether to reopen your regular web tabs."
             else:
                 message += " Tabs will close when IGA restarts."
             if (preferences.value("restore_tabs", False, type=bool)

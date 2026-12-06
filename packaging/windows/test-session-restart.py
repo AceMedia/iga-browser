@@ -1,5 +1,6 @@
 """Run normal IGA close and reopen through the installed Windows Python runtime."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -11,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from PyQt6.QtCore import QSettings, QTimer
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import QMessageBox
-from iga_browser import dialogs, desktop
+from iga_browser import dialogs, desktop, updates
 
 
 class Site(BaseHTTPRequestHandler):
@@ -26,7 +27,7 @@ if len(sys.argv) == 1:
         Thread(target=server.serve_forever, daemon=True).start()
         url = f"http://127.0.0.1:{server.server_port}/regular-tab"
         try:
-            for phase in ("enable", "restore", "decline"):
+            for phase in ("enable", "restore", "lazy", "decline"):
                 subprocess.run([sys.executable, __file__, phase, folder, url], check=True, timeout=20)
         finally:
             server.shutdown()
@@ -35,6 +36,11 @@ if len(sys.argv) == 1:
 phase, folder, address = sys.argv[1:]
 folder = Path(folder)
 prefs = QSettings(str(folder / "settings.ini"), QSettings.Format.IniFormat)
+second = address + "-second"
+if phase == "lazy":
+    prefs.setValue("saved_tabs", [address, second])
+    prefs.sync()
+expected = (address, second) if phase == "lazy" else (address,)
 results = []
 
 def ready(app, window):
@@ -46,7 +52,7 @@ def ready(app, window):
                 assert not view.session_urls()
                 assert window.caption_tabs.tabText(0) == "Start"
             else:
-                assert view.session_urls() == (address,), "Regular tab URL did not restore"
+                assert view.session_urls() == expected, "Regular tab URL did not restore"
                 assert window.caption_tabs.tabText(0) == "Regular tab restart fixture"
             if phase == "enable":
                 action = next(item for item in window.findChildren(QAction)
@@ -62,14 +68,26 @@ def ready(app, window):
             elif phase == "restore":
                 assert window.caption_tabs.count() == 1
                 assert "Restored 1 regular tab." in (folder / "update-log.txt").read_text()
+            elif phase == "lazy":
+                assert window.caption_tabs.count() == 2
+                assert "Loads when selected" in view.caption_status(1)
+                view.select_caption_tab(1)
+                active = view.agent_view()
+                active.loadFinished.connect(check_second)
+                return
             results.append(True)
         except Exception as error:
             results.append(error)
         window.close()
 
+    def check_second(ok):
+        if ok and view.agent_view().url().toString() == second:
+            results.append(True)
+            window.close()
+
     def wait():
         if ((phase == "decline" and window.caption_tabs.tabText(0) == "Start")
-                or (view.session_urls() == (address,)
+                or (view.session_urls() == expected
                     and window.caption_tabs.tabText(0) == "Regular tab restart fixture")):
             check()
         else:
@@ -81,16 +99,19 @@ def ready(app, window):
 if phase == "enable":
     assert desktop.main([address], folder=folder, on_ready=ready) == 0
 else:
-    answer = QMessageBox.StandardButton.Yes if phase == "restore" else QMessageBox.StandardButton.No
-    with patch.object(dialogs, "question", return_value=answer) as prompt:
+    answer = QMessageBox.StandardButton.No if phase == "decline" else QMessageBox.StandardButton.Yes
+    with patch.object(dialogs, "question", return_value=answer) as prompt, patch.dict(
+        os.environ, {"IGA_UPDATE_RESTART_TAG": updates.CURRENT} if phase != "restore" else {},
+    ):
         assert desktop.main([], folder=folder, on_ready=ready) == 0
         prompt.assert_called_once()
-        assert "Reopen 1 regular tab " in prompt.call_args.args[2]
+        count = "1 regular tab" if phase == "restore" else "2 regular tabs"
+        assert f"Reopen {count} " in prompt.call_args.args[2]
 if results and isinstance(results[0], Exception):
     raise results[0]
 assert results == [True], f"{phase} never reached the expected regular tab"
 prefs.sync()
 assert prefs.value("restore_tabs", False, type=bool)
-expected_tabs = [] if phase == "decline" else [address]
+expected_tabs = [] if phase == "decline" else list(expected)
 assert prefs.value("saved_tabs", [], type=list) == expected_tabs
 print(f"PASS Windows {phase}: verified the regular session and the expected saved-tab count.", flush=True)

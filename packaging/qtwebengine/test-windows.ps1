@@ -69,6 +69,7 @@ $checks = @(
     @{ Name = 'extension-sign-in-callback'; Arguments = @((Join-Path $browserSource 'tests/fixtures/native_extension_auth.py')) },
     @{ Name = 'manifest-v3-request-rules'; Arguments = @($fixture, 'dnr') },
     @{ Name = 'ublock-origin-lite'; Arguments = @($fixture, 'dnr', $uBlockPath) },
+    @{ Name = 'ublock-origin-lite-popup'; Arguments = @((Join-Path $browserSource 'tests/fixtures/native_ublock_popup.py'), $uBlockPath) },
     @{ Name = 'authenticated-profile-proxy'; Arguments = @($fixture, 'proxy') }
 )
 $failed = @()

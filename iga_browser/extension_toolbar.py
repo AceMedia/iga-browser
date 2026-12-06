@@ -28,13 +28,14 @@ def extension_icon(info):
 
 
 class ExtensionToolbar(QWidget):
-    def __init__(self, window, controller, open_address, button_size, parent):
+    def __init__(self, window, controller, open_address, button_size, icon_size, parent):
         super().__init__(parent)
         self.setObjectName("igaExtensionToolbar")
         self.host_window = window
         self.controller = controller
         self.open_address = open_address
         self.button_size = button_size
+        self.icon_size = icon_size
         self.buttons = {}
         self.capacity = 0
         self.regular = False
@@ -52,7 +53,7 @@ class ExtensionToolbar(QWidget):
         button = QToolButton(self)
         button.setObjectName("igaExtensionButton")
         button.setFixedSize(*self.button_size)
-        button.setIconSize(QSize(18, 18))
+        button.setIconSize(QSize(self.icon_size, self.icon_size))
         button.setToolTip(name)
         button.setAccessibleName(name)
         return button

@@ -145,18 +145,23 @@ class ExtensionTabs(QObject):
             return QUrl("about:blank")
         raise ValueError("This URL cannot be opened by an extension.")
 
-    def dispatch(self, method, arguments, extension, can_read_tabs):
+    def dispatch(self, method, arguments, extension, can_read_tabs, readable_urls=None):
         tabs = [tab for tab in self.tabs() if tab.get("authorization") in (None, extension)]
         by_id = {tab["id"]: tab for tab in tabs}
-        safe_tabs = [self.visible_details(tab, can_read_tabs) for tab in tabs]
+        readable_urls = readable_urls or {}
+
+        def details(tab):
+            return self.visible_details(tab, can_read_tabs, readable_urls.get(str(tab["id"])))
+
         if method in ("windows.getCurrent", "windows.getLastFocused", "windows.getAll", "windows.get"):
             options = arguments[-1] if arguments and isinstance(arguments[-1], dict) else {}
             if method == "windows.get" and (not arguments or arguments[0] != self.window_id):
                 raise ValueError("The requested window is unavailable.")
-            details = self.window_details(safe_tabs, options.get("populate", False))
+            populate = options.get("populate", False)
+            window = self.window_details([details(tab) for tab in tabs] if populate else [], populate)
             if method == "windows.getAll":
-                return [details] if "normal" in options.get("windowTypes", ["normal"]) else []
-            return details
+                return [window] if "normal" in options.get("windowTypes", ["normal"]) else []
+            return window
         if method == "windows.update":
             window_id, options = arguments
             if window_id != self.window_id or set(options) - {"focused"}:
@@ -177,13 +182,13 @@ class ExtensionTabs(QObject):
                     or options.get("currentWindow") is False or options.get("lastFocusedWindow") is False):
                 return []
             return [
-                self.visible_details(tab, can_read_tabs) for tab in tabs
+                tab for tab in map(details, tabs)
                 if ("active" not in options or tab["active"] == options["active"])
                 and ("pinned" not in options or tab["pinned"] == options["pinned"])
                 and ("status" not in options or tab["status"] == options["status"])
                 and ("index" not in options or tab["index"] == options["index"])
-                and (not patterns or can_read_tabs and any(fnmatchcase(tab["url"], pattern) for pattern in patterns))
-                and ("title" not in options or can_read_tabs and fnmatchcase(tab["title"], options["title"]))
+                and (not patterns or "url" in tab and any(fnmatchcase(tab["url"], pattern) for pattern in patterns))
+                and ("title" not in options or "title" in tab and fnmatchcase(tab["title"], options["title"]))
             ]
         if method == "tabs.create":
             options = arguments[0]
@@ -198,7 +203,7 @@ class ExtensionTabs(QObject):
                 raise ValueError("IGA could not open another tab.")
             if options.get("active", True):
                 self.foreground_opened(extension)
-            return self.visible_details(next(tab for tab in self.tabs() if tab["id"] == tab_id), can_read_tabs)
+            return details(next(tab for tab in self.tabs() if tab["id"] == tab_id))
         if method == "tabs.remove":
             ids = arguments[0] if isinstance(arguments[0], list) else arguments[:1]
             if any(type(tab_id) is not int or tab_id not in by_id for tab_id in ids):
@@ -222,15 +227,17 @@ class ExtensionTabs(QObject):
                     raise ValueError("This tab update option is unavailable.")
                 url = self.safe_url(options["url"], extension) if "url" in options else None
                 self.select_tab(tab_id, options.get("active", False), url)
-            return self.visible_details(next(tab for tab in self.tabs() if tab["id"] == tab_id), can_read_tabs)
+            return details(next(tab for tab in self.tabs() if tab["id"] == tab_id))
         raise ValueError("IGA does not support this extension command.")
 
-    def visible_details(self, tab, can_read_tabs):
+    def visible_details(self, tab, can_read_tabs, readable_url=None):
         result = dict(tab, windowId=self.window_id, incognito=False)
         result.pop("authorization", None)
         if not can_read_tabs:
-            for field in ("url", "pendingUrl", "title", "favIconUrl"):
-                result.pop(field, None)
+            if not readable_url or QUrl(readable_url) != QUrl(tab["url"]):
+                for field in ("url", "title", "favIconUrl"):
+                    result.pop(field, None)
+            result.pop("pendingUrl", None)
         return result
 
     @pyqtSlot(str, result=str)
@@ -247,7 +254,8 @@ class ExtensionTabs(QObject):
             elif method.startswith("contextMenus."):
                 result = self.context_menus.run(method, arguments, extension, command["extensionName"])
             else:
-                result = self.dispatch(method, arguments, extension, command["canReadTabs"] is True)
+                result = self.dispatch(method, arguments, extension, command["canReadTabs"] is True,
+                                       command.get("readableUrls"))
         except ValueError as error:
             return json.dumps({"error": str(error)})
         except (AttributeError, IndexError, KeyError, RuntimeError, StopIteration, TypeError):

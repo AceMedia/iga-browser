@@ -24,37 +24,43 @@ index 917b8aa..12f401f 100644
      QtWebEngineCore::RenderWidgetHostViewQtDelegate* CreateRenderWidgetHostViewQtDelegate(QtWebEngineCore::RenderWidgetHostViewQtDelegateClient *client) override;
      QtWebEngineCore::RenderWidgetHostViewQtDelegate* CreateRenderWidgetHostViewQtDelegateForPopup(QtWebEngineCore::RenderWidgetHostViewQtDelegateClient *client) override;
 diff --git a/src/core/content_browser_client_qt.cpp b/src/core/content_browser_client_qt.cpp
-index de06186..2753664 100644
+index de06186..c16eaa3 100644
 --- a/src/core/content_browser_client_qt.cpp
 +++ b/src/core/content_browser_client_qt.cpp
-@@ -120,6 +120,8 @@
+@@ -120,7 +120,10 @@
  #include "common/extensions/extensions_client_qt.h"
  #include "components/guest_view/browser/guest_view_base.h"
  #include "extensions/browser/api/mime_handler_private/mime_handler_private.h"
 +#include "extensions/browser/api/web_request/web_request_api.h"
 +#include "extensions/browser/browser_context_keyed_api_factory.h"
  #include "extensions/browser/event_router.h"
++#include "extensions/browser/renderer_startup_helper.h"
  #include "extensions/browser/extension_protocols.h"
  #include "extensions/browser/extension_registry.h"
-@@ -548,6 +550,8 @@ void ContentBrowserClientQt::RegisterAssociatedInterfaceBindersForRenderFrameHos
+ #include "extensions/browser/extension_util.h"
+@@ -548,6 +551,10 @@ void ContentBrowserClientQt::RegisterAssociatedInterfaceBindersForRenderFrameHos
                      }, &rfh));
  #endif
  #if BUILDFLAG(ENABLE_EXTENSIONS)
 +    associated_registry.AddInterface<extensions::mojom::EventRouter>(base::BindRepeating(
 +            &extensions::EventRouter::BindForRenderer, rfh.GetProcess()->GetDeprecatedID()));
++    associated_registry.AddInterface<extensions::mojom::RendererHost>(base::BindRepeating(
++            &extensions::RendererStartupHelper::BindForRenderer, rfh.GetProcess()->GetDeprecatedID()));
      associated_registry.AddInterface<extensions::mojom::LocalFrameHost>(
                  base::BindRepeating(
                      [](content::RenderFrameHost *render_frame_host,
-@@ -593,6 +597,8 @@ void ContentBrowserClientQt::RegisterAssociatedInterfaceBindersForServiceWorker(
+@@ -593,6 +600,10 @@ void ContentBrowserClientQt::RegisterAssociatedInterfaceBindersForServiceWorker(
  {
      associated_registry.AddInterface<extensions::mojom::ServiceWorkerHost>(base::BindRepeating(
              &extensions::ServiceWorkerHost::BindReceiver, service_worker_version_info.process_id));
 +    associated_registry.AddInterface<extensions::mojom::EventRouter>(base::BindRepeating(
 +            &extensions::EventRouter::BindForRenderer, service_worker_version_info.process_id));
++    associated_registry.AddInterface<extensions::mojom::RendererHost>(base::BindRepeating(
++            &extensions::RendererStartupHelper::BindForRenderer, service_worker_version_info.process_id));
  }
  #endif
  
-@@ -965,13 +971,16 @@ bool ContentBrowserClientQt::HasErrorPage(int httpStatusCode, content::WebConten
+@@ -965,13 +976,16 @@ bool ContentBrowserClientQt::HasErrorPage(int httpStatusCode, content::WebConten
  
  std::unique_ptr<content::LoginDelegate> ContentBrowserClientQt::CreateLoginDelegate(
          const net::AuthChallengeInfo &authInfo, content::WebContents *web_contents,
@@ -74,7 +80,7 @@ index de06186..2753664 100644
      return loginDelegate;
  }
  
-@@ -1303,6 +1312,20 @@ void ContentBrowserClientQt::WillCreateURLLoaderFactory(
+@@ -1303,6 +1317,20 @@ void ContentBrowserClientQt::WillCreateURLLoaderFactory(
      Q_UNUSED(bypass_redirect_checks);
      Q_UNUSED(disable_secure_dns);
      Q_UNUSED(navigation_response_task_runner);
@@ -491,7 +497,7 @@ index f239a0e..19d6bf8 100644
      WEB_CONTENTS_USER_DATA_KEY_DECL();
  };
 diff --git a/src/core/extensions/extensions_browser_client_qt.cpp b/src/core/extensions/extensions_browser_client_qt.cpp
-index ad62c92..8f3ca22 100644
+index ad62c92..9d4e95a 100644
 --- a/src/core/extensions/extensions_browser_client_qt.cpp
 +++ b/src/core/extensions/extensions_browser_client_qt.cpp
 @@ -9,9 +9,14 @@
@@ -704,7 +710,7 @@ index ad62c92..8f3ca22 100644
      }
  };
  
-@@ -278,6 +430,178 @@ bool ExtensionsBrowserClientQt::IsValidContext(void *)
+@@ -278,6 +430,198 @@ bool ExtensionsBrowserClientQt::IsValidContext(void *)
      return true;
  }
  
@@ -777,7 +783,27 @@ index ad62c92..8f3ca22 100644
 +    request.Set("extensionName", extension.name());
 +    request.Set("method", method);
 +    request.Set("arguments", arguments.Clone());
-+    request.Set("canReadTabs", extension.permissions_data()->HasAPIPermission(mojom::APIPermissionID::kTab));
++    const auto *permissions = extension.permissions_data();
++    const bool canReadTabs = permissions->HasAPIPermission(mojom::APIPermissionID::kTab);
++    request.Set("canReadTabs", canReadTabs);
++    if (!canReadTabs && (method == "tabs.query" || method == "tabs.get" || method.starts_with("windows.get"))) {
++        base::Value::Dict readableUrls;
++        for (auto *contents : content::WebContentsImpl::GetAllWebContents()) {
++            if (contents->GetBrowserContext() != context)
++                continue;
++            const auto *adapter = extensionAdapter(contents);
++            if (!adapter || adapter->extensionBrowserHost() != host || adapter->extensionTabId() < 0)
++                continue;
++            const auto &visible = contents->GetVisibleURL();
++            const auto &committed = contents->GetLastCommittedURL();
++            if (visible.SchemeIsHTTPOrHTTPS() && committed.SchemeIsHTTPOrHTTPS()
++                && permissions->CanAccessPage(visible, adapter->extensionTabId(), nullptr)
++                && permissions->CanAccessPage(committed, adapter->extensionTabId(), nullptr)) {
++                readableUrls.Set(std::to_string(adapter->extensionTabId()), visible.spec());
++            }
++        }
++        request.Set("readableUrls", std::move(readableUrls));
++    }
 +    const auto json = base::WriteJson(request);
 +    if (!json)
 +        return std::nullopt;
