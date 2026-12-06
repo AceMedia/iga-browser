@@ -152,7 +152,7 @@ updates.start_install(folder, ("v" + sys.argv[5], digest, setup.stat().st_size),
             if (Test-Path $logPath) {
                 $log = Get-Content -Raw $logPath
                 if ($restoreConfirmed -and $log -match "Changelog (loaded|did not load|load timed out)" -and
-                    $log -match "Restored 4 regular tabs\.") { break }
+                    $log -match "Restored 4 web tabs\.") { break }
             }
             Start-Sleep -Milliseconds 250
         }
@@ -160,7 +160,7 @@ updates.start_install(folder, ("v" + sys.argv[5], digest, setup.stat().st_size),
         if (!$restoreConfirmed) { throw "The installed browser did not offer its tab restore prompt: $log" }
         if ($log -notmatch "Setup installed IGA $version\." -or
             $log -notmatch "The updater relaunched IGA $version\." -or
-            $log -notmatch "Restored 4 regular tabs\." -or
+            $log -notmatch "Restored 4 web tabs\." -or
             $log -notmatch "Changelog loaded in IGA\.") {
             throw "The installed browser did not record a complete restart and changelog load: $log"
         }
