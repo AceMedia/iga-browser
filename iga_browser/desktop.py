@@ -416,7 +416,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             QTabBar#igaCaptionTabs::tab:hover { color: $accent; }
             QToolButton#igaMediaButton { background: transparent; border: none; padding: 0; }
             QToolButton#igaExtensionButton {
-                color: $text; background: $bg; border: none; border-left: 1px solid $border; border-radius: 0;
+                color: $text; background: $bg; border: none; border-right: 1px solid $border; border-radius: 0;
             }
             QToolButton#igaExtensionButton:hover, QToolButton#igaExtensionButton:focus {
                 color: $accent; background: $panel;
