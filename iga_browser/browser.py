@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+from tempfile import mkdtemp
 from urllib.parse import parse_qs, quote_plus, unquote, urlsplit
 
 from . import dialogs, internal_pages
@@ -548,7 +549,9 @@ def safe_name(suggested, folder, exists=os.path.exists):
     name = "".join(c for c in name if c.isprintable() and c not in '<>:"|?*').strip().lstrip(".").strip()
     if not name or name in (".", ".."):
         name = "download"
-    name = name[:200]
+    name = name[:200].rstrip(" .") or "download"
+    if re.fullmatch(r"(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])", name.split(".", 1)[0].rstrip(), re.I):
+        name = "_" + name
     stem, dot, ext = name.rpartition(".")
     if not stem:
         stem, dot, ext = name, "", ""
@@ -557,6 +560,32 @@ def safe_name(suggested, folder, exists=os.path.exists):
         candidate = f"{stem} ({n}){dot}{ext}"
         n += 1
     return candidate
+
+
+def save_download_file(source, folder, name):
+    """Publish a completed download without replacing an existing destination."""
+    while True:
+        target = os.path.join(folder, safe_name(name, folder, os.path.lexists))
+        try:
+            try:
+                os.link(source, target)
+            except FileExistsError:
+                raise
+            except OSError:
+                with open(source, "rb") as incoming:
+                    outgoing = open(target, "xb")
+                    try:
+                        with outgoing:
+                            shutil.copyfileobj(incoming, outgoing)
+                    except OSError:
+                        try:
+                            os.unlink(target)
+                        except OSError:
+                            pass
+                        raise
+        except FileExistsError:
+            continue
+        return target
 
 
 def download_line(name, received, total, state):
@@ -1455,7 +1484,7 @@ def build(win, host, initial_url=None, restore_urls=()):
                 return
             temporary = st.pop("private_downloads")
             for entry in st["downloads"]:
-                if entry["folder"] == temporary.name and entry["state"] == "going":
+                if entry["staging"] == temporary.name and entry["state"] == "going":
                     entry["req"].cancel()
             st.pop("private_cookie_store", None)
             private.destroyed.connect(lambda: temporary.cleanup())
@@ -2508,7 +2537,8 @@ def build(win, host, initial_url=None, restore_urls=()):
             view = st["views"][pid]
             view.setVisible(address is None)
             if address is not None and widget is None:
-                widget = internal_pages.create(address, win, page)
+                widget = (internal_pages.renderer_recovery(view.reload) if address == "renderer_stopped"
+                          else internal_pages.create(address, win, page))
                 state.update(native_widget=widget, native_address=address)
                 view.parentWidget().layout().addWidget(widget, 1)
                 widget.show()
@@ -2627,8 +2657,13 @@ def build(win, host, initial_url=None, restore_urls=()):
             def renderer_terminated(status, code):
                 if recorder is not None and not private:
                     recorder.record("renderer", status=status.value, exit_code=code)
-                if pid in st["info"]:
-                    info(pid).update(renderer_crashed=True)
+                if pid not in st["info"] or status == wp.RenderProcessTerminationStatus.NormalTerminationStatus:
+                    return
+                state = info(pid)
+                state.update(renderer_crashed=True, background_loading=False)
+                loading(pid, False)
+                if not state.get("own") and _web(view.url().toString()):
+                    show_native(pid, "renderer_stopped")
 
             wp.renderer_observer = wp.renderProcessTerminated.connect(renderer_terminated)
             if hasattr(wp, "fullScreenRequested"):
@@ -2745,6 +2780,8 @@ def build(win, host, initial_url=None, restore_urls=()):
             changed = bool(state.get("loading")) != on
             state["loading"] = on
             if on:
+                if state.get("native_address") == "renderer_stopped":
+                    show_native(pid, None)
                 state.update(progress=0, background_loading=False, renderer_crashed=False)
             if extension_tabs is not None and changed and not state.get("private"):
                 extension_tabs.updated(st["views"][pid].page(), pid,
@@ -3552,25 +3589,37 @@ def build(win, host, initial_url=None, restore_urls=()):
             session_visits.clear()
 
         # ---- downloads: written to IGA's private folder while you choose where they go
+        def discard_download(entry):
+            try:
+                os.remove(os.path.join(entry["folder"], entry["file"]))
+            except OSError:
+                pass
+            try:
+                os.rmdir(entry["folder"])
+            except OSError:
+                pass
+
         def settle(entry):
             what = download_next(entry["state"], entry.get("target"), entry.get("moved"))
             src = os.path.join(entry["folder"], entry["file"])
             try:
-                if what == "move" and os.path.exists(src):
-                    shutil.move(src, entry["target"])
-                    entry["moved"] = True
-                    win.say(f"Saved {entry['target']}")
-                elif what == "delete" and os.path.exists(src):
-                    os.remove(src)
+                if what == "move":
+                    target = save_download_file(src, entry["target"], entry["name"])
+                    entry.update(target=target, name=os.path.basename(target), moved=True)
+                    discard_download(entry)
+                    win.say(f"Saved {target}")
+                elif what == "delete":
+                    discard_download(entry)
                     entry["moved"] = True
             except OSError as exc:
-                entry["state"] = "failed"
+                entry["target"] = None
+                if not os.path.isfile(src):
+                    entry["state"] = "failed"
+                    discard_download(entry)
                 message(f"{entry['name']} could not be saved: {exc}")
 
         def choose_target(entry, where):
-            name = safe_name(entry["name"], where)
-            entry["target"] = os.path.join(where, name)
-            entry["name"] = name
+            entry["target"] = where
             settle(entry)
 
         def ask_download(entry):
@@ -3584,7 +3633,11 @@ def build(win, host, initial_url=None, restore_urls=()):
             def pressed(bid, *_):
                 close_panel()
                 if bid == "save":
-                    os.makedirs(home_dl, exist_ok=True)
+                    try:
+                        os.makedirs(home_dl, exist_ok=True)
+                    except OSError as exc:
+                        message(f"The Downloads folder could not be opened: {exc}")
+                        return
                     choose_target(entry, home_dl)
                 elif bid == "choose":
                     browse(entry, home_dl if os.path.isdir(home_dl) else os.path.expanduser("~"))
@@ -3633,13 +3686,20 @@ def build(win, host, initial_url=None, restore_urls=()):
                 suggested = req.downloadFileName()
             except Exception:
                 suggested = ""
-            name = safe_name(suggested, staging)
-            entry = {"name": name, "file": name, "folder": staging, "got": 0, "total": 0, "state": "going", "req": req}
             try:
-                req.setDownloadDirectory(staging)
+                os.makedirs(staging, exist_ok=True)
+                incoming = mkdtemp(prefix="download-", dir=staging)
+            except OSError as exc:
+                message(f"The download could not start: {exc}")
+                return
+            name = safe_name(suggested, incoming)
+            entry = {"name": name, "file": name, "folder": incoming, "staging": staging,
+                     "got": 0, "total": 0, "state": "going", "req": req}
+            try:
+                req.setDownloadDirectory(incoming)
                 req.setDownloadFileName(name)
-                req.accept()
             except Exception as exc:
+                discard_download(entry)
                 message(f"The download could not start: {exc}")
                 return
             st["downloads"].append(entry)
@@ -3660,6 +3720,14 @@ def build(win, host, initial_url=None, restore_urls=()):
             for sig in ("receivedBytesChanged", "stateChanged", "isFinishedChanged"):
                 if hasattr(req, sig):
                     getattr(req, sig).connect(update)
+            try:
+                req.accept()
+            except Exception as exc:
+                st["downloads"].remove(entry)
+                discard_download(entry)
+                download_progress()
+                message(f"The download could not start: {exc}")
+                return
             ask_download(entry)
         profile.downloadRequested.connect(download)
 

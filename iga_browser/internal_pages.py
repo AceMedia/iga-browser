@@ -27,6 +27,32 @@ def marker(address):
     return "data:text/html,%3Ctitle%3EIGA%3C%2Ftitle%3E#" + address
 
 
+def renderer_recovery(reload_page):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
+
+    page = QWidget()
+    page.setObjectName("igaInternalBody")
+    page.setAccessibleName("Page stopped")
+    layout = QVBoxLayout(page)
+    layout.setContentsMargins(24, 24, 24, 24)
+    layout.setSpacing(12)
+    title = QLabel("Page stopped")
+    font = title.font()
+    font.setBold(True)
+    font.setPointSize(20)
+    title.setFont(font)
+    layout.addWidget(title)
+    message = QLabel("Reload this tab to try opening the page again.")
+    message.setWordWrap(True)
+    layout.addWidget(message)
+    retry = QPushButton("Reload page")
+    retry.clicked.connect(reload_page)
+    layout.addWidget(retry, alignment=Qt.AlignmentFlag.AlignLeft)
+    layout.addStretch()
+    return page
+
+
 def create(address, window, browser):
     import platform
 

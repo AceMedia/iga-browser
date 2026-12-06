@@ -1,9 +1,43 @@
+import importlib.util
+import subprocess
+import sys
 import unittest
+from errno import EXDEV
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from iga_browser import browser, passwords, terminal, tor_browser
 
 
 class BrowserTests(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec("PyQt6"), "PyQt6 unavailable")
+    def test_renderer_recovery_reloads_the_same_tab(self):
+        fixture = Path(__file__).with_name("fixtures") / "renderer_recovery.py"
+        result = subprocess.run([sys.executable, str(fixture)], capture_output=True, text=True, timeout=25)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("PASS renderer recovery", result.stdout)
+
+    def test_same_named_downloads_do_not_replace_existing_files(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            destination = root / "destination"
+            destination.mkdir()
+            first, second = root / "first", root / "second"
+            first.write_bytes(b"first payload")
+            second.write_bytes(b"second payload")
+            original = destination / "report.txt"
+            original.write_bytes(b"existing file")
+            saved_first = Path(browser.save_download_file(first, destination, "report.txt."))
+            with patch.object(browser.os, "link", side_effect=OSError(EXDEV, "different device")):
+                saved_second = Path(browser.save_download_file(second, destination, "report.txt"))
+            self.assertEqual(original.read_bytes(), b"existing file")
+            self.assertEqual(saved_first.name, "report (2).txt")
+            self.assertEqual(saved_first.read_bytes(), b"first payload")
+            self.assertEqual(saved_second.name, "report (3).txt")
+            self.assertEqual(saved_second.read_bytes(), b"second payload")
+            self.assertEqual(browser.safe_name("CON.txt", destination), "_CON.txt")
+
     def test_ssh_arguments_retain_host_verification_and_reject_option_injection(self):
         from unittest.mock import patch
 

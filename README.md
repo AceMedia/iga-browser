@@ -106,6 +106,11 @@ on Linux to open one. The Privacy menu also offers a separate private window.
 
 Open the address-bar menu to see active and completed downloads, filter or
 remove history entries, and manage saved passwords. History remains opt-in.
+Downloads with matching filenames receive separate numbered names. A completed
+download stays ready to save if the selected folder is unavailable.
+
+If a page renderer stops, the tab offers **Reload page** and keeps the current
+address.
 The password manager stores passwords in the operating system’s vault and
 lets you add and copy them manually. It needs Windows Credential Manager, macOS
 Keychain or an available Secret Service on Linux.
