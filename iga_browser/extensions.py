@@ -3,8 +3,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from queue import Empty, SimpleQueue
+from tempfile import TemporaryDirectory
+from threading import Thread
+from zipfile import BadZipFile
 
-from . import dialogs
+from . import dialogs, extension_downloads
 
 PROFILE_SETTING = "iga_extension_profile"
 ENABLED_SETTING = "iga_enabled_extensions"
@@ -54,7 +58,9 @@ class Extensions:
         self.tab_host = None
         self.control_dialogs = {}
         self.enabled = set(preferences.value(ENABLED_SETTING, [], type=list))
+        self.downloaded_install = None
         self.manager.loadFinished.connect(self.restore_enabled)
+        self.manager.installFinished.connect(self.finish_downloaded_install)
         self.manager.uninstallFinished.connect(self.forget_uninstalled)
 
     def installed(self):
@@ -86,6 +92,16 @@ class Extensions:
     def forget_uninstalled(self, info):
         if not info.error():
             self.remember(info.id(), False)
+
+    def finish_downloaded_install(self, info):
+        if self.downloaded_install is None:
+            return
+        extension_id, workspace = self.downloaded_install
+        self.downloaded_install = None
+        workspace.cleanup()
+        if not info.error() and info.id() == extension_id:
+            self.manager.setExtensionEnabled(info, True)
+            self.remember(extension_id, True)
 
     def dismiss_controls(self, extension_id):
         from PyQt6.QtCore import QTimer
@@ -150,9 +166,10 @@ class Extensions:
                 and isinstance(details.get("description"), str)}
 
     def show(self, window, open_address):
-        from PyQt6.QtCore import Qt
+        from PyQt6.QtCore import QTimer, Qt
+        from PyQt6.QtWebEngineCore import qWebEngineChromiumVersion
         from PyQt6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QLabel, QListWidget,
-                                     QListWidgetItem, QMenu, QMessageBox, QVBoxLayout)
+                                     QListWidgetItem, QMenu, QMessageBox, QProgressBar, QVBoxLayout)
 
         dialog = QDialog(window)
         dialog.setWindowTitle("Chrome extensions")
@@ -161,6 +178,21 @@ class Extensions:
         scope = QLabel("Enabled extensions apply to regular tabs in this profile.")
         scope.setWordWrap(True)
         layout.addWidget(scope)
+        store_buttons = {}
+        if self.network_apis:
+            store = QDialogButtonBox(parent=dialog)
+            for extension_id, name in extension_downloads.EXTENSIONS.items():
+                store_buttons[extension_id] = store.addButton(
+                    f"Get {name}…", QDialogButtonBox.ButtonRole.ActionRole)
+            layout.addWidget(store)
+        progress = QProgressBar(dialog, minimum=0, maximum=0)
+        progress.setAccessibleName("Extension download progress")
+        progress.hide()
+        status = QLabel(dialog)
+        status.setWordWrap(True)
+        status.hide()
+        layout.addWidget(status)
+        layout.addWidget(progress)
         items = QListWidget(dialog)
         items.setAccessibleName("Installed extensions")
         layout.addWidget(items)
@@ -173,23 +205,32 @@ class Extensions:
         command_menu = QMenu(commands)
         commands.setMenu(command_menu)
         remove = buttons.addButton("Remove", action)
+        for button in [*store_buttons.values(), *buttons.buttons()]:
+            label = "Disable" if button is toggle else button.text()
+            button.setMinimumWidth(button.fontMetrics().horizontalAdvance(label) + 30)
         layout.addWidget(buttons)
         buttons.rejected.connect(dialog.reject)
         pending = False
+        results = SimpleQueue()
+        poll = QTimer(dialog, interval=70)
 
         def selected():
             item = items.currentItem()
             return item.data(Qt.ItemDataRole.UserRole) if item is not None else None
 
         def refresh_controls():
-            info = self.installed().get(selected())
-            install.setEnabled(not pending)
-            toggle.setEnabled(info is not None and not pending)
-            remove.setEnabled(info is not None and not pending)
+            installed = self.installed()
+            info = installed.get(selected())
+            busy = pending or self.downloaded_install is not None
+            for extension_id, button in store_buttons.items():
+                button.setEnabled(not busy and extension_id not in installed)
+            install.setEnabled(not busy)
+            toggle.setEnabled(info is not None and not busy)
+            remove.setEnabled(info is not None and not busy)
             controls.setEnabled(info is not None and info.isEnabled() and not info.actionPopupUrl().isEmpty()
-                                and not pending)
+                                and not busy)
             command_menu.clear()
-            if not pending and self.network_apis:
+            if not busy and self.network_apis:
                 for name, description in self.commands(info).items():
                     item = command_menu.addAction(description)
                     item.triggered.connect(
@@ -215,24 +256,75 @@ class Extensions:
                     items.setCurrentItem(item)
             refresh_controls()
 
-        def install_selected():
+        def install_folder(folder, *, workspace=None, extension_id=None):
             nonlocal pending
-            folder = QFileDialog.getExistingDirectory(dialog, "Choose an unpacked Chrome extension")
-            if not folder:
-                return
             try:
                 name, permissions = read_manifest(folder, network_apis=self.network_apis)
             except (OSError, ValueError) as error:
                 dialogs.warning(dialog, "Could not install extension", str(error))
-                return
+                return False
+            if extension_id is not None:
+                name = extension_downloads.EXTENSIONS[extension_id]
             access = ", ".join(permissions) if permissions else "No additional permissions declared"
-            if dialogs.question(dialog, "Install Chrome extension?",
-                                f"{name}\n\nDeclared permissions\n{access}",
-                                accept="Install extension", decline="Cancel") != QMessageBox.StandardButton.Yes:
-                return
+            action = "Install and enable" if extension_id is not None else "Install extension"
+            if dialogs.question(dialog, "Install Chrome extension?", f"{name}\n\nDeclared permissions\n{access}",
+                                accept=action, decline="Cancel") != QMessageBox.StandardButton.Yes:
+                return False
             pending = True
+            if workspace is not None:
+                self.downloaded_install = (extension_id, workspace)
             refresh_controls()
             self.manager.installExtension(folder)
+            return True
+
+        def install_selected():
+            folder = QFileDialog.getExistingDirectory(dialog, "Choose an unpacked Chrome extension")
+            if folder:
+                install_folder(folder)
+
+        def download_selected(extension_id):
+            nonlocal pending
+            chromium_version = qWebEngineChromiumVersion()
+            status.setText("Downloading " + extension_downloads.EXTENSIONS[extension_id] + "…")
+            status.show()
+            progress.show()
+            pending = True
+            refresh_controls()
+
+            def worker():
+                try:
+                    workspace = TemporaryDirectory(prefix="iga-store-extension-")
+                except OSError as error:
+                    results.put((extension_id, None, str(error)))
+                    return
+                try:
+                    extension_downloads.download(extension_id, chromium_version, Path(workspace.name))
+                except (OSError, ValueError, BadZipFile, ImportError) as error:
+                    workspace.cleanup()
+                    results.put((extension_id, None, str(error)))
+                else:
+                    results.put((extension_id, workspace, None))
+
+            Thread(target=worker, daemon=True).start()
+            poll.start()
+
+        def download_ready():
+            nonlocal pending
+            try:
+                extension_id, workspace, error = results.get_nowait()
+            except Empty:
+                return
+            poll.stop()
+            progress.hide()
+            status.hide()
+            if error:
+                dialogs.warning(dialog, "Could not download extension", error)
+            elif install_folder(workspace.name, workspace=workspace, extension_id=extension_id):
+                return
+            else:
+                workspace.cleanup()
+            pending = False
+            refresh_controls()
 
         def toggle_selected():
             info = self.installed().get(selected())
@@ -265,7 +357,14 @@ class Extensions:
             if info.error():
                 dialogs.warning(dialog, "Chrome extensions", info.error())
             refresh()
+            for row in range(items.count()):
+                if items.item(row).data(Qt.ItemDataRole.UserRole) == info.id():
+                    items.setCurrentRow(row)
+                    break
 
+        for extension_id, button in store_buttons.items():
+            button.clicked.connect(lambda _, key=extension_id: download_selected(key))
+        poll.timeout.connect(download_ready)
         install.clicked.connect(install_selected)
         toggle.clicked.connect(toggle_selected)
         controls.clicked.connect(open_selected)
