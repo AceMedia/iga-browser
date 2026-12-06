@@ -11,28 +11,23 @@ index d3bc20c..3440849 100644
                  renderer/extensions/resource_request_policy_qt.cpp renderer/extensions/resource_request_policy_qt.h
                  renderer/plugins/loadable_plugin_placeholder_qt.cpp renderer/plugins/loadable_plugin_placeholder_qt.h
 diff --git a/src/core/api/qwebenginepage.cpp b/src/core/api/qwebenginepage.cpp
-index 9dfa1db..5a5747d 100644
+index 9dfa1db..798a8e2 100644
 --- a/src/core/api/qwebenginepage.cpp
 +++ b/src/core/api/qwebenginepage.cpp
-@@ -3,6 +3,14 @@
- // Qt-Security score:significant reason:default
- 
- #include "qwebenginepage.h"
-+
-+#include "extensions/buildflags/buildflags.h"
-+
-+#if BUILDFLAG(ENABLE_EXTENSIONS)
-+#include "extensions/extensions_browser_client_qt.h"
-+#include "content/public/browser/web_contents.h"
+@@ -45,6 +45,7 @@
+ #include <QGuiApplication>
+ #include <QAuthenticator>
+ #include <QClipboard>
 +#include <QDynamicPropertyChangeEvent>
-+#endif
- #include "authenticator_request_dialog_controller.h"
- #include "qwebenginepage_p.h"
+ #include <QKeyEvent>
+ #include <QIcon>
  
-@@ -311,6 +319,17 @@ void QWebEnginePagePrivate::focusContainer()
+@@ -309,6 +310,17 @@
+     if (view) {
+         view->focusContainer();
      }
- }
- 
++}
++
 +QObject *QWebEnginePagePrivate::extensionBrowserHost() const
 +{
 +    return q_ptr->property("_igaExtensionBrowserHost").value<QObject *>();
@@ -42,31 +37,20 @@ index 9dfa1db..5a5747d 100644
 +{
 +    const auto id = q_ptr->property("_igaExtensionTabId");
 +    return id.isValid() ? id.toInt() : -1;
-+}
-+
+ }
+ 
  void QWebEnginePagePrivate::unhandledKeyEvent(QKeyEvent *event)
- {
-     if (view) {
-@@ -1542,6 +1561,22 @@ void QWebEnginePage::findText(const QString &subString, FindFlags options, const
+@@ -1542,6 +1554,13 @@
   */
  bool QWebEnginePage::event(QEvent *e)
  {
-+#if BUILDFLAG(ENABLE_EXTENSIONS)
 +    if (e->type() == QEvent::DynamicPropertyChange
 +        && static_cast<QDynamicPropertyChangeEvent *>(e)->propertyName() == "_igaExtensionBrowserEvent") {
 +        const auto payload = property("_igaExtensionBrowserEvent");
 +        Q_D(QWebEnginePage);
-+        if (payload.isValid() && d && d->extensionBrowserHost() && d->extensionTabId() >= 0) {
-+            if (auto *contents = d->adapter->webContents()) {
-+                auto *client = static_cast<extensions::ExtensionsBrowserClientQt *>(
-+                        extensions::ExtensionsBrowserClient::Get());
-+                if (client)
-+                    client->DispatchBrowserHostEvent(contents->GetBrowserContext(),
-+                                                     payload.toString().toStdString());
-+            }
-+        }
++        if (payload.isValid() && d && d->extensionBrowserHost() && d->extensionTabId() >= 0)
++            d->adapter->dispatchExtensionBrowserEvent(payload.toString());
 +    }
-+#endif
      return QObject::event(e);
  }
  
@@ -1485,10 +1469,18 @@ index edb4397..7527a36 100644
      void RequireWebViewModules(ScriptContext *context) const override { }
  };
 diff --git a/src/core/web_contents_adapter.cpp b/src/core/web_contents_adapter.cpp
-index 71e2fad..feda2e4 100644
+index 71e2fad..feaa7f0 100644
 --- a/src/core/web_contents_adapter.cpp
 +++ b/src/core/web_contents_adapter.cpp
-@@ -534,16 +534,9 @@ void WebContentsAdapter::initializeRenderPrefs()
+@@ -93,6 +93,7 @@
+ 
+ #if BUILDFLAG(ENABLE_EXTENSIONS)
+ #include "extensions/extension_web_contents_observer_qt.h"
++#include "extensions/extensions_browser_client_qt.h"
+ #endif
+ 
+ using namespace Qt::StringLiterals;
+@@ -534,16 +535,9 @@
      rendererPrefs->user_agent_override.ua_metadata_override = profile()->userAgentMetadata();
      rendererPrefs->accept_languages = m_profileAdapter->httpAcceptLanguageWithoutQualities().toStdString();
  #if QT_CONFIG(webengine_webrtc)
@@ -1508,6 +1500,27 @@ index 71e2fad..feda2e4 100644
  #endif
      rendererPrefs->can_accept_load_drops = m_adapterClient->webEngineSettings()->testAttribute(QWebEngineSettings::NavigateOnDropEnabled);
  
+@@ -1541,6 +1535,20 @@
+ content::WebContents *WebContentsAdapter::webContents() const
+ {
+     return m_webContents.get();
++}
++
++void WebContentsAdapter::dispatchExtensionBrowserEvent(const QString &payload)
++{
++#if BUILDFLAG(ENABLE_EXTENSIONS)
++    if (!m_webContents)
++        return;
++    auto *client = static_cast<extensions::ExtensionsBrowserClientQt *>(
++            extensions::ExtensionsBrowserClient::Get());
++    if (client)
++        client->DispatchBrowserHostEvent(m_webContents->GetBrowserContext(), payload.toStdString());
++#else
++    Q_UNUSED(payload);
++#endif
+ }
+ 
+ content::WebContents *WebContentsAdapter::guestWebContents() const
 diff --git a/src/core/web_contents_adapter_client.h b/src/core/web_contents_adapter_client.h
 index 0c3e681..993020e 100644
 --- a/src/core/web_contents_adapter_client.h
@@ -1595,3 +1608,15 @@ index 1f816e3..d21e806 100644
      void setWebContentsAdapter(WebContentsAdapter *adapter) { m_adapter = adapter; }
  
      WebContentsAdapter* m_adapter;
+diff --git a/src/core/web_contents_adapter.h b/src/core/web_contents_adapter.h
+index 3a23f1c..d28280f 100644
+--- a/src/core/web_contents_adapter.h
++++ b/src/core/web_contents_adapter.h
+@@ -238,6 +238,7 @@
+     // meant to be used within WebEngineCore only
+     void initialize(content::SiteInstance *site);
+     content::WebContents *webContents() const;
++    void dispatchExtensionBrowserEvent(const QString &payload);
+     content::WebContents *guestWebContents() const;
+     WebContentsAdapterClient *adapterClient();
+     void updateRecommendedState();
