@@ -1842,8 +1842,16 @@ def build(win, host, initial_url=None, restore_urls=()):
                            ("reload", lambda: act("reload_or_stop"))), True)
         right_box = corner((("new", lambda: (open_page(), arrive())), ("bookmark", lambda: bookmark_this()),
                             ("menu", lambda: toggle_menu())), False)
+        extension_toolbar = None
         if caption_tabs:
             buttons["new"].hide()
+            if page.chrome_extensions is not None:
+                from .extension_toolbar import ExtensionToolbar
+
+                extension_toolbar = ExtensionToolbar(win, page.chrome_extensions,
+                                                     lambda url: page.open_external(url),
+                                                     CHROME_CONTROL_SIZE, right_box)
+                right_box.layout().insertWidget(1, extension_toolbar)
         rl = QHBoxLayout(row)                    # row_geometry(): inset, buttons, strip, buttons, inset
         inset = 0 if caption_tabs else ROW_INSET
         rl.setContentsMargins(inset, 0, inset, int(caption_tabs))
@@ -2027,6 +2035,9 @@ def build(win, host, initial_url=None, restore_urls=()):
                 return
             cur = pages.index(pages.current)
             width = max(0, page.width())                   # row_layout takes the insets off itself
+            if extension_toolbar is not None:
+                capacity = max(1, (width - 4 * CHROME_CONTROL_SIZE[0] - 240) // CHROME_CONTROL_SIZE[0])
+                extension_toolbar.show_scope(not info().get("private"), capacity)
             if caption_tabs:
                 progress.setGeometry(0, row.height() - 1, row.width(), 1)
                 progress.raise_()
@@ -2520,6 +2531,10 @@ def build(win, host, initial_url=None, restore_urls=()):
 
         class BrowserPage(QWebEnginePage):
             def acceptNavigationRequest(self, url, navigation_type, is_main_frame):
+                if url.scheme().casefold() == "nordvpn" and info(self.iga_page_id).get("extension_authorization"):
+                    # The extension consumes the HTTPS callback in tabs.onUpdated.
+                    # The page's desktop-app fallback has no role in this flow.
+                    return False
                 if url.scheme() == "data" and any(
                     url == QUrl(internal_pages.marker(address)) for address in ("iga:about", "iga:settings")
                 ):
@@ -2583,7 +2598,13 @@ def build(win, host, initial_url=None, restore_urls=()):
                     menu.popup(view.mapToGlobal(position))
 
                 view.customContextMenuRequested.connect(show_context_menu)
-            wp.newWindowRequested.connect(lambda request: open_requested_window(request, private))
+            def new_window_requested(request):
+                if (info(pid).get("extension_authorization")
+                        and request.requestedUrl().scheme().casefold() == "nordvpn"):
+                    return
+                open_requested_window(request, private)
+
+            wp.newWindowRequested.connect(new_window_requested)
             view.setPage(wp)
             deny_permissions(wp, QWebEnginePage)
             view.titleChanged.connect(lambda *_: title_refresh.start(0))
@@ -2683,7 +2704,8 @@ def build(win, host, initial_url=None, restore_urls=()):
                 if i.get("own") == "internal":
                     i["own"] = None
                 i["was_own"], i["own"] = i.get("own") or i.get("was_own"), None
-                i["session_url"] = external_address(url.toString())
+                if not i.get("extension_authorization"):
+                    i["session_url"] = external_address(url.toString())
             else:
                 if i.get("own") == "internal":
                     i.update(own=None, shown=START)
@@ -2733,7 +2755,9 @@ def build(win, host, initial_url=None, restore_urls=()):
                 site = diagnostics.provider(view.url().toString())
                 if site is not None:
                     recorder.record("page", provider=site, state="loaded", domain=0, code=0)
-            if ok and view is not None and not (info(pid).get("own") or info(pid).get("private")):
+            if ok and view is not None and not any(
+                info(pid).get(key) for key in ("own", "private", "extension_authorization")
+            ):
                 visit_url = view.url().toString()
                 if google_verification_terms(visit_url) is not None:
                     relayout()
@@ -3083,7 +3107,8 @@ def build(win, host, initial_url=None, restore_urls=()):
             if extension_tabs is not None and not closed.get("private"):
                 extension_tabs.send_event(view.page(), "tabs.onRemoved", pid,
                                           {"windowId": extension_tabs.window_id, "isWindowClosing": False})
-            address = external_address(view.url().toString()) if not (closed.get("own") or closed.get("private")) else None
+            address = (external_address(view.url().toString())
+                       if not any(closed.get(key) for key in ("own", "private", "extension_authorization")) else None)
             if address:
                 st["last_closed_page"] = address
             holder = st["holders"].pop(pid, None)
@@ -3785,7 +3810,7 @@ def build(win, host, initial_url=None, restore_urls=()):
         page.open_external = lambda address, on_load=None, release_note=False: open_page(
             url=address, on_load=on_load, release_note=release_note)
         if page.chrome_extensions is not None and caption_tabs:
-            from .extension_tabs import ExtensionTabs, exposed_url
+            from .extension_tabs import AUTH_WORKER_PROPERTY, ExtensionTabs, exposed_url
 
             def regular_tabs():
                 rows = []
@@ -3799,10 +3824,14 @@ def build(win, host, initial_url=None, restore_urls=()):
                                  "pinned": False, "status": "loading" if st["info"][pid].get("loading") else "complete"})
                 return rows
 
-            def extension_open(url, activate):
+            def extension_open(url, activate, authorization=None):
                 pid = open_page(blank=True, activate=activate)
                 if pid is not None:
-                    st["views"][pid].setUrl(url)
+                    view = st["views"][pid]
+                    if authorization:
+                        info(pid)["extension_authorization"] = authorization
+                        view.page().setProperty(AUTH_WORKER_PROPERTY, authorization)
+                    view.setUrl(url)
                 return pid
 
             def extension_select(pid, activate, url):

@@ -66,6 +66,7 @@ function Invoke-Fixture([string[]] $FixtureArguments, [string] $Log) {
 $fixture = Join-Path $browserSource 'tests/fixtures/native_extension_network.py'
 $checks = @(
     @{ Name = 'extension-install-and-restart'; Arguments = @((Join-Path $browserSource 'tests/fixtures/native_extensions_smoke.py')) },
+    @{ Name = 'extension-sign-in-callback'; Arguments = @((Join-Path $browserSource 'tests/fixtures/native_extension_auth.py')) },
     @{ Name = 'manifest-v3-request-rules'; Arguments = @($fixture, 'dnr') },
     @{ Name = 'ublock-origin-lite'; Arguments = @($fixture, 'dnr', $uBlockPath) },
     @{ Name = 'authenticated-profile-proxy'; Arguments = @($fixture, 'proxy') }

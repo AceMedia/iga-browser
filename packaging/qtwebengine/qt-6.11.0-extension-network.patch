@@ -10,50 +10,6 @@ index d3bc20c..3440849 100644
                  renderer/extensions/extensions_renderer_client_qt.cpp renderer/extensions/extensions_renderer_client_qt.h
                  renderer/extensions/resource_request_policy_qt.cpp renderer/extensions/resource_request_policy_qt.h
                  renderer/plugins/loadable_plugin_placeholder_qt.cpp renderer/plugins/loadable_plugin_placeholder_qt.h
-diff --git a/src/core/api/qwebenginepage.cpp b/src/core/api/qwebenginepage.cpp
-index 9dfa1db..798a8e2 100644
---- a/src/core/api/qwebenginepage.cpp
-+++ b/src/core/api/qwebenginepage.cpp
-@@ -45,6 +45,7 @@
- #include <QGuiApplication>
- #include <QAuthenticator>
- #include <QClipboard>
-+#include <QDynamicPropertyChangeEvent>
- #include <QKeyEvent>
- #include <QIcon>
- 
-@@ -309,6 +310,17 @@
-     if (view) {
-         view->focusContainer();
-     }
-+}
-+
-+QObject *QWebEnginePagePrivate::extensionBrowserHost() const
-+{
-+    return q_ptr->property("_igaExtensionBrowserHost").value<QObject *>();
-+}
-+
-+int QWebEnginePagePrivate::extensionTabId() const
-+{
-+    const auto id = q_ptr->property("_igaExtensionTabId");
-+    return id.isValid() ? id.toInt() : -1;
- }
- 
- void QWebEnginePagePrivate::unhandledKeyEvent(QKeyEvent *event)
-@@ -1542,6 +1554,13 @@
-  */
- bool QWebEnginePage::event(QEvent *e)
- {
-+    if (e->type() == QEvent::DynamicPropertyChange
-+        && static_cast<QDynamicPropertyChangeEvent *>(e)->propertyName() == "_igaExtensionBrowserEvent") {
-+        const auto payload = property("_igaExtensionBrowserEvent");
-+        Q_D(QWebEnginePage);
-+        if (payload.isValid() && d && d->extensionBrowserHost() && d->extensionTabId() >= 0)
-+            d->adapter->dispatchExtensionBrowserEvent(payload.toString());
-+    }
-     return QObject::event(e);
- }
- 
 diff --git a/src/core/api/qwebenginepage_p.h b/src/core/api/qwebenginepage_p.h
 index 917b8aa..12f401f 100644
 --- a/src/core/api/qwebenginepage_p.h
@@ -1639,59 +1595,6 @@ index edb4397..7527a36 100644
      void EnableCustomElementAllowlist() const override { }
      void RequireWebViewModules(ScriptContext *context) const override { }
  };
-diff --git a/src/core/web_contents_adapter.cpp b/src/core/web_contents_adapter.cpp
-index 71e2fad..feaa7f0 100644
---- a/src/core/web_contents_adapter.cpp
-+++ b/src/core/web_contents_adapter.cpp
-@@ -93,6 +93,7 @@
- 
- #if BUILDFLAG(ENABLE_EXTENSIONS)
- #include "extensions/extension_web_contents_observer_qt.h"
-+#include "extensions/extensions_browser_client_qt.h"
- #endif
- 
- using namespace Qt::StringLiterals;
-@@ -534,16 +535,9 @@
-     rendererPrefs->user_agent_override.ua_metadata_override = profile()->userAgentMetadata();
-     rendererPrefs->accept_languages = m_profileAdapter->httpAcceptLanguageWithoutQualities().toStdString();
- #if QT_CONFIG(webengine_webrtc)
--    base::CommandLine* commandLine = base::CommandLine::ForCurrentProcess();
--    if (commandLine->HasSwitch(switches::kForceWebRtcIPHandlingPolicy))
--        rendererPrefs->webrtc_ip_handling_policy =
--                blink::ToWebRTCIPHandlingPolicy(commandLine->GetSwitchValueASCII(switches::kForceWebRtcIPHandlingPolicy));
--    else
--        rendererPrefs->webrtc_ip_handling_policy =
--                m_adapterClient->webEngineSettings()->testAttribute(
--                        QWebEngineSettings::WebRTCPublicInterfacesOnly)
--                ? blink::mojom::WebRtcIpHandlingPolicy::kDefaultPublicInterfaceOnly
--                : blink::mojom::WebRtcIpHandlingPolicy::kDefault;
-+    rendererPrefs->webrtc_ip_handling_policy = profile()->webRtcIpHandlingPolicy(
-+            m_adapterClient->webEngineSettings()->testAttribute(
-+                    QWebEngineSettings::WebRTCPublicInterfacesOnly));
- #endif
-     rendererPrefs->can_accept_load_drops = m_adapterClient->webEngineSettings()->testAttribute(QWebEngineSettings::NavigateOnDropEnabled);
- 
-@@ -1541,6 +1535,20 @@
- content::WebContents *WebContentsAdapter::webContents() const
- {
-     return m_webContents.get();
-+}
-+
-+void WebContentsAdapter::dispatchExtensionBrowserEvent(const QString &payload)
-+{
-+#if BUILDFLAG(ENABLE_EXTENSIONS)
-+    if (!m_webContents)
-+        return;
-+    auto *client = static_cast<extensions::ExtensionsBrowserClientQt *>(
-+            extensions::ExtensionsBrowserClient::Get());
-+    if (client)
-+        client->DispatchBrowserHostEvent(m_webContents->GetBrowserContext(), payload.toStdString());
-+#else
-+    Q_UNUSED(payload);
-+#endif
- }
- 
- content::WebContents *WebContentsAdapter::guestWebContents() const
 diff --git a/src/core/web_contents_adapter_client.h b/src/core/web_contents_adapter_client.h
 index 0c3e681..993020e 100644
 --- a/src/core/web_contents_adapter_client.h
@@ -1842,15 +1745,165 @@ index 8552dfe..70d32e8 100644
 -    return m_delegate->isVisible();
 +    return m_delegate && m_delegate->isVisible();
  }
+diff --git a/src/core/api/qwebenginepage.cpp b/src/core/api/qwebenginepage.cpp
+index 9dfa1db..6cf9819 100644
+--- a/src/core/api/qwebenginepage.cpp
++++ b/src/core/api/qwebenginepage.cpp
+@@ -45,6 +45,7 @@
+ #include <QGuiApplication>
+ #include <QAuthenticator>
+ #include <QClipboard>
++#include <QDynamicPropertyChangeEvent>
+ #include <QKeyEvent>
+ #include <QIcon>
+ 
+@@ -311,6 +312,17 @@ void QWebEnginePagePrivate::focusContainer()
+     }
+ }
+ 
++QObject *QWebEnginePagePrivate::extensionBrowserHost() const
++{
++    return q_ptr->property("_igaExtensionBrowserHost").value<QObject *>();
++}
++
++int QWebEnginePagePrivate::extensionTabId() const
++{
++    const auto id = q_ptr->property("_igaExtensionTabId");
++    return id.isValid() ? id.toInt() : -1;
++}
++
+ void QWebEnginePagePrivate::unhandledKeyEvent(QKeyEvent *event)
+ {
+     if (view) {
+@@ -1542,6 +1554,19 @@ void QWebEnginePage::findText(const QString &subString, FindFlags options, const
+  */
+ bool QWebEnginePage::event(QEvent *e)
+ {
++    if (e->type() == QEvent::DynamicPropertyChange
++        && static_cast<QDynamicPropertyChangeEvent *>(e)->propertyName() == "_igaExtensionAuthWorker") {
++        Q_D(QWebEnginePage);
++        if (d && d->extensionBrowserHost() && d->extensionTabId() >= 0)
++            d->adapter->keepExtensionAuthWorker(property("_igaExtensionAuthWorker").toString());
++    }
++    if (e->type() == QEvent::DynamicPropertyChange
++        && static_cast<QDynamicPropertyChangeEvent *>(e)->propertyName() == "_igaExtensionBrowserEvent") {
++        const auto payload = property("_igaExtensionBrowserEvent");
++        Q_D(QWebEnginePage);
++        if (payload.isValid() && d && d->extensionBrowserHost() && d->extensionTabId() >= 0)
++            d->adapter->dispatchExtensionBrowserEvent(payload.toString());
++    }
+     return QObject::event(e);
+ }
+ 
+diff --git a/src/core/web_contents_adapter.cpp b/src/core/web_contents_adapter.cpp
+index 05c3632..a25858a 100644
+--- a/src/core/web_contents_adapter.cpp
++++ b/src/core/web_contents_adapter.cpp
+@@ -93,6 +93,9 @@
+ 
+ #if BUILDFLAG(ENABLE_EXTENSIONS)
+ #include "extensions/extension_web_contents_observer_qt.h"
++#include "extensions/extensions_browser_client_qt.h"
++#include "extensions/browser/process_manager.h"
++#include "extensions/browser/service_worker/service_worker_keepalive.h"
+ #endif
+ 
+ using namespace Qt::StringLiterals;
+@@ -540,16 +543,9 @@ void WebContentsAdapter::initializeRenderPrefs()
+     rendererPrefs->user_agent_override.ua_metadata_override = profile()->userAgentMetadata();
+     rendererPrefs->accept_languages = m_profileAdapter->httpAcceptLanguageWithoutQualities().toStdString();
+ #if QT_CONFIG(webengine_webrtc)
+-    base::CommandLine* commandLine = base::CommandLine::ForCurrentProcess();
+-    if (commandLine->HasSwitch(switches::kForceWebRtcIPHandlingPolicy))
+-        rendererPrefs->webrtc_ip_handling_policy =
+-                blink::ToWebRTCIPHandlingPolicy(commandLine->GetSwitchValueASCII(switches::kForceWebRtcIPHandlingPolicy));
+-    else
+-        rendererPrefs->webrtc_ip_handling_policy =
+-                m_adapterClient->webEngineSettings()->testAttribute(
+-                        QWebEngineSettings::WebRTCPublicInterfacesOnly)
+-                ? blink::mojom::WebRtcIpHandlingPolicy::kDefaultPublicInterfaceOnly
+-                : blink::mojom::WebRtcIpHandlingPolicy::kDefault;
++    rendererPrefs->webrtc_ip_handling_policy = profile()->webRtcIpHandlingPolicy(
++            m_adapterClient->webEngineSettings()->testAttribute(
++                    QWebEngineSettings::WebRTCPublicInterfacesOnly));
+ #endif
+     rendererPrefs->can_accept_load_drops = m_adapterClient->webEngineSettings()->testAttribute(QWebEngineSettings::NavigateOnDropEnabled);
+ 
+@@ -1549,6 +1545,43 @@ content::WebContents *WebContentsAdapter::webContents() const
+     return m_webContents.get();
+ }
+ 
++void WebContentsAdapter::dispatchExtensionBrowserEvent(const QString &payload)
++{
++#if BUILDFLAG(ENABLE_EXTENSIONS)
++    if (!m_webContents)
++        return;
++    auto *client = static_cast<extensions::ExtensionsBrowserClientQt *>(
++            extensions::ExtensionsBrowserClient::Get());
++    if (client)
++        client->DispatchBrowserHostEvent(m_webContents->GetBrowserContext(), payload.toStdString());
++#else
++    Q_UNUSED(payload);
++#endif
++}
++
++void WebContentsAdapter::keepExtensionAuthWorker(const QString &extensionId)
++{
++#if BUILDFLAG(ENABLE_EXTENSIONS)
++    m_extensionAuthKeepalive.reset();
++    if (extensionId.isEmpty() || !m_profileAdapter)
++        return;
++    auto *context = m_profileAdapter->profile();
++    if (context->IsOffTheRecord())
++        return;
++    auto *manager = extensions::ProcessManager::Get(context);
++    if (!manager)
++        return;
++    const auto workers = manager->GetServiceWorkersForExtension(extensionId.toStdString());
++    if (!workers.empty()) {
++        m_extensionAuthKeepalive = std::make_unique<extensions::ServiceWorkerKeepalive>(
++                context, workers.front(), content::ServiceWorkerExternalRequestTimeoutType::kDefault,
++                extensions::Activity::PROCESS_MANAGER, "Qt extension browser sign-in");
++    }
++#else
++    Q_UNUSED(extensionId);
++#endif
++}
++
+ content::WebContents *WebContentsAdapter::guestWebContents() const
+ {
+     std::vector<content::WebContents *> innerWebContents = m_webContents->GetInnerWebContents();
 diff --git a/src/core/web_contents_adapter.h b/src/core/web_contents_adapter.h
-index 3a23f1c..d28280f 100644
+index 3a23f1c..0315cdd 100644
 --- a/src/core/web_contents_adapter.h
 +++ b/src/core/web_contents_adapter.h
-@@ -238,6 +238,7 @@
+@@ -66,6 +66,10 @@ class QWebChannel;
+ class QWebEngineUrlRequestInterceptor;
+ QT_END_NAMESPACE
+ 
++namespace extensions {
++class ServiceWorkerKeepalive;
++}
++
+ namespace QtWebEngineCore {
+ 
+ class DevToolsFrontendQt;
+@@ -238,6 +242,8 @@ public:
      // meant to be used within WebEngineCore only
      void initialize(content::SiteInstance *site);
      content::WebContents *webContents() const;
 +    void dispatchExtensionBrowserEvent(const QString &payload);
++    void keepExtensionAuthWorker(const QString &extensionId);
      content::WebContents *guestWebContents() const;
      WebContentsAdapterClient *adapterClient();
      void updateRecommendedState();
+@@ -263,6 +269,9 @@ private:
+     void initializeRenderPrefs();
+ 
+     ProfileAdapter *m_profileAdapter;
++#if QT_CONFIG(webengine_extensions)
++    std::unique_ptr<extensions::ServiceWorkerKeepalive> m_extensionAuthKeepalive;
++#endif
+     std::unique_ptr<content::WebContents> m_webContents;
+     std::unique_ptr<WebContentsDelegateQt> m_webContentsDelegate;
+     std::unique_ptr<WebEnginePageHost> m_pageHost;

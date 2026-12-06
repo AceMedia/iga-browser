@@ -7,17 +7,24 @@ from itertools import count
 from PyQt6.QtCore import QEvent, QObject, QTimer, QUrl, pyqtSlot
 
 from .extension_context_menus import ExtensionContextMenus
+from .extension_downloads import NORDVPN_ID
 from .extension_notifications import ExtensionNotifications
 
 
 HOST_PROPERTY = "_igaExtensionBrowserHost"
 TAB_ID_PROPERTY = "_igaExtensionTabId"
 EVENT_PROPERTY = "_igaExtensionBrowserEvent"
+AUTH_WORKER_PROPERTY = "_igaExtensionAuthWorker"
 _window_ids = count(1)
 
 
 def exposed_url(url):
     return url.toString() if url.scheme() in ("http", "https", "chrome-extension") else "about:blank"
+
+
+def is_nord_account(url):
+    return (url.scheme() == "https" and url.port() in (-1, 443) and not url.userInfo()
+            and url.host().lower() in ("nordaccount.com", "auth.nordaccount.com"))
 
 
 class ExtensionTabs(QObject):
@@ -181,7 +188,8 @@ class ExtensionTabs(QObject):
             if options.get("windowId", self.window_id) not in (self.window_id, -2):
                 raise ValueError("The requested window is unavailable.")
             url = self.safe_url(options.get("url", "about:blank"), extension)
-            tab_id = self.open_tab(url, options.get("active", True))
+            authorization = extension if extension == NORDVPN_ID and is_nord_account(url) else None
+            tab_id = self.open_tab(url, options.get("active", True), authorization=authorization)
             if tab_id is None:
                 raise ValueError("IGA could not open another tab.")
             if options.get("active", True):

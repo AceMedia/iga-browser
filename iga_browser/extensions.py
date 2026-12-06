@@ -51,7 +51,13 @@ def read_manifest(folder, *, network_apis=False):
 
 class Extensions:
     def __init__(self, profile, preferences):
+        from PyQt6.QtCore import QObject, pyqtSignal
+
+        class Changes(QObject):
+            changed = pyqtSignal()
+
         self.profile = profile
+        self.changes = Changes(profile)
         self.manager = profile.extensionManager()
         self.network_apis = self.manager.property(NETWORK_API_PROPERTY) == 1
         self.preferences = preferences
@@ -62,6 +68,9 @@ class Extensions:
         self.manager.loadFinished.connect(self.restore_enabled)
         self.manager.installFinished.connect(self.finish_downloaded_install)
         self.manager.uninstallFinished.connect(self.forget_uninstalled)
+        for signal in (self.manager.loadFinished, self.manager.installFinished,
+                       self.manager.unloadFinished, self.manager.uninstallFinished):
+            signal.connect(lambda _info: self.changes.changed.emit())
 
     def installed(self):
         return {info.id(): info for info in self.manager.extensions()
@@ -80,6 +89,7 @@ class Extensions:
         info = self.installed().get(key)
         if info is not None and not info.isEnabled():
             self.manager.setExtensionEnabled(info, True)
+            self.changes.changed.emit()
 
     def remember(self, key, enabled):
         if enabled:
@@ -88,6 +98,7 @@ class Extensions:
             self.enabled.discard(key)
         self.preferences.setValue(ENABLED_SETTING, sorted(self.enabled))
         self.preferences.sync()
+        self.changes.changed.emit()
 
     def forget_uninstalled(self, info):
         if not info.error():
@@ -110,20 +121,51 @@ class Extensions:
         if dialog is not None:
             QTimer.singleShot(0, dialog.close)
 
-    def open_controls(self, window, info, open_address):
+    def settings_url(self, info):
+        from PyQt6.QtCore import QUrl
+
+        try:
+            manifest = load_manifest(info.path())
+        except (OSError, ValueError):
+            return QUrl()
+        options = manifest.get("options_ui")
+        path = options.get("page") if isinstance(options, dict) else None
+        path = path or manifest.get("options_page")
+        if not isinstance(path, str):
+            return QUrl()
+        relative = QUrl(path, QUrl.ParsingMode.StrictMode)
+        if not relative.isValid() or not relative.isRelative() or relative.path().startswith("/"):
+            return QUrl()
+        url = QUrl(f"chrome-extension://{info.id()}/").resolved(relative)
+        return url if url.host() == info.id() else QUrl()
+
+    def set_enabled(self, info, enabled):
+        self.manager.setExtensionEnabled(info, enabled)
+        if not enabled:
+            self.dismiss_controls(info.id())
+            if options := self.control_dialogs.get((info.id(), "options")):
+                options.close()
+        self.remember(info.id(), enabled)
+
+    def open_controls(self, window, info, open_address, *, anchor=None, show_options=False):
         from PyQt6.QtWebEngineCore import QWebEnginePage
         from PyQt6.QtWebEngineWidgets import QWebEngineView
-        from PyQt6.QtCore import QTimer, Qt
-        from PyQt6.QtWidgets import QDialog, QVBoxLayout
+        from PyQt6.QtCore import QPoint, QTimer, Qt
+        from PyQt6.QtGui import QPalette
+        from PyQt6.QtWidgets import QDialog, QHBoxLayout, QLabel, QToolButton, QVBoxLayout
         from .browser import deny_permissions
 
-        popup = info.actionPopupUrl()
+        popup = self.settings_url(info) if show_options else info.actionPopupUrl()
         extension_id = info.id()
-        if popup.scheme() != "chrome-extension" or popup.host() != extension_id:
+        if not info.isEnabled() or popup.scheme() != "chrome-extension" or popup.host() != extension_id:
             return
-        if current := self.control_dialogs.get(extension_id):
-            current.raise_()
-            current.activateWindow()
+        key = (extension_id, "options") if show_options else extension_id
+        if current := self.control_dialogs.get(key):
+            if anchor is not None:
+                current.close()
+            else:
+                current.raise_()
+                current.activateWindow()
             return
 
         class ControlsPage(QWebEnginePage):
@@ -137,19 +179,55 @@ class Extensions:
 
         dialog = QDialog(window)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.setObjectName("igaExtensionPanel")
         dialog.setWindowTitle(info.name())
-        dialog.resize(440, 520)
-        self.control_dialogs[extension_id] = dialog
-        dialog.destroyed.connect(lambda: self.control_dialogs.pop(extension_id, None))
+        dialog.resize(*((730, 590) if show_options else (440, 530)))
+        if anchor is not None:
+            dialog.setWindowFlags(Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint)
+        self.control_dialogs[key] = dialog
+        dialog.destroyed.connect(lambda: self.control_dialogs.pop(key, None))
         layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(1, 1, 1, 1)
+        layout.setSpacing(0)
+        title = QHBoxLayout()
+        title.setContentsMargins(10, 4, 4, 4)
+        caption = QLabel(info.name(), dialog)
+        caption.setTextFormat(Qt.TextFormat.PlainText)
+        caption.setObjectName("igaExtensionPanelTitle")
+        title.addWidget(caption, 1)
+        close = QToolButton(dialog)
+        close.setObjectName("igaExtensionClose")
+        close.setText("×")
+        close.setAccessibleName("Close extension controls")
+        close.clicked.connect(dialog.close)
+        title.addWidget(close)
+        layout.addLayout(title)
         view = QWebEngineView(dialog)
         page = ControlsPage(self.profile, view)
+        page.setBackgroundColor(window.palette().color(QPalette.ColorRole.Window))
         if self.tab_host is not None:
             self.tab_host.bind(page)
         deny_permissions(page, QWebEnginePage)
         view.setPage(page)
         layout.addWidget(view)
         view.setUrl(popup)
+        if anchor is not None:
+            screen = anchor.screen().availableGeometry()
+            bottom = anchor.mapToGlobal(QPoint(anchor.width(), anchor.height()))
+
+            def place_popup():
+                left = min(max(bottom.x() - dialog.width(), screen.left()), screen.right() - dialog.width() + 1)
+                top = min(bottom.y(), screen.bottom() - dialog.height() + 1)
+                dialog.move(left, max(top, screen.top()))
+
+            def fit_width(size):
+                width = min(int(size.width()) + 2, 620, screen.width())
+                if width > dialog.width():
+                    dialog.resize(width, dialog.height())
+                    place_popup()
+
+            page.contentsSizeChanged.connect(fit_width)
+            place_popup()
         dialog.show()
 
     def commands(self, info):
@@ -165,7 +243,7 @@ class Extensions:
                 if not name.startswith("_") and isinstance(details, dict)
                 and isinstance(details.get("description"), str)}
 
-    def show(self, window, open_address):
+    def show(self, window, open_address, *, selection=None):
         from PyQt6.QtCore import QTimer, Qt
         from PyQt6.QtWebEngineCore import qWebEngineChromiumVersion
         from PyQt6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QLabel, QListWidget,
@@ -201,6 +279,7 @@ class Extensions:
         install = buttons.addButton("Install unpacked…", action)
         toggle = buttons.addButton("Enable", action)
         controls = buttons.addButton("Open controls", action)
+        options = buttons.addButton("Extension options", action)
         commands = buttons.addButton("Commands", action)
         command_menu = QMenu(commands)
         commands.setMenu(command_menu)
@@ -229,6 +308,8 @@ class Extensions:
             remove.setEnabled(info is not None and not busy)
             controls.setEnabled(info is not None and info.isEnabled() and not info.actionPopupUrl().isEmpty()
                                 and not busy)
+            options.setEnabled(info is not None and info.isEnabled() and not busy
+                               and not self.settings_url(info).isEmpty())
             command_menu.clear()
             if not busy and self.network_apis:
                 for name, description in self.commands(info).items():
@@ -246,7 +327,7 @@ class Extensions:
                 dialogs.warning(dialog, "Extension command unavailable", "Select a regular tab and try again.")
 
         def refresh():
-            current = selected()
+            current = selected() or selection
             items.clear()
             for key, info in sorted(self.installed().items(), key=lambda entry: entry[1].name().casefold()):
                 state = "Enabled" if info.isEnabled() else "Disabled"
@@ -330,8 +411,7 @@ class Extensions:
             info = self.installed().get(selected())
             if info is not None:
                 enabled = not info.isEnabled()
-                self.manager.setExtensionEnabled(info, enabled)
-                self.remember(info.id(), enabled)
+                self.set_enabled(info, enabled)
                 refresh()
 
         def remove_selected():
@@ -345,11 +425,11 @@ class Extensions:
                 refresh_controls()
                 self.manager.uninstallExtension(info)
 
-        def open_selected():
+        def open_selected(show_options=False):
             info = self.installed().get(selected())
             if info is not None and info.isEnabled():
                 dialog.accept()
-                self.open_controls(window, info, open_address)
+                self.open_controls(window, info, open_address, show_options=show_options)
 
         def changed(info):
             nonlocal pending
@@ -367,7 +447,8 @@ class Extensions:
         poll.timeout.connect(download_ready)
         install.clicked.connect(install_selected)
         toggle.clicked.connect(toggle_selected)
-        controls.clicked.connect(open_selected)
+        controls.clicked.connect(lambda: open_selected())
+        options.clicked.connect(lambda: open_selected(show_options=True))
         remove.clicked.connect(remove_selected)
         items.currentItemChanged.connect(lambda *_: refresh_controls())
         self.manager.installFinished.connect(changed)

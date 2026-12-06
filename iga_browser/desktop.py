@@ -415,6 +415,16 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             QTabBar#igaCaptionTabs::tab:selected, QTabBar#igaAddressTabs::tab:selected { background: $panel; }
             QTabBar#igaCaptionTabs::tab:hover { color: $accent; }
             QToolButton#igaMediaButton { background: transparent; border: none; padding: 0; }
+            QToolButton#igaExtensionButton {
+                color: $text; background: $bg; border: none; border-left: 1px solid $border; border-radius: 0;
+            }
+            QToolButton#igaExtensionButton:hover, QToolButton#igaExtensionButton:focus {
+                color: $accent; background: $panel;
+            }
+            QDialog#igaExtensionPanel { background: $bg; border: 1px solid $border; }
+            QLabel#igaExtensionPanelTitle { background: $bg; color: $text; font-weight: bold; }
+            QToolButton#igaExtensionClose { background: $panel; color: $text; border: 1px solid $border; padding: 1px 5px; }
+            QToolButton#igaExtensionClose:hover { color: $accent; border-color: $accent; }
             QToolButton#igaMediaButton:hover, QToolButton#igaMediaButton:focus { background: $border; }
             QToolButton#igaTabClose { background: rgba(128, 128, 128, 32); color: $muted; border: none; border-radius: 4px; }
             QToolButton#igaTabClose:hover { background: #d84550; color: #ffffff; }
