@@ -2850,3 +2850,68 @@ index 8f003b5..17e5874 100644
    }
  
    auto* rules_monitor_service =
+diff --git a/extensions/browser/api/web_request/web_request_api.cc b/extensions/browser/api/web_request/web_request_api.cc
+index cf3a483..35caa20 100644
+--- a/extensions/browser/api/web_request/web_request_api.cc
++++ b/extensions/browser/api/web_request/web_request_api.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "extensions/browser/api/web_request/web_request_api.h"
+ 
++#include "extensions/browser/api/web_request/web_request_event_router_factory.h"
++
+ #include <stddef.h>
+ 
+ #include <algorithm>
+@@ -346,8 +348,12 @@ void WebRequestAPI::Shutdown() {
+   extensions::ExtensionRegistry::Get(browser_context_)->RemoveObserver(this);
+   // TODO(crbug.com/40264286): Remove this once WebRequestEventRouter
+   // implements `KeyedService::Shutdown` correctly.
+-  WebRequestEventRouter::Get(browser_context_)
+-      ->OnBrowserContextShutdown(browser_context_);
++  // Avoid creating a keyed service after its shutdown phase.
++  auto* router = WebRequestEventRouterFactory::GetExistingForBrowserContext(
++      browser_context_);
++  if (router) {
++    router->OnBrowserContextShutdown(browser_context_);
++  }
+ }
+ 
+ static base::LazyInstance<
+diff --git a/extensions/browser/api/web_request/web_request_event_router_factory.cc b/extensions/browser/api/web_request/web_request_event_router_factory.cc
+index c7bc46d..982a5c2 100644
+--- a/extensions/browser/api/web_request/web_request_event_router_factory.cc
++++ b/extensions/browser/api/web_request/web_request_event_router_factory.cc
+@@ -25,6 +25,19 @@ WebRequestEventRouter* WebRequestEventRouterFactory::GetForBrowserContext(
+       GetInstance()->GetServiceForBrowserContext(context, true));
+ }
+ 
++// static
++WebRequestEventRouter*
++WebRequestEventRouterFactory::GetExistingForBrowserContext(
++    BrowserContext* context) {
++  auto* factory = GetInstance();
++  auto* original_context = factory->GetBrowserContextToUse(context);
++  if (!original_context || !factory->IsServiceCreated(original_context)) {
++    return nullptr;
++  }
++  return static_cast<WebRequestEventRouter*>(
++      factory->GetServiceForBrowserContext(context, /*create=*/false));
++}
++
+ // static
+ WebRequestEventRouterFactory* WebRequestEventRouterFactory::GetInstance() {
+   return base::Singleton<WebRequestEventRouterFactory>::get();
+diff --git a/extensions/browser/api/web_request/web_request_event_router_factory.h b/extensions/browser/api/web_request/web_request_event_router_factory.h
+index 686b5e8..a25b2f8 100644
+--- a/extensions/browser/api/web_request/web_request_event_router_factory.h
++++ b/extensions/browser/api/web_request/web_request_event_router_factory.h
+@@ -24,6 +24,8 @@ class WebRequestEventRouterFactory : public BrowserContextKeyedServiceFactory {
+ 
+   static WebRequestEventRouter* GetForBrowserContext(
+       content::BrowserContext* context);
++  static WebRequestEventRouter* GetExistingForBrowserContext(
++      content::BrowserContext* context);
+   static WebRequestEventRouterFactory* GetInstance();
+ 
+  private:

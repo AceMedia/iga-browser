@@ -2596,15 +2596,18 @@ def build(win, host, initial_url=None, restore_urls=()):
             if hasattr(wp, "loadingChanged"):
                 wp.loadingChanged.connect(lambda li: failed(pid, li))
             recorder = getattr(win, "diagnostics", None)
-            if recorder is not None and not private:
-                wp.renderProcessTerminated.connect(
-                    lambda status, code: recorder.record("renderer", status=status.value, exit_code=code))
+
+            def renderer_terminated(status, code):
+                if recorder is not None and not private:
+                    recorder.record("renderer", status=status.value, exit_code=code)
+                if pid in st["info"]:
+                    info(pid).update(renderer_crashed=True)
+
+            wp.renderer_observer = wp.renderProcessTerminated.connect(renderer_terminated)
             if hasattr(wp, "fullScreenRequested"):
                 wp.fullScreenRequested.connect(page_fullscreen)
             st["views"][pid] = view
             st["info"][pid] = {"private": private}
-            wp.renderProcessTerminated.connect(lambda *_: info(pid).update(renderer_crashed=True)
-                                               if pid in st["info"] else None)
             holder = QWidget()
             hv = QVBoxLayout(holder)
             hv.setContentsMargins(0, 0, 0, 0)
@@ -3097,7 +3100,9 @@ def build(win, host, initial_url=None, restore_urls=()):
                 inspector = view.page().devToolsPage()
                 if inspector is not None and inspector.parent() is not None:
                     inspector.parent().close()
-            view.page().deleteLater()            # the page goes first: Qt WebEngine warns if a profile outlives it
+            engine_page = view.page()
+            QObject.disconnect(engine_page.renderer_observer)
+            engine_page.deleteLater()            # release the page before its profile
             view.deleteLater()
             if holder is not None:
                 holder.deleteLater()
@@ -3739,6 +3744,11 @@ def build(win, host, initial_url=None, restore_urls=()):
                 clear_data()
 
         def shutdown_engine():
+            if caption_tabs:
+                media_timer.stop()
+                meter_timer.stop()
+            for browser_view in st["views"].values():
+                QObject.disconnect(browser_view.page().renderer_observer)
             for dock in tuple(st.get("devtools_docks", {}).values()):
                 dock.dispose()
             QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)

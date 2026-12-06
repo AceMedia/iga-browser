@@ -191,7 +191,8 @@ def ready(app, window):
                     assert "error" in command("tabs.get", [login["id"]])
                 except Exception as error:
                     errors.append(repr(error))
-                finish()
+                # Close the window on its own event after completing the extension command.
+                QTimer.singleShot(0, finish)
 
             check_redirect()
 

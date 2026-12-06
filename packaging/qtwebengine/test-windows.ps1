@@ -55,18 +55,25 @@ if ($runtimeVersion -ne $QtVersion) {
 }
 Install-IgaQtWebEngine -Build $buildPath -Runtime $runtime -QtVersion $QtVersion -Configuration $QtConfiguration
 
+function Invoke-Fixture([string[]] $FixtureArguments, [string] $Log) {
+    # Windows PowerShell can treat Qt warnings on stderr as script errors.
+    $ErrorActionPreference = 'Continue'
+    & $python @FixtureArguments 2>&1 | ForEach-Object { [string] $_ } |
+        Out-File -LiteralPath $Log -Encoding utf8
+    return $LASTEXITCODE
+}
+
 $fixture = Join-Path $browserSource 'tests/fixtures/native_extension_network.py'
 $checks = @(
-    @{ Name = 'manifest-v3-request-rules'; Arguments = @('dnr') },
-    @{ Name = 'ublock-origin-lite'; Arguments = @('dnr', $uBlockPath) },
-    @{ Name = 'authenticated-profile-proxy'; Arguments = @('proxy') }
+    @{ Name = 'extension-install-and-restart'; Arguments = @((Join-Path $browserSource 'tests/fixtures/native_extensions_smoke.py')) },
+    @{ Name = 'manifest-v3-request-rules'; Arguments = @($fixture, 'dnr') },
+    @{ Name = 'ublock-origin-lite'; Arguments = @($fixture, 'dnr', $uBlockPath) },
+    @{ Name = 'authenticated-profile-proxy'; Arguments = @($fixture, 'proxy') }
 )
 $failed = @()
 foreach ($check in $checks) {
     $log = Join-Path $resultsPath ($check.Name + '.log')
-    $probeArgs = $check.Arguments
-    & $python $fixture @probeArgs 2>&1 | Out-File -LiteralPath $log -Encoding utf8
-    if ($LASTEXITCODE -ne 0) {
+    if ((Invoke-Fixture $check.Arguments $log) -ne 0) {
         $failed += $check.Name
         Write-Output "FAIL $($check.Name) ($log)"
     } else {
@@ -79,9 +86,8 @@ if ($failed.Count) {
 if ($NordVPNPackage) {
     $preflight = Join-Path $browserSource 'tests/fixtures/native_nordvpn_preflight.py'
     $log = Join-Path $resultsPath 'nordvpn-sign-in-entry.log'
-    & $python $preflight (Resolve-Path -LiteralPath $NordVPNPackage).Path 2>&1 |
-        Out-File -LiteralPath $log -Encoding utf8
-    if ($LASTEXITCODE -ne 0) {
+    $arguments = @($preflight, (Resolve-Path -LiteralPath $NordVPNPackage).Path)
+    if ((Invoke-Fixture $arguments $log) -ne 0) {
         throw "NordVPN could not open the vendor sign-in page in IGA. See $log"
     }
     Write-Output "PASS NordVPN sign-in entry ($log)"
