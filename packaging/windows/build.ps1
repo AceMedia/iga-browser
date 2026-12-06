@@ -1,4 +1,18 @@
+param(
+    [string] $QtWebEngineBuild,
+    [string] $QtVersion,
+    [ValidateSet('Release', 'RelWithDebInfo')] [string] $QtConfiguration = 'RelWithDebInfo',
+    [string] $InnoCompiler = "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe"
+)
+
 $ErrorActionPreference = "Stop"
+if ([bool]$QtWebEngineBuild -ne [bool]$QtVersion) {
+    throw 'Specify both the patched Qt WebEngine build directory and its Qt version.'
+}
+if (!(Test-Path -LiteralPath $InnoCompiler -PathType Leaf)) {
+    throw 'Install Inno Setup 6.6 or later, or pass the path to ISCC.exe.'
+}
+$iscc = (Resolve-Path -LiteralPath $InnoCompiler).Path
 function Assert-Command([string]$Name) {
     if ($LASTEXITCODE -ne 0) { throw "$Name exited with code $LASTEXITCODE" }
 }
@@ -20,9 +34,22 @@ Invoke-WebRequest -Uri "https://www.python.org/ftp/python/$version/python-$versi
 Expand-Archive -Path $archive -DestinationPath $runtime -Force
 $wheel = Get-ChildItem "$dist/*.whl" | Select-Object -First 1
 if (!$wheel) { throw "Build the IGA wheel first." }
-python -m pip install --only-binary=:all: --target "$runtime/packages" $wheel.FullName
+$runtimeDependencies = @($wheel.FullName)
+if ($QtWebEngineBuild) {
+    $runtimeDependencies += @("PyQt6-Qt6==$QtVersion", "PyQt6-WebEngine-Qt6==$QtVersion")
+}
+python -m pip install --only-binary=:all: --target "$runtime/packages" @runtimeDependencies
 Assert-Command "Bundled Python dependencies"
 @("python$minor.zip", ".", "packages") | Set-Content -Encoding ascii "$runtime/python$minor._pth"
+if ($QtWebEngineBuild) {
+    $engineSource = Join-Path $root 'packaging/qtwebengine'
+    . (Join-Path $engineSource 'windows-runtime.ps1')
+    Install-IgaQtWebEngine -Build $QtWebEngineBuild -Runtime $runtime -QtVersion $QtVersion -Configuration $QtConfiguration
+    $engineNotes = New-Item -ItemType Directory -Path (Join-Path $runtime 'qtwebengine-source') -Force
+    Copy-Item -LiteralPath (Join-Path $engineSource 'README.md') -Destination $engineNotes.FullName
+    Get-ChildItem -LiteralPath $engineSource -Filter '*.patch' -File |
+        Copy-Item -Destination $engineNotes.FullName
+}
 Copy-Item "$root/launcher.py" "$runtime/launcher.py"
 Copy-Item "$root/LICENSE" "$payload/LICENSE.txt"
 Copy-Item "$root/THIRD_PARTY_NOTICES.md" "$payload/THIRD_PARTY_NOTICES.md"
@@ -41,7 +68,5 @@ $cmd = Join-Path $root "build/iga-launcher-build.cmd"
 cmd.exe /d /c $cmd
 Assert-Command "Windows launcher build"
 
-$iscc = "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe"
-if (!(Test-Path $iscc)) { throw "Install Inno Setup 6.6 or later before building." }
 & $iscc "/DIGAversion=$releaseVersion" "/DIGANumericVersion=$appVersion" "/DPayload=$payload" "/O$dist" "$PSScriptRoot/IGA.iss"
 Assert-Command "Inno Setup"

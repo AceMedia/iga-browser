@@ -7,4 +7,23 @@ Read the [Development guide](https://github.com/AceMedia/iga-browser/wiki/Develo
 - For an installer change, verify a fresh install, an in-place upgrade from the previous release and a normal uninstall using disposable profiles.
 - Include focused reproduction steps and screenshots where they help. Remove personal browsing data before publishing anything.
 
+## Native extension network checks
+
+Use the Python environment from the candidate IGA build. These checks use separate
+Qt profiles and loopback servers. They exit nonzero when the requested engine
+feature is missing.
+
+```text
+python tests/fixtures/native_extension_network.py dnr
+python tests/fixtures/native_extension_network.py dnr path/to/unpacked/uBlock-Origin-Lite
+python tests/fixtures/native_extension_network.py proxy
+```
+
+The ruleset checks require the ad script to be blocked in the regular profile
+while the extension is enabled and to load in the private profile and after
+disabling the extension. The proxy check exercises a profile-scoped PAC setting
+and a real authentication challenge with fixture credentials. Check the vendor
+extension's sign-in and connection flow separately before claiming NordVPN
+compatibility.
+
 By submitting a contribution, you agree to license it under the repository’s [MIT licence](LICENSE). Include the applicable licence and attribution for third-party material you add.

@@ -1298,6 +1298,8 @@ def build(win, host, initial_url=None, restore_urls=()):
     page.refresh_bookmark_bar = lambda: None
     page.agent_is_private = lambda: False
     page.set_reduce_motion = lambda _enabled: None
+    page.chrome_extensions = None
+    page.extension_window_closed = lambda: None
 
     def start():
         try:
@@ -1317,16 +1319,25 @@ def build(win, host, initial_url=None, restore_urls=()):
         QWebEngineProfile, QWebEnginePage = core.QWebEngineProfile, core.QWebEnginePage
         QWebEngineSettings = core.QWebEngineSettings
         caption_tabs = bool(getattr(win, "uses_caption_tabs", False))
+        extension_tabs = None
 
         host.lock_profile(QApplication.instance())
         _private_folder(folder)
         _private_folder(pending)
         startup_prefs = prefs()
+        extension_settings = getattr(win, "chrome_extension_settings", None)
         if use_disk_profile(startup_prefs):
-            _private_folder(browser_profile)
-            profile = QWebEngineProfile("aiov2-iga", page)
-            profile.setPersistentStoragePath(browser_profile)
-            profile.setCachePath(os.path.join(browser_profile, "cache"))
+            if extension_settings is not None and hasattr(QWebEngineProfile, "extensionManager"):
+                from .extensions import Extensions, profile_name
+
+                # Qt initializes extension services against the named profile's default storage.
+                profile = QWebEngineProfile(profile_name(folder), page)
+                page.chrome_extensions = Extensions(profile, extension_settings)
+            else:
+                _private_folder(browser_profile)
+                profile = QWebEngineProfile("aiov2-iga", page)
+                profile.setPersistentStoragePath(browser_profile)
+                profile.setCachePath(os.path.join(browser_profile, "cache"))
             profile.setHttpCacheMaximumSize(DISK_CACHE_BYTES)
         else:
             profile = QWebEngineProfile(page)
@@ -2560,6 +2571,18 @@ def build(win, host, initial_url=None, restore_urls=()):
             view.setProperty("typing_zone", True)        # the app's letter shortcuts leave a web page alone
             wp = BrowserPage(private_profile() if private else profile, view)
             wp.iga_page_id = pid
+            if extension_tabs is not None and not private:
+                extension_tabs.bind(wp, pid)
+            if extension_tabs is not None and not private and page.chrome_extensions.network_apis:
+                view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+
+                def show_context_menu(position):
+                    menu = view.createStandardContextMenu()
+                    extension_tabs.append_context_menu(menu, pid)
+                    menu.aboutToHide.connect(menu.deleteLater)
+                    menu.popup(view.mapToGlobal(position))
+
+                view.customContextMenuRequested.connect(show_context_menu)
             wp.newWindowRequested.connect(lambda request: open_requested_window(request, private))
             view.setPage(wp)
             deny_permissions(wp, QWebEnginePage)
@@ -2573,15 +2596,18 @@ def build(win, host, initial_url=None, restore_urls=()):
             if hasattr(wp, "loadingChanged"):
                 wp.loadingChanged.connect(lambda li: failed(pid, li))
             recorder = getattr(win, "diagnostics", None)
-            if recorder is not None and not private:
-                wp.renderProcessTerminated.connect(
-                    lambda status, code: recorder.record("renderer", status=status.value, exit_code=code))
+
+            def renderer_terminated(status, code):
+                if recorder is not None and not private:
+                    recorder.record("renderer", status=status.value, exit_code=code)
+                if pid in st["info"]:
+                    info(pid).update(renderer_crashed=True)
+
+            wp.renderer_observer = wp.renderProcessTerminated.connect(renderer_terminated)
             if hasattr(wp, "fullScreenRequested"):
                 wp.fullScreenRequested.connect(page_fullscreen)
             st["views"][pid] = view
             st["info"][pid] = {"private": private}
-            wp.renderProcessTerminated.connect(lambda *_: info(pid).update(renderer_crashed=True)
-                                               if pid in st["info"] else None)
             holder = QWidget()
             hv = QVBoxLayout(holder)
             hv.setContentsMargins(0, 0, 0, 0)
@@ -2663,6 +2689,8 @@ def build(win, host, initial_url=None, restore_urls=()):
                     i.update(own=None, shown=START)
                 if not i.get("own") and i.get("was_own"):      # Back to one of the app's own pages
                     i["own"] = i["was_own"]
+            if extension_tabs is not None and not i.get("private"):
+                extension_tabs.updated(st["views"][pid].page(), pid, {"url": exposed_url(url)})
             page.session_changed.emit()
             relayout()
 
@@ -2686,9 +2714,13 @@ def build(win, host, initial_url=None, restore_urls=()):
             if pid not in st["views"]:
                 return
             state = info(pid)
+            changed = bool(state.get("loading")) != on
             state["loading"] = on
             if on:
                 state.update(progress=0, background_loading=False, renderer_crashed=False)
+            if extension_tabs is not None and changed and not state.get("private"):
+                extension_tabs.updated(st["views"][pid].page(), pid,
+                                       {"status": "loading" if on else "complete"})
             if pid == pages.current:
                 refresh_progress()
                 refresh_buttons()
@@ -2862,7 +2894,8 @@ def build(win, host, initial_url=None, restore_urls=()):
         page.open_devtools = open_devtools
         page.place_devtools = place_devtools
 
-        def open_page(blank=False, url=None, on_load=None, release_note=False, private=False):
+        def open_page(blank=False, url=None, on_load=None, release_note=False, private=False,
+                      activate=True):
             previous = pages.current
             pid, why = pages.open(extra=release_note)
             if pid is None:
@@ -2877,7 +2910,7 @@ def build(win, host, initial_url=None, restore_urls=()):
             make_view(pid, private)
             if release_note:
                 st["info"][pid]["release_note"] = True
-            choose(pid)
+            choose(pid if activate or previous is None else previous)
             page.caption_details_changed.emit()
             if url:
                 if on_load is not None:
@@ -2992,6 +3025,9 @@ def build(win, host, initial_url=None, restore_urls=()):
             pages.select(pid)
             st["previous_active"] = pid
             engine_page = current().page()
+            if extension_tabs is not None and previous != pid and not info(pid).get("private"):
+                extension_tabs.send_event(engine_page, "tabs.onActivated",
+                                          {"tabId": pid, "windowId": extension_tabs.window_id})
             if caption_tabs and engine_page.lifecycleState() == QWebEnginePage.LifecycleState.Frozen:
                 engine_page.setLifecycleState(QWebEnginePage.LifecycleState.Active)
             refresh_bookmark_bar()
@@ -3044,6 +3080,9 @@ def build(win, host, initial_url=None, restore_urls=()):
             fresh = pages.close(pid)
             view = st["views"].pop(pid)
             closed = st["info"].pop(pid, {})
+            if extension_tabs is not None and not closed.get("private"):
+                extension_tabs.send_event(view.page(), "tabs.onRemoved", pid,
+                                          {"windowId": extension_tabs.window_id, "isWindowClosing": False})
             address = external_address(view.url().toString()) if not (closed.get("own") or closed.get("private")) else None
             if address:
                 st["last_closed_page"] = address
@@ -3061,7 +3100,9 @@ def build(win, host, initial_url=None, restore_urls=()):
                 inspector = view.page().devToolsPage()
                 if inspector is not None and inspector.parent() is not None:
                     inspector.parent().close()
-            view.page().deleteLater()            # the page goes first: Qt WebEngine warns if a profile outlives it
+            engine_page = view.page()
+            QObject.disconnect(engine_page.renderer_observer)
+            engine_page.deleteLater()            # release the page before its profile
             view.deleteLater()
             if holder is not None:
                 holder.deleteLater()
@@ -3703,6 +3744,11 @@ def build(win, host, initial_url=None, restore_urls=()):
                 clear_data()
 
         def shutdown_engine():
+            if caption_tabs:
+                media_timer.stop()
+                meter_timer.stop()
+            for browser_view in st["views"].values():
+                QObject.disconnect(browser_view.page().renderer_observer)
             for dock in tuple(st.get("devtools_docks", {}).values()):
                 dock.dispose()
             QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
@@ -3738,6 +3784,51 @@ def build(win, host, initial_url=None, restore_urls=()):
         st["ready"] = True
         page.open_external = lambda address, on_load=None, release_note=False: open_page(
             url=address, on_load=on_load, release_note=release_note)
+        if page.chrome_extensions is not None and caption_tabs:
+            from .extension_tabs import ExtensionTabs, exposed_url
+
+            def regular_tabs():
+                rows = []
+                for pid in pages.order:
+                    if st["info"][pid].get("private"):
+                        continue
+                    view = st["views"][pid]
+                    address = exposed_url(view.url())
+                    rows.append({"id": pid, "index": len(rows), "url": address, "title": view.title(),
+                                 "active": pid == pages.current, "highlighted": pid == pages.current,
+                                 "pinned": False, "status": "loading" if st["info"][pid].get("loading") else "complete"})
+                return rows
+
+            def extension_open(url, activate):
+                pid = open_page(blank=True, activate=activate)
+                if pid is not None:
+                    st["views"][pid].setUrl(url)
+                return pid
+
+            def extension_select(pid, activate, url):
+                if url is not None:
+                    st["views"][pid].setUrl(url)
+                if activate:
+                    choose(pid)
+
+            def extension_event_page():
+                first = next((pid for pid in pages.order if not st["info"][pid].get("private")), None)
+                return st["views"][first].page() if first is not None else None
+
+            def extension_reload(pid, bypass_cache):
+                action = (QWebEnginePage.WebAction.ReloadAndBypassCache if bypass_cache
+                          else QWebEnginePage.WebAction.Reload)
+                st["views"][pid].page().triggerAction(action)
+
+            extension_tabs = ExtensionTabs(
+                win, page, regular_tabs, extension_event_page, extension_open, extension_select, close_page,
+                extension_reload,
+                lambda extension_id: any(item.id() == extension_id and item.isEnabled()
+                                         for item in page.chrome_extensions.manager.extensions()),
+                page.chrome_extensions.dismiss_controls,
+            )
+            page.chrome_extensions.tab_host = extension_tabs
+            page.extension_window_closed = extension_tabs.window_closed
         if initial_url:
             page.open_external(initial_url)
         restored = sum(page.open_external(url) is not None for url in restore_urls)

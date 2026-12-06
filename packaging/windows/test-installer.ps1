@@ -1,4 +1,13 @@
+param(
+    [string] $ExpectedQtVersion,
+    [string] $ExpectedWebEngineSha256
+)
+
 $ErrorActionPreference = "Stop"
+if ([bool]$ExpectedQtVersion -ne [bool]$ExpectedWebEngineSha256 -or
+    ($ExpectedWebEngineSha256 -and $ExpectedWebEngineSha256 -notmatch '^[0-9a-f]{64}$')) {
+    throw 'Supply both the tested Qt version and the SHA-256 of the tested Qt6WebEngineCore.dll.'
+}
 $destination = Join-Path $env:RUNNER_TEMP "IGA Installer Smoke"
 function Run-Checked($Program, $Arguments) {
     $process = Start-Process -FilePath $Program -ArgumentList $Arguments -Wait -PassThru
@@ -134,6 +143,17 @@ updates.start_install(folder, ("v" + sys.argv[5], digest, setup.stat().st_size),
     Run-Checked "$destination/IGA.exe" "--smoke-test"
     $runtime = Get-ActiveRuntime
     if ($runtime -eq $previousRuntime) { throw "The upgrade overwrote the active runtime." }
+    if ($ExpectedQtVersion) {
+        $installedQtVersion = & "$runtime/python.exe" -c 'from PyQt6.QtCore import qVersion; print(qVersion())'
+        if ($LASTEXITCODE -ne 0 -or $installedQtVersion -ne $ExpectedQtVersion) {
+            throw "The updated runtime did not load Qt $ExpectedQtVersion."
+        }
+        $installedEngine = Join-Path $runtime 'packages/PyQt6/Qt6/bin/Qt6WebEngineCore.dll'
+        if ((Get-FileHash -LiteralPath $installedEngine -Algorithm SHA256).Hash -ne $ExpectedWebEngineSha256) {
+            throw 'The updated runtime differs from the Qt WebEngine used for the vendor checks.'
+        }
+        Write-Output "Verified the tested Qt $ExpectedQtVersion engine after the in-place upgrade."
+    }
     $verifyPreferences = @'
 import sys
 from pathlib import Path
