@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
-from . import agent, browser, chrome, diagnostics, dialogs, extensions, onboarding, passwords, pixelicon, single_instance, terminal, tor_browser, tour, updates, wsl
+from . import agent, browser, chrome, diagnostics, dialogs, extensions, onboarding, passwords, pixelicon, restart, single_instance, terminal, tor_browser, tour, updates, wsl
 
 
 def process_has_visible_window(pid):
@@ -64,6 +64,9 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
         print("Usage: iga-browser [http-or-https-address]", file=sys.stderr)
         return 2
 
+    previous_process = restart.previous_process()
+    reopen_extensions = os.environ.pop(restart.EXTENSIONS_ENV, "") == "1"
+    previous_exited = not previous_process or restart.wait_for_exit(previous_process)
     browser.prepare_app()
     app = QApplication([sys.argv[0]])
     app.setOrganizationName("AceMedia")
@@ -74,6 +77,9 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
     for name in ("BricolageGrotesque.ttf", "PressStart2P-Regular.ttf"):
         QFontDatabase.addApplicationFont(str(fonts / name))
     app.setFont(QFont("Bricolage Grotesque", 11))
+    if not previous_exited:
+        dialogs.warning(None, "Restart IGA", "IGA is still closing. Open it again after the existing window has closed.")
+        return 1
     if folder is None:
         folder = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
     folder = Path(folder)
@@ -139,15 +145,41 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             return 0
 
     terminal_cleanup = terminal.CleanupTracker()
+    extension_restart = None
+
+    def apply_extension_restart():
+        enabled = extension_restart
+        key = extensions.PROFILE_SETTING
+        previous = preferences.value(key) if preferences.contains(key) else None
+        preferences.setValue(key, enabled)
+        preferences.sync()
+        try:
+            if preferences.status() != QSettings.Status.NoError:
+                raise OSError("Could not save the extension profile setting")
+            if window.update_ready():
+                if window.apply_update_on_close(relaunch_requested=True, open_extensions=enabled):
+                    return True
+            else:
+                restart.launch(open_extensions=enabled)
+                return True
+        except OSError:
+            dialogs.warning(window, "Restart IGA", "IGA could not restart. Your extension profile setting was kept.")
+        if previous is None:
+            preferences.remove(key)
+        else:
+            preferences.setValue(key, previous)
+        preferences.sync()
+        return False
 
     class Window(QMainWindow):
         def closeEvent(self, event):
-            if any(pane.connected for _title, pane in terminal_tabs) and dialogs.question(
+            if extension_restart is None and any(pane.connected for _title, pane in terminal_tabs) and dialogs.question(
                 self, "Close terminal sessions?", "Closing IGA will close active terminal sessions."
             ) != QMessageBox.StandardButton.Yes:
                 event.ignore()
                 return
-            if not self.apply_update_on_close():
+            can_close = self.apply_update_on_close() if extension_restart is None else apply_extension_restart()
+            if not can_close:
                 event.ignore()
                 return
             for _title, pane in terminal_tabs:
@@ -512,9 +544,10 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
         tor_watch.timeout.connect(check_tor)
         tor_watch.start(1000)
 
-    reopening_update = not private_mode and os.environ.get("IGA_UPDATE_RESTART_TAG") == updates.CURRENT
+    reopening_automatically = (not private_mode
+                               and (previous_process or os.environ.get("IGA_UPDATE_RESTART_TAG") == updates.CURRENT))
     saved_urls = restore_urls()[:browser.DESKTOP_PAGES - int(bool(address))]
-    if saved_urls and not reopening_update:
+    if saved_urls and not reopening_automatically:
         count = len(saved_urls)
         noun = "tab" if count == 1 else "tabs"
         reopen_answer = dialogs.question(
@@ -721,26 +754,48 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             elif not browser.use_disk_profile(window.settings):
                 dialogs.information(window, "Chrome extensions",
                                     "Chrome extensions require a regular profile that keeps site data.")
-            else:
+            elif not view.session_ready():
+                window.say("IGA is still starting. Open Manage extensions in a moment.")
+            elif extensions_mode.isChecked():
                 dialogs.information(window, "Chrome extensions",
-                                    "Enable the extension profile and restart IGA to load compatible extensions.")
+                                    "This IGA build could not open the extension profile.")
+            else:
+                change_extension_mode(True)
 
         extensions_mode = addons.addAction("Use extension profile")
         extensions_mode.setCheckable(True)
         extensions_mode.setChecked(preferences.value(extensions.PROFILE_SETTING, False, type=bool))
 
         def change_extension_mode(enabled):
-            if enabled and dialogs.question(
-                window, "Use an extension profile?",
-                "After restarting, regular tabs will use a profile with separate site logins and data. "
-                "Your existing browsing profile is available by turning this setting off and restarting again.",
-                accept="Use extension profile", decline="Cancel",
-            ) != QMessageBox.StandardButton.Yes:
-                extensions_mode.setChecked(False)
+            nonlocal extension_restart
+            previous = preferences.value(extensions.PROFILE_SETTING, False, type=bool)
+            extensions_mode.setChecked(previous)
+            if enabled == previous:
                 return
-            preferences.setValue(extensions.PROFILE_SETTING, enabled)
-            preferences.sync()
-            window.say("Restart IGA to switch browsing profiles.")
+            if enabled and not browser.use_disk_profile(window.settings):
+                dialogs.information(window, "Chrome extensions",
+                                    "Turn on Keep site logins and data in Settings before using an extension profile.")
+                return
+            message = ("Regular tabs will use the extension profile, which keeps its own site logins and data."
+                       if enabled else "Regular tabs will return to your usual profile and its site logins and data.")
+            if preferences.value("restore_tabs", False, type=bool):
+                message += " IGA will reopen your regular web tabs."
+            else:
+                message += " Tabs will close when IGA restarts."
+            if (preferences.value("restore_tabs", False, type=bool)
+                    and (any(private for _icon, private in view.caption_details())
+                         or any(getattr(pane, "is_tor_tab", False) for pane in auxiliary_tabs))):
+                message += " Private and Tor tabs will close."
+            if any(pane.connected for _title, pane in terminal_tabs):
+                message += " Active terminal sessions will close."
+            if dialogs.question(window, "Restart IGA to switch profiles?", message,
+                                accept="Restart now", decline="Cancel") != QMessageBox.StandardButton.Yes:
+                return
+            extension_restart = enabled
+            try:
+                window.close()
+            finally:
+                extension_restart = None
 
         extensions_mode.triggered.connect(change_extension_mode)
         addons.addAction("Manage extensions…", manage_extensions)
@@ -969,6 +1024,14 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
         QTimer.singleShot(0, lambda: chrome.apply_native_frame(window))
     if first_launch and not setup_offered and on_ready is None and not private_mode and address is None:
         QTimer.singleShot(1800, lambda: tour.open_tour(window) if QApplication.activeModalWidget() is None else None)
+    if reopen_extensions and not private_mode:
+        def open_restarted_manager(attempts=30):
+            if view.session_ready():
+                manage_extensions()
+            elif attempts:
+                QTimer.singleShot(100, lambda: open_restarted_manager(attempts - 1))
+
+        QTimer.singleShot(0, open_restarted_manager)
     if on_ready:
         on_ready(app, window)
     result = app.exec()

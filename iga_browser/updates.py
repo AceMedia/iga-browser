@@ -13,13 +13,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.request import Request, urlopen
 
-from . import dialogs
+from . import dialogs, restart as app_restart
 
 RELEASES = "https://github.com/AceMedia/iga-browser/releases"
 FEED = "https://api.github.com/repos/AceMedia/iga-browser/releases?per_page=10"
 WINDOWS_FEED = "https://iga.acemedia.ninja/updates.json"
 TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)(?:-preview\.(\d+))?")
-CURRENT = "v0.1.0-preview.43"
+CURRENT = "v0.1.0-preview.44"
 CHANGELOG = "https://iga.acemedia.ninja/changelog/"
 WINDOWS_SETUP = "IGA-Setup-windows-x64.exe"
 MAX_SETUP_BYTES = 500 * 1024 * 1024
@@ -166,7 +166,7 @@ def update_in_progress(folder):
         return False
 
 
-def start_install(folder, candidate, relaunch):
+def start_install(folder, candidate, relaunch, *, open_extensions=False):
     """Start a helper outside the installed runtime, so setup can replace it after IGA exits."""
     tag, digest, size = candidate
     launcher = Path(sys.executable).resolve().parent.parent / "IGA.exe"
@@ -285,6 +285,9 @@ public static class IgaWindowsPaths {{
 }}
 if ({'$true' if relaunch else '$false'}) {{
     $env:IGA_UPDATE_RESTART_TAG = {quote(tag)}
+    if ({'$true' if open_extensions else '$false'}) {{
+        $env:{app_restart.EXTENSIONS_ENV} = '1'
+    }}
     Start-Process -FilePath $launcher
 }}
 """
@@ -424,7 +427,7 @@ def add_menu(window, menu, preferences, folder, enabled=True):
     restart.setVisible(staged is not None)
     reopen = False
 
-    def apply_on_close():
+    def apply_on_close(*, relaunch_requested=False, open_extensions=False):
         if staged is None:
             return True
         if window.separate_private_window_open():
@@ -435,13 +438,14 @@ def add_menu(window, menu, preferences, folder, enabled=True):
             record("restart_blocked")
             window.say("A Tor tab is still shutting down. Choose Restart to update again in a moment.")
             return False
+        relaunch = reopen or relaunch_requested
         try:
-            start_install(folder, staged, reopen)
+            start_install(folder, staged, relaunch, open_extensions=open_extensions)
             record("setup_started")
         except OSError:
             record("setup_failed")
             dialogs.warning(window, "IGA update", "IGA could not start the update. You can try again from Help.")
-            return not reopen
+            return not relaunch
         return True
 
     def restart_now():
@@ -451,6 +455,7 @@ def add_menu(window, menu, preferences, folder, enabled=True):
         reopen = False
 
     window.apply_update_on_close = apply_on_close
+    window.update_ready = lambda: staged is not None
     restart.triggered.connect(restart_now)
 
     def submit(callback, *args):
