@@ -168,7 +168,8 @@ def ready(app, window):
                 return
             controls_view = popup.findChild(QWebEngineView)
             title = controls_view.title()
-            if title in ("", "Extension controls") or controls_view.url().scheme() != "chrome-extension":
+            if (title in ("", "Extension controls", controls_view.url().toString())
+                    or controls_view.url().scheme() != "chrome-extension"):
                 QTimer.singleShot(50, verify)
                 return
             expected = "initialized" if mode == "install" else "saved-config"

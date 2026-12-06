@@ -67,7 +67,7 @@ def ready(app, window):
                 assert prefs.value("saved_tabs", [], type=list) == [address], "Tab was not saved before closing"
             elif phase == "restore":
                 assert window.caption_tabs.count() == 1
-                assert "Restored 1 regular tab." in (folder / "update-log.txt").read_text()
+                assert "Restored 1 web tab." in (folder / "update-log.txt").read_text()
             elif phase == "lazy":
                 assert window.caption_tabs.count() == 2
                 assert "Loads when selected" in view.caption_status(1)
@@ -105,7 +105,7 @@ else:
     ):
         assert desktop.main([], folder=folder, on_ready=ready) == 0
         prompt.assert_called_once()
-        count = "1 regular tab" if phase == "restore" else "2 regular tabs"
+        count = "1 web tab" if phase == "restore" else "2 web tabs"
         assert f"Reopen {count} " in prompt.call_args.args[2]
 if results and isinstance(results[0], Exception):
     raise results[0]
