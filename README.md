@@ -9,11 +9,11 @@
 
 # IGA Browser
 
-[![Windows preview](https://img.shields.io/github/v/release/AceMedia/iga-browser?include_prereleases&style=flat-square&label=Windows%20preview&color=ff799e&labelColor=20151f)](https://github.com/AceMedia/iga-browser/releases)
+[![Latest preview](https://img.shields.io/github/v/release/AceMedia/iga-browser?include_prereleases&style=flat-square&label=Latest%20preview&color=ff799e&labelColor=20151f)](https://github.com/AceMedia/iga-browser/releases)
 [![Desktop builds](https://github.com/AceMedia/iga-browser/actions/workflows/build.yml/badge.svg)](https://github.com/AceMedia/iga-browser/actions/workflows/build.yml)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-ff799e?style=flat-square&labelColor=20151f)](LICENSE)
 
-**[Download](https://iga.acemedia.ninja/#builds)** · **[Manual](https://github.com/AceMedia/iga-browser/wiki)** · **[Troubleshooting](https://github.com/AceMedia/iga-browser/wiki/Troubleshooting)** · **[Website](https://iga.acemedia.ninja/)**
+**[Download](https://iga.acemedia.ninja/#builds)** · **[Features](https://iga.acemedia.ninja/features/)** · **[Manual](https://github.com/AceMedia/iga-browser/wiki)** · **[Troubleshooting](https://github.com/AceMedia/iga-browser/wiki/Troubleshooting)** · **[Website](https://iga.acemedia.ninja/)**
 
 </div>
 
@@ -22,6 +22,13 @@
 I built IGA so I could open a manual or follow a link on my uConsole while I had AIO running. It grew into a small Chromium browser I could also use on a desktop. It starts on a local page and only opens a website when you ask it to.
 
 ## What you get
+
+Browse the complete [Features](https://iga.acemedia.ninja/features/) page, or jump into a guide.
+
+- [Everyday browsing](https://iga.acemedia.ninja/blog/everyday-browsing-in-iga/)
+- [Python and terminal workspaces](https://iga.acemedia.ninja/blog/python-and-terminal-workspaces/)
+- [Developer tools and diagnostics](https://iga.acemedia.ninja/blog/develop-and-diagnose-in-iga/)
+- [Chrome extension tabs](https://iga.acemedia.ninja/blog/extension-tabs/)
 
 | Feature | How it works |
 | --- | --- |
