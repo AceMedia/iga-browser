@@ -18,6 +18,14 @@ POPUP_CHECK = r"""
 (() => {
     if (document.readyState === "loading") return null;
     const buttons = [...document.querySelectorAll("button, a, [role=button]")];
+    const rejectOptionalData = buttons.find(button =>
+        !button.disabled && button.getClientRects().length &&
+        button.getAttribute("aria-label") === "Reject all except essential data"
+    );
+    if (rejectOptionalData) {
+        rejectOptionalData.click();
+        return "privacy-prompt-dismissed";
+    }
     const signIn = buttons.find(button =>
         !button.disabled && button.getClientRects().length &&
         /^(log\s*in|sign\s*in)(?:\s+to\s+nordvpn)?$/i.test(
@@ -282,7 +290,7 @@ def run(addon, profile, *, live_routing=False):
                 if value == "sign-in-requested":
                     result["sign_in_requested"] = True
                     find_account_tab()
-                elif value:
+                elif value and value != "privacy-prompt-dismissed":
                     finish(value)
                 else:
                     QTimer.singleShot(100, lambda: inspect_popup(view))
