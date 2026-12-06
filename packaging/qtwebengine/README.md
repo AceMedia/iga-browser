@@ -53,8 +53,11 @@ disconnect and the private and Tor routing boundaries.
 
 On Windows, `test-windows.ps1` copies the selected IGA runtime to a fresh
 test directory and overlays the compiled WebEngine DLLs, helper process
-and resources. Build the `WebEngineWidgets`, `WebEngineQuick` and
-`WebEngineQuickDelegatesQml` targets. Use `-QtConfiguration Release` for a
+and resources. Build the `WebEngineWidgets`, `WebEngineQuick`,
+`WebEngineQuickDelegatesQml`, `QtWebEngineProcess`, `qtwebenginequickplugin`
+and `qtwebenginequickdelegatesplugin` targets. Short source and build paths
+help Windows compilers resolve Chromium’s generated includes. Use
+`-QtConfiguration Release` for a
 `Release` build. The scripts default to `RelWithDebInfo`. If the copied
 runtime uses a different Qt patch release, pass `-QtVersion`,
 `-QtWheelDirectory` and `-PipPython` with the matching Windows runtime wheels

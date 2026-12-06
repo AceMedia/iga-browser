@@ -23,6 +23,8 @@ class ChromeExtensionTests(unittest.TestCase):
                                                 "permissions": [permission]}), encoding="utf-8")
                     with self.assertRaisesRegex(ValueError, message):
                         read_manifest(folder)
+                    if version == 3:
+                        self.assertEqual(read_manifest(folder, network_apis=True), ("Example", (permission,)))
 
     @unittest.skipUnless(importlib.util.find_spec("PyQt6"), "Qt is not installed")
     def test_settings_install_uses_regular_tabs_and_persists_the_extension(self):

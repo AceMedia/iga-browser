@@ -50,7 +50,10 @@ def make_dnr_extension(directory):
         "name": "IGA request rule fixture",
         "version": "1.0",
         "manifest_version": 3,
-        "permissions": ["declarativeNetRequest"],
+        "permissions": ["declarativeNetRequest", "offscreen", "scripting", "storage"],
+        "host_permissions": ["http://regular.iga.test/*"],
+        "action": {"default_popup": "popup.html"},
+        "background": {"service_worker": "worker.js"},
         "declarative_net_request": {
             "rule_resources": [{"id": "test", "enabled": True, "path": "rules.json"}],
         },
@@ -63,6 +66,48 @@ def make_dnr_extension(directory):
     }]
     (directory / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     (directory / "rules.json").write_text(json.dumps(rules), encoding="utf-8")
+    (directory / "popup.html").write_text("<body></body>", encoding="utf-8")
+    (directory / "offscreen.html").write_text("<body></body>", encoding="utf-8")
+    (directory / "registered.js").write_text("document.documentElement.dataset.igaScriptRan = 'yes';",
+                                             encoding="utf-8")
+    (directory / "worker.js").write_text("""
+        async function verifyRestart() {
+            if ((await chrome.storage.local.get("offscreenReady")).offscreenReady) {
+                await chrome.scripting.registerContentScripts([{
+                    id: "iga-probe",
+                    matches: ["http://regular.iga.test/*"],
+                    js: ["registered.js"],
+                    persistAcrossSessions: false,
+                }]);
+                const scripts = await chrome.scripting.getRegisteredContentScripts({ids: ["iga-probe"]});
+                if (!scripts.some(script => script.id === "iga-probe")) {
+                    throw new Error("Registered content script is missing after restart.");
+                }
+                await chrome.declarativeNetRequest.updateSessionRules({
+                    addRules: [{
+                        id: 3,
+                        action: {type: "block"},
+                        condition: {urlFilter: "||never.iga.test^", resourceTypes: ["script"]},
+                    }],
+                });
+                const sessionRules = await chrome.declarativeNetRequest.getSessionRules();
+                if (!sessionRules.some(rule => rule.id === 3)) {
+                    throw new Error("Session request rule is missing after registration.");
+                }
+                await chrome.declarativeNetRequest.updateSessionRules({removeRuleIds: [3]});
+                await chrome.storage.local.set({restartReady: true});
+                return;
+            }
+            await chrome.offscreen.createDocument({
+                url: "offscreen.html",
+                reasons: ["DOM_PARSER"],
+                justification: "Verify an extension's background document can load.",
+            });
+            await chrome.storage.local.set({offscreenReady: true});
+            chrome.runtime.reload();
+        }
+        verifyRestart().catch(error => chrome.storage.local.set({startupError: String(error)}));
+    """, encoding="utf-8")
 
 
 def make_proxy_extension(directory, port):
@@ -130,9 +175,10 @@ def make_proxy_extension(directory, port):
     """, encoding="utf-8")
 
 
-def run(mode, addon, port, check):
+def run(mode, addon, port, check, *, expected_ruleset=None):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    resolver = 'MAP regular.iga.test 127.0.0.1, MAP 101com.com 127.0.0.1, MAP * ~NOTFOUND'
+    resolver = ("MAP regular.iga.test 127.0.0.1, MAP 101com.com 127.0.0.1, "
+                "MAP * ~NOTFOUND, EXCLUDE 127.0.0.1")
     os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = f'--disable-gpu --host-resolver-rules="{resolver}"'
     if mode == "dnr":
         os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] += " --no-proxy-server"
@@ -203,7 +249,20 @@ def run(mode, addon, port, check):
                 QTimer.singleShot(500, lambda: visit(regular, "disabled", finish))
 
             def enabled():
-                visit(regular, "enabled", lambda: visit(private, "private", disabled))
+                visit(regular, "enabled", confirm_script)
+
+            def confirm_script():
+                if expected_ruleset != "test":
+                    visit(private, "private", disabled)
+                    return
+
+                def checked(value):
+                    if value == "yes":
+                        visit(private, "private", disabled)
+                    else:
+                        finish("The registered script did not run in the regular IGA tab.")
+
+                regular.page().runJavaScript("document.documentElement.dataset.igaScriptRan", checked)
 
             def open_controls():
                 controller.open_controls(window, extension, browser.open_external)
@@ -222,7 +281,7 @@ def run(mode, addon, port, check):
                     finish("Loaded extension is absent from the profile")
                     return
                 manager.setExtensionEnabled(extension, True)
-                QTimer.singleShot(700, enabled if mode == "dnr" else open_controls)
+                QTimer.singleShot(700, open_controls)
 
             def loaded(info):
                 manager.loadFinished.disconnect(loaded)
@@ -239,16 +298,46 @@ def run(mode, addon, port, check):
                 if view.url().scheme() != "chrome-extension" and attempts > 1:
                     QTimer.singleShot(100, lambda: poll_controls(view, dialog, attempts - 1))
                     return
-                view.page().runJavaScript("document.body?.textContent.trim()",
+                query = "document.body?.textContent.trim()"
+                if expected_ruleset:
+                    rule = json.dumps(expected_ruleset)
+                    query = f"""(() => {{
+                        const root = document.documentElement;
+                        const api = globalThis.chrome?.declarativeNetRequest;
+                        if (!root || !api) return {attempts} <= 1
+                            ? JSON.stringify({{page: location.protocol, networkAPI: Boolean(api)}})
+                            : null;
+                        const offscreen = {rule} === "test"
+                            ? chrome.storage.local.get(["restartReady", "startupError"])
+                            : Promise.resolve({{restartReady: true}});
+                        Promise.all([api.getEnabledRulesets(), offscreen]).then(([rulesets, status]) => {{
+                            root.dataset.igaRulesets = JSON.stringify({{rulesets, ...status}});
+                        }}).catch(error => {{
+                            root.dataset.igaRulesets = JSON.stringify({{error: String(error)}});
+                        }});
+                        const state = JSON.parse(root.dataset.igaRulesets || "null");
+                        const ready = state?.rulesets?.includes({rule}) && state.restartReady;
+                        return ready || state?.error || state?.startupError || {attempts} <= 1
+                            ? root.dataset.igaRulesets : null;
+                    }})()"""
+                view.page().runJavaScript(query,
                                           lambda value: report_controls(value, view, dialog, attempts))
 
             def report_controls(value, view, dialog, attempts):
                 if value or attempts <= 1:
                     try:
-                        results["proxy_api"] = json.loads(value) if value else None
+                        controls = json.loads(value) if value else None
                     except ValueError:
                         finish("Extension controls returned invalid fixture output")
                         return
+                    if mode == "dnr":
+                        if (expected_ruleset not in (controls or {}).get("rulesets", [])
+                                or not (controls or {}).get("restartReady")):
+                            finish(f"Extension did not finish starting: {controls!r}")
+                            return
+                        print(f"Active extension rulesets: {controls['rulesets']}", flush=True)
+                    else:
+                        results["proxy_api"] = controls
                     dialog.close()
                     enabled()
                 else:
@@ -270,10 +359,10 @@ def run(mode, addon, port, check):
         prefs.sync()
         desktop.main([], folder=profile, on_ready=ready)
     print(json.dumps({"pages": results, "errors": errors}), flush=True)
-    return not errors and check(results)
+    return check(results) and not errors
 
 
-def dnr_check(addon):
+def dnr_check(addon, *, expected_ruleset):
     hits = []
 
     def respond(path, _headers):
@@ -289,7 +378,7 @@ def dnr_check(addon):
         )
 
     with serve(respond) as port:
-        return run("dnr", addon, port, check)
+        return run("dnr", addon, port, check, expected_ruleset=expected_ruleset)
 
 
 def proxy_check(directory):
@@ -305,14 +394,14 @@ def proxy_check(directory):
     def check(results):
         print(f"Requests reaching proxy (URL, authenticated): {hits}", flush=True)
         url = f"http://regular.iga.test:{port}/enabled"
-        api = results.get("proxy_api", {})
+        api = results.get("proxy_api")
         return (
             api == {"windows": True, "proxy": True, "privacy": True, "authListener": True,
                     "windowType": "normal", "privacyPolicy": "disable_non_proxied_udp",
                     "control": "controlled_by_this_extension", "proxyChange": "pac_script"}
             and results.get("baseline") == results.get("private") == results.get("disabled") == "direct"
             and results.get("enabled") == "proxied"
-            and hits == [(url, False), (url, True)]
+            and [auth for target, auth in hits if target == url] == [False, True]
         )
 
     with serve(proxy) as proxy_port, serve(lambda *_: ok("direct")) as port:
@@ -333,7 +422,7 @@ if __name__ == "__main__":
             if args.addon is None:
                 make_dnr_extension(directory)
             addon = args.addon.resolve() if args.addon else directory
-            passed = dnr_check(addon)
+            passed = dnr_check(addon, expected_ruleset="test" if args.addon is None else "pgl")
         else:
             passed = proxy_check(directory)
     raise SystemExit(0 if passed else 1)

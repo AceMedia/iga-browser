@@ -2573,6 +2573,16 @@ def build(win, host, initial_url=None, restore_urls=()):
             wp.iga_page_id = pid
             if extension_tabs is not None and not private:
                 extension_tabs.bind(wp, pid)
+            if extension_tabs is not None and not private and page.chrome_extensions.network_apis:
+                view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+
+                def show_context_menu(position):
+                    menu = view.createStandardContextMenu()
+                    extension_tabs.append_context_menu(menu, pid)
+                    menu.aboutToHide.connect(menu.deleteLater)
+                    menu.popup(view.mapToGlobal(position))
+
+                view.customContextMenuRequested.connect(show_context_menu)
             wp.newWindowRequested.connect(lambda request: open_requested_window(request, private))
             view.setPage(wp)
             deny_permissions(wp, QWebEnginePage)

@@ -4,7 +4,10 @@ import json
 from fnmatch import fnmatchcase
 from itertools import count
 
-from PyQt6.QtCore import QEvent, QObject, QUrl, pyqtSlot
+from PyQt6.QtCore import QEvent, QObject, QTimer, QUrl, pyqtSlot
+
+from .extension_context_menus import ExtensionContextMenus
+from .extension_notifications import ExtensionNotifications
 
 
 HOST_PROPERTY = "_igaExtensionBrowserHost"
@@ -32,6 +35,9 @@ class ExtensionTabs(QObject):
         self.reload_tab = reload_tab
         self.enabled = enabled
         self.foreground_opened = foreground_opened
+        self.created = False
+        self.notifications = ExtensionNotifications(window, self.send_extension_event)
+        self.context_menus = ExtensionContextMenus(self.send_extension_event, enabled)
         window.installEventFilter(self)
 
     def eventFilter(self, watched, event):
@@ -51,6 +57,21 @@ class ExtensionTabs(QObject):
         page.setProperty(HOST_PROPERTY, self)
         if tab_id is not None:
             page.setProperty(TAB_ID_PROPERTY, tab_id)
+            if not self.created:
+                self.created = True
+                QTimer.singleShot(0, self.window_opened)
+            QTimer.singleShot(0, lambda: self.tab_opened(tab_id))
+
+    def window_opened(self):
+        page = self.event_page()
+        if page is not None:
+            self.send_event(page, "windows.onCreated", self.window_details(self.tabs()))
+
+    def tab_opened(self, tab_id):
+        page = self.event_page()
+        tab = next((item for item in self.tabs() if item["id"] == tab_id), None)
+        if page is not None and tab is not None:
+            self.send_event(page, "tabs.onCreated", self.visible_details(tab, True))
 
     def window_details(self, tabs, populate=False):
         rect = self.window.frameGeometry()
@@ -71,6 +92,27 @@ class ExtensionTabs(QObject):
     def send_event(self, engine_page, name, *arguments):
         engine_page.setProperty(EVENT_PROPERTY, json.dumps({"event": name, "arguments": arguments}))
         engine_page.setProperty(EVENT_PROPERTY, None)
+
+    def run_command(self, extension, command):
+        tab = next((item for item in self.tabs() if item["active"]), None)
+        if tab is None:
+            return False
+        return self.send_extension_event(extension, "commands.onCommand", command,
+                                         self.visible_details(tab, False))
+
+    def send_extension_event(self, extension, name, *arguments):
+        page = self.event_page()
+        if page is None or not self.enabled(extension):
+            return False
+        event = {"event": name, "extension": extension, "arguments": arguments}
+        page.setProperty(EVENT_PROPERTY, json.dumps(event))
+        page.setProperty(EVENT_PROPERTY, None)
+        return True
+
+    def append_context_menu(self, menu, tab_id):
+        tab = next((item for item in self.tabs() if item["id"] == tab_id), None)
+        if tab is not None:
+            self.context_menus.append(menu, dict(self.visible_details(tab, False), url=tab["url"]))
 
     def updated(self, engine_page, tab_id, changes):
         for tab in self.tabs():
@@ -184,8 +226,15 @@ class ExtensionTabs(QObject):
             command = json.loads(encoded)
             if not self.enabled(command["extension"]):
                 raise ValueError("The extension is unavailable.")
-            result = self.dispatch(command["method"], command["arguments"], command["extension"],
-                                   command["canReadTabs"] is True)
+            method = command["method"]
+            arguments = command["arguments"]
+            extension = command["extension"]
+            if method.startswith("notifications."):
+                result = self.notifications.run(method, arguments, extension, command["extensionName"])
+            elif method.startswith("contextMenus."):
+                result = self.context_menus.run(method, arguments, extension, command["extensionName"])
+            else:
+                result = self.dispatch(method, arguments, extension, command["canReadTabs"] is True)
         except ValueError as error:
             return json.dumps({"error": str(error)})
         except (AttributeError, IndexError, KeyError, RuntimeError, StopIteration, TypeError):

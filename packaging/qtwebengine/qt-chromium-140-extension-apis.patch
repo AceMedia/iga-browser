@@ -1306,16 +1306,17 @@ index 0000000..6ee50e3
 +  }
 +]
 diff --git a/qtwebengine/common/extensions/api/schema.gni b/qtwebengine/common/extensions/api/schema.gni
-index 06d99b1..822e8fa 100644
+index 06d99b1..3654999 100644
 --- a/qtwebengine/common/extensions/api/schema.gni
 +++ b/qtwebengine/common/extensions/api/schema.gni
-@@ -1,7 +1,12 @@
+@@ -1,7 +1,13 @@
  webengine_extensions_api_schema_files_ = [
 +  "permissions.json",
 +  "privacy.json",
 +  "proxy.json",
    "pdf_viewer_private.idl",
    "resources_private.idl",
++  "commands.json",
    "tabs.json",
 +  "web_navigation.json",
 +  "windows.json",
@@ -1323,7 +1324,7 @@ index 06d99b1..822e8fa 100644
  ]
  
 diff --git a/qtwebengine/common/extensions/api/tabs.json b/qtwebengine/common/extensions/api/tabs.json
-index fa0bfb4..84e3847 100644
+index fa0bfb4..cc94311 100644
 --- a/qtwebengine/common/extensions/api/tabs.json
 +++ b/qtwebengine/common/extensions/api/tabs.json
 @@ -11,18 +11,63 @@
@@ -1402,7 +1403,7 @@ index fa0bfb4..84e3847 100644
          }
        }
      ],
-@@ -106,6 +151,472 @@
+@@ -106,6 +151,479 @@
              }
            ]
          }
@@ -1734,6 +1735,13 @@ index fa0bfb4..84e3847 100644
 +      }
 +    ],
 +    "events": [
++      {
++        "name": "onCreated",
++        "type": "function",
++        "description": "Fired when a tab is created.",
++        "parameters": [{"name": "tab", "$ref": "Tab"}],
++        "nocompile": true
++      },
 +      {
 +        "name": "onUpdated",
 +        "type": "function",
@@ -2267,12 +2275,158 @@ index 0000000..de03f10
 +    ]
 +  }
 +]
+diff --git a/qtwebengine/common/extensions/api/commands.json b/qtwebengine/common/extensions/api/commands.json
+new file mode 100644
+index 0000000..d8b71d4
+--- /dev/null
++++ b/qtwebengine/common/extensions/api/commands.json
+@@ -0,0 +1,18 @@
++// Copyright 2012 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++[
++  {
++    "namespace": "commands",
++    "description": "Provides extension command events.",
++    "events": [{
++      "name": "onCommand",
++      "type": "function",
++      "parameters": [
++        {"name": "command", "type": "string"},
++        {"name": "tab", "$ref": "tabs.Tab", "optional": true}
++      ]
++    }]
++  }
++]
+diff --git a/chrome/browser/extensions/api/scripting/BUILD.gn b/chrome/browser/extensions/api/scripting/BUILD.gn
+index 86c961e..c89d3d3 100644
+--- a/chrome/browser/extensions/api/scripting/BUILD.gn
++++ b/chrome/browser/extensions/api/scripting/BUILD.gn
+@@ -21,4 +21,7 @@ source_set("scripting") {
+     "//extensions/browser",
+     "//extensions/common",
+   ]
++  if (is_qtwebengine) {
++    deps -= [ "//chrome/browser/extensions" ]
++  }
+ }
+diff --git a/chrome/common/extensions/api/BUILD.gn b/chrome/common/extensions/api/BUILD.gn
+index dc55f19..cebfe09 100644
+--- a/chrome/common/extensions/api/BUILD.gn
++++ b/chrome/common/extensions/api/BUILD.gn
+@@ -57,6 +57,9 @@ generated_json_strings("generated_api_json_strings") {
+     "tts.json",
+     "tts_engine.json",
+   ]
++  if (is_qtwebengine) {
++    sources += [ "context_menus.json", "notifications.idl" ]
++  }
+   if (is_chromeos) {
+     sources += [ "file_browser_handler.json" ]
+   } else {
+diff --git a/extensions/common/api/_webengine_api_features.json b/extensions/common/api/_webengine_api_features.json
+index 12ce082..b0678ae 100644
+--- a/extensions/common/api/_webengine_api_features.json
++++ b/extensions/common/api/_webengine_api_features.json
+@@ -32,12 +32,59 @@
+     "dependencies": ["permission:pdfViewerPrivate"],
+     "contexts": ["privileged_extension"]
+   },
++  "contextMenus": {
++    "dependencies": ["permission:contextMenus"],
++    "contexts": ["privileged_extension"]
++  },
++  "types.ChromeSetting.proxy.onChange": {
++    "dependencies": ["permission:proxy"],
++    "contexts": ["privileged_extension"],
++    "internal": true
++  },
++  "types.ChromeSetting.webRTCIPHandlingPolicy.onChange": {
++    "dependencies": ["permission:privacy"],
++    "contexts": ["privileged_extension"],
++    "internal": true
++  },
++  "notifications": {
++    "dependencies": ["permission:notifications"],
++    "contexts": ["privileged_extension"]
++  },
++  "commands": {
++    "dependencies": ["manifest:commands"],
++    "contexts": ["privileged_extension"]
++  },
++  "scripting": {
++    "dependencies": ["permission:scripting"],
++    "contexts": ["privileged_extension"]
++  },
++  "permissions": {
++    "channel": "stable",
++    "extension_types": ["extension"],
++    "contexts": ["privileged_extension"]
++  },
++  "privacy": {
++    "dependencies": ["permission:privacy"],
++    "contexts": ["privileged_extension"]
++  },
++  "proxy": {
++    "dependencies": ["permission:proxy"],
++    "contexts": ["privileged_extension"]
++  },
+   "tabs": {
+     "channel": "stable",
+     "extension_types": ["extension", "legacy_packaged_app"],
+     "contexts": ["privileged_extension"],
+     "default_parent": true
+   },
++  "webNavigation": {
++    "dependencies": ["permission:webNavigation"],
++    "contexts": ["privileged_extension"]
++  },
++  "windows": {
++    "dependencies": ["api:tabs"],
++    "contexts": ["privileged_extension"]
++  },
+   "webrtcDesktopCapturePrivate": {
+     "dependencies": ["permission:webrtcDesktopCapturePrivate"],
+     "contexts": ["privileged_extension"]
+diff --git a/chrome/common/extensions/api/api_sources.gni b/chrome/common/extensions/api/api_sources.gni
+index e1cf39d..08503e9 100644
+--- a/chrome/common/extensions/api/api_sources.gni
++++ b/chrome/common/extensions/api/api_sources.gni
+@@ -165,9 +165,10 @@ if (enable_extensions) {
+ }
+ 
+ if (is_qtwebengine) {
+-  schema_sources_ = [ ]
++  schema_sources_ = []
+   schema_sources_ = [
+     "enterprise_hardware_platform.idl",
++    "scripting.idl",
+     "webrtc_logging_private.idl",
+   ]
+ 
+diff --git a/chrome/browser/extensions/api/BUILD.gn b/chrome/browser/extensions/api/BUILD.gn
+index a516a3f..92a725f 100644
+--- a/chrome/browser/extensions/api/BUILD.gn
++++ b/chrome/browser/extensions/api/BUILD.gn
+@@ -146,7 +146,10 @@ function_registration("api_registration") {
+   ]
+ 
+   if (is_qtwebengine) {
+-     deps += [ "//qtwebengine/common:mojo_bindings" ]
++     deps += [
++       "//chrome/browser/extensions/api/scripting",
++       "//qtwebengine/common:mojo_bindings",
++     ]
+      deps -= [
+        "//chrome/browser/ai",
+        "//chrome/common",
 diff --git a/qtwebengine/common/extensions/api/windows.json b/qtwebengine/common/extensions/api/windows.json
 new file mode 100644
-index 0000000..25e5664
+index 0000000..33ec1b1
 --- /dev/null
 +++ b/qtwebengine/common/extensions/api/windows.json
-@@ -0,0 +1,396 @@
+@@ -0,0 +1,403 @@
 +// Copyright (c) 2012 The Chromium Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -2619,6 +2773,13 @@ index 0000000..25e5664
 +    ],
 +    "events": [
 +      {
++        "name": "onCreated",
++        "type": "function",
++        "description": "Fired when a browser window is created.",
++        "parameters": [{"name": "window", "$ref": "Window"}],
++        "nocompile": true
++      },
++      {
 +        "name": "onRemoved",
 +        "type": "function",
 +        "description": "Fired when a window is removed (closed).",
@@ -2669,3 +2830,23 @@ index 0000000..25e5664
 +    ]
 +  }
 +]
+diff --git a/extensions/browser/api/declarative_net_request/declarative_net_request_api.cc b/extensions/browser/api/declarative_net_request/declarative_net_request_api.cc
+index 8f003b5..17e5874 100644
+--- a/extensions/browser/api/declarative_net_request/declarative_net_request_api.cc
++++ b/extensions/browser/api/declarative_net_request/declarative_net_request_api.cc
+@@ -252,10 +252,11 @@ DeclarativeNetRequestUpdateSessionRulesFunction::Run() {
+ 
+   // Collect rules to add in the Extension Telemetry Service.
+   if (!rules_to_add.empty()) {
+-    ExtensionsBrowserClient::Get()
+-        ->GetSafeBrowsingDelegate()
+-        ->NotifyExtensionApiDeclarativeNetRequest(browser_context(),
+-                                                  extension_id(), rules_to_add);
++    if (auto* delegate =
++            ExtensionsBrowserClient::Get()->GetSafeBrowsingDelegate()) {
++      delegate->NotifyExtensionApiDeclarativeNetRequest(
++          browser_context(), extension_id(), rules_to_add);
++    }
+   }
+ 
+   auto* rules_monitor_service =

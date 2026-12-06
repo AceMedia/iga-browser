@@ -68,7 +68,7 @@ index 917b8aa..12f401f 100644
      QtWebEngineCore::RenderWidgetHostViewQtDelegate* CreateRenderWidgetHostViewQtDelegate(QtWebEngineCore::RenderWidgetHostViewQtDelegateClient *client) override;
      QtWebEngineCore::RenderWidgetHostViewQtDelegate* CreateRenderWidgetHostViewQtDelegateForPopup(QtWebEngineCore::RenderWidgetHostViewQtDelegateClient *client) override;
 diff --git a/src/core/content_browser_client_qt.cpp b/src/core/content_browser_client_qt.cpp
-index 98cd0f9..9e81b49 100644
+index de06186..8bdebab 100644
 --- a/src/core/content_browser_client_qt.cpp
 +++ b/src/core/content_browser_client_qt.cpp
 @@ -120,6 +120,8 @@
@@ -80,7 +80,16 @@ index 98cd0f9..9e81b49 100644
  #include "extensions/browser/event_router.h"
  #include "extensions/browser/extension_protocols.h"
  #include "extensions/browser/extension_registry.h"
-@@ -965,13 +967,16 @@ bool ContentBrowserClientQt::HasErrorPage(int httpStatusCode, content::WebConten
+@@ -548,6 +550,8 @@ void ContentBrowserClientQt::RegisterAssociatedInterfaceBindersForRenderFrameHos
+                     }, &rfh));
+ #endif
+ #if BUILDFLAG(ENABLE_EXTENSIONS)
++    associated_registry.AddInterface<extensions::mojom::EventRouter>(base::BindRepeating(
++            &extensions::EventRouter::BindForRenderer, rfh.GetProcess()->GetDeprecatedID()));
+     associated_registry.AddInterface<extensions::mojom::LocalFrameHost>(
+                 base::BindRepeating(
+                     [](content::RenderFrameHost *render_frame_host,
+@@ -965,13 +969,16 @@ bool ContentBrowserClientQt::HasErrorPage(int httpStatusCode, content::WebConten
  
  std::unique_ptr<content::LoginDelegate> ContentBrowserClientQt::CreateLoginDelegate(
          const net::AuthChallengeInfo &authInfo, content::WebContents *web_contents,
@@ -100,7 +109,7 @@ index 98cd0f9..9e81b49 100644
      return loginDelegate;
  }
  
-@@ -1302,6 +1307,20 @@ void ContentBrowserClientQt::WillCreateURLLoaderFactory(
+@@ -1303,6 +1310,20 @@ void ContentBrowserClientQt::WillCreateURLLoaderFactory(
      Q_UNUSED(bypass_redirect_checks);
      Q_UNUSED(disable_secure_dns);
      Q_UNUSED(navigation_response_task_runner);
@@ -135,7 +144,7 @@ index 9d2559e..5433cd0 100644
  
  void ExtensionInstaller::uninstallExtension(scoped_refptr<const Extension> extension)
 diff --git a/src/core/extensions/extension_loader.cpp b/src/core/extensions/extension_loader.cpp
-index eafb641..3aa1c70 100644
+index eafb641..32cba88 100644
 --- a/src/core/extensions/extension_loader.cpp
 +++ b/src/core/extensions/extension_loader.cpp
 @@ -11,13 +11,23 @@
@@ -162,7 +171,7 @@ index eafb641..3aa1c70 100644
  
  using namespace extensions;
  
-@@ -65,7 +75,15 @@
+@@ -65,7 +75,15 @@ ExtensionLoader::LoadingInfo ExtensionLoader::loadExtensionOnFileThread(const ba
          return result;
      }
  
@@ -179,7 +188,7 @@ index eafb641..3aa1c70 100644
      return result;
  }
  
-@@ -80,12 +98,28 @@
+@@ -80,12 +98,28 @@ void ExtensionLoader::loadExtension(const base::FilePath &path)
              base::BindOnce(&ExtensionLoader::loadExtensionFinished, m_weakFactory.GetWeakPtr()));
  }
  
@@ -212,7 +221,33 @@ index eafb641..3aa1c70 100644
  }
  
  void ExtensionLoader::reloadExtension(const std::string &id)
-@@ -103,7 +137,7 @@
+@@ -93,6 +127,25 @@ void ExtensionLoader::reloadExtension(const std::string &id)
+     m_extensionRegistrar->ReloadExtensionWithQuietFailure(id);
+ }
+ 
++void ExtensionLoader::LoadExtensionForReload(const ExtensionId &id, const base::FilePath &path)
++{
++    scoped_refptr<const Extension> extension = m_extensionRegistry->disabled_extensions().GetByID(id);
++    auto *prefs = ExtensionPrefs::Get(m_browserContext);
++    if (!extension || extension->path() != path
++        || !prefs->HasDisableReason(id, disable_reason::DISABLE_RELOAD))
++        return;
++
++    // Keep the approved manifest, indexed rules and permission grants when
++    // restarting an extension's execution context.
++    m_extensionRegistrar->AddExtension(std::move(extension));
++}
++
++void ExtensionLoader::LoadExtensionForReloadWithQuietFailure(const ExtensionId &id,
++                                                           const base::FilePath &path)
++{
++    LoadExtensionForReload(id, path);
++}
++
+ void ExtensionLoader::loadExtensionFinished(const LoadingInfo &loadingInfo)
+ {
+     if (!loadingInfo.error.empty()) {
+@@ -103,7 +156,7 @@ void ExtensionLoader::loadExtensionFinished(const LoadingInfo &loadingInfo)
      scoped_refptr<const Extension> extension = loadingInfo.extension;
      Q_ASSERT(extension);
  
@@ -221,7 +256,7 @@ index eafb641..3aa1c70 100644
      m_manager->onExtensionLoaded(extension.get());
  }
  
-@@ -125,8 +159,13 @@
+@@ -125,8 +178,13 @@ void ExtensionLoader::disableExtension(const std::string &id)
  
  void ExtensionLoader::enableExtension(const std::string &id)
  {
@@ -237,7 +272,7 @@ index eafb641..3aa1c70 100644
  
  bool ExtensionLoader::isExtensionEnabled(const std::string &id)
 diff --git a/src/core/extensions/extension_loader.h b/src/core/extensions/extension_loader.h
-index 34d3c5c..a320a0e 100644
+index 34d3c5c..2c54ea5 100644
 --- a/src/core/extensions/extension_loader.h
 +++ b/src/core/extensions/extension_loader.h
 @@ -12,6 +12,7 @@
@@ -266,6 +301,18 @@ index 34d3c5c..a320a0e 100644
      extensions::ExtensionSet extensions() const;
  
      void enableExtension(const std::string &id);
+@@ -67,9 +70,9 @@ private:
+     void PostUninstallExtension(scoped_refptr<const extensions::Extension> extension, base::OnceClosure done_callback) override
+     { std::move(done_callback).Run(); }
+     void LoadExtensionForReload(const extensions::ExtensionId &extension_id,
+-                                const base::FilePath &path) override { }
++                                const base::FilePath &path) override;
+     void LoadExtensionForReloadWithQuietFailure(const extensions::ExtensionId &extension_id,
+-                                                const base::FilePath &path) override { }
++                                                const base::FilePath &path) override;
+     void ShowExtensionDisabledError(const extensions::Extension *extension, bool is_remote_install) override { }
+     bool CanEnableExtension(const extensions::Extension *extension) override { return true; }
+     bool CanDisableExtension(const extensions::Extension *extension) override { return true; }
 diff --git a/src/core/extensions/extension_manager.cpp b/src/core/extensions/extension_manager.cpp
 index b7ce987..2fcd1b2 100644
 --- a/src/core/extensions/extension_manager.cpp
@@ -308,10 +355,10 @@ index a0e620f..25bf0d4 100644
      void onExtensionLoadError(const QString &path, const std::string &error);
      void onExtensionInstallError(const QString &path, const std::string &error);
 diff --git a/src/core/extensions/extension_web_contents_observer_qt.cpp b/src/core/extensions/extension_web_contents_observer_qt.cpp
-index f20fc92..6b08642 100644
+index f20fc92..4cb3afe 100644
 --- a/src/core/extensions/extension_web_contents_observer_qt.cpp
 +++ b/src/core/extensions/extension_web_contents_observer_qt.cpp
-@@ -8,18 +8,64 @@
+@@ -8,18 +8,65 @@
  
  #include "extension_web_contents_observer_qt.h"
  
@@ -325,6 +372,7 @@ index f20fc92..6b08642 100644
  #include "content/public/browser/render_view_host.h"
  #include "extensions/browser/extension_registry.h"
 +#include "extensions/browser/event_router.h"
++#include "extensions/browser/script_executor.h"
 +#include "extensions/browser/extension_api_frame_id_map.h"
 +#include "extensions/browser/extensions_browser_client.h"
 +#include "extensions/common/mojom/event_dispatcher.mojom.h"
@@ -376,7 +424,21 @@ index f20fc92..6b08642 100644
  ExtensionWebContentsObserverQt::ExtensionWebContentsObserverQt(content::WebContents *web_contents)
      : ExtensionWebContentsObserver(web_contents)
      , content::WebContentsUserData<ExtensionWebContentsObserverQt>(*web_contents)
-@@ -56,6 +102,56 @@ void ExtensionWebContentsObserverQt::RenderFrameCreated(content::RenderFrameHost
+@@ -39,6 +86,13 @@ void ExtensionWebContentsObserverQt::CreateForWebContents(content::WebContents *
+     FromWebContents(web_contents)->Initialize();
+ }
+ 
++ScriptExecutor *ExtensionWebContentsObserverQt::GetScriptExecutor()
++{
++    if (!m_scriptExecutor)
++        m_scriptExecutor = std::make_unique<ScriptExecutor>(web_contents());
++    return m_scriptExecutor.get();
++}
++
+ void ExtensionWebContentsObserverQt::RenderFrameCreated(content::RenderFrameHost *render_frame_host)
+ {
+     ExtensionWebContentsObserver::RenderFrameCreated(render_frame_host);
+@@ -56,6 +110,56 @@ void ExtensionWebContentsObserverQt::RenderFrameCreated(content::RenderFrameHost
          policy->GrantRequestOrigin(process_id, url::Origin::Create(GURL(blink::kChromeUIResourcesURL)));
  }
  
@@ -434,10 +496,23 @@ index f20fc92..6b08642 100644
  
  } // namespace extensions
 diff --git a/src/core/extensions/extension_web_contents_observer_qt.h b/src/core/extensions/extension_web_contents_observer_qt.h
-index f239a0e..e711576 100644
+index f239a0e..19d6bf8 100644
 --- a/src/core/extensions/extension_web_contents_observer_qt.h
 +++ b/src/core/extensions/extension_web_contents_observer_qt.h
-@@ -26,6 +26,9 @@ public:
+@@ -14,6 +14,8 @@
+ 
+ namespace extensions {
+ 
++class ScriptExecutor;
++
+ class ExtensionWebContentsObserverQt
+     : public ExtensionWebContentsObserver
+     , public content::WebContentsUserData<ExtensionWebContentsObserverQt>
+@@ -23,11 +25,16 @@ public:
+     ~ExtensionWebContentsObserverQt() override;
+ 
+     static void CreateForWebContents(content::WebContents *web_contents);
++    ScriptExecutor *GetScriptExecutor();
  
      // content::WebContentsObserver overrides.
      void RenderFrameCreated(content::RenderFrameHost *render_frame_host) override;
@@ -446,9 +521,12 @@ index f239a0e..e711576 100644
 +    void DocumentOnLoadCompletedInPrimaryMainFrame() override;
  
  private:
++    std::unique_ptr<ScriptExecutor> m_scriptExecutor;
      friend class content::WebContentsUserData<ExtensionWebContentsObserverQt>;
+     WEB_CONTENTS_USER_DATA_KEY_DECL();
+ };
 diff --git a/src/core/extensions/extensions_browser_client_qt.cpp b/src/core/extensions/extensions_browser_client_qt.cpp
-index ad62c92..6c02519 100644
+index ad62c92..2fd388f 100644
 --- a/src/core/extensions/extensions_browser_client_qt.cpp
 +++ b/src/core/extensions/extensions_browser_client_qt.cpp
 @@ -9,9 +9,14 @@
@@ -476,7 +554,7 @@ index ad62c92..6c02519 100644
  #include "extensions/browser/api/core_extensions_browser_api_provider.h"
  #include "extensions/browser/api/extensions_api_client.h"
  #include "extensions/browser/api/file_system/file_system_delegate.h"
-@@ -28,13 +35,20 @@
+@@ -28,13 +35,21 @@
  #include "extensions/browser/api/runtime/runtime_api_delegate.h"
  #include "extensions/browser/event_router.h"
  #include "extensions/browser/extension_host_delegate.h"
@@ -489,6 +567,7 @@ index ad62c92..6c02519 100644
  #include "extensions/browser/extensions_browser_interface_binders.h"
  #include "extensions/browser/url_request_util.h"
  #include "extensions/common/file_util.h"
++#include "extensions/common/api/commands/commands_handler.h"
 +#include "extensions/common/extension.h"
 +#include "extensions/common/permissions/permissions_data.h"
  #include "net/base/mime_util.h"
@@ -497,7 +576,7 @@ index ad62c92..6c02519 100644
  #include "services/network/public/cpp/resource_request.h"
  #include "services/network/public/mojom/url_loader.mojom.h"
  #include "services/network/public/mojom/url_response_head.mojom.h"
-@@ -49,11 +63,25 @@
+@@ -49,11 +64,25 @@
  #include "extensions_browser_client_qt.h"
  #include "extension_host_delegate_qt.h"
  #include "web_engine_library_info.h"
@@ -523,7 +602,7 @@ index ad62c92..6c02519 100644
  // helpers based on implementation in chrome_url_request_util.cc:
  // Copyright 2014 The Chromium Authors. All rights reserved.
  // Use of this source code is governed by a BSD-style license that can be
-@@ -216,6 +244,97 @@ private:
+@@ -216,6 +245,108 @@ private:
  
  namespace extensions {
  
@@ -564,6 +643,17 @@ index ad62c92..6c02519 100644
 +QT_BROWSER_HOST_FUNCTION(QtWindowsGetCurrent, "windows.getCurrent", WINDOWS_GETCURRENT)
 +QT_BROWSER_HOST_FUNCTION(QtWindowsGetLastFocused, "windows.getLastFocused", WINDOWS_GETLASTFOCUSED)
 +QT_BROWSER_HOST_FUNCTION(QtWindowsUpdate, "windows.update", WINDOWS_UPDATE)
++
++QT_BROWSER_HOST_FUNCTION(QtNotificationsCreate, "notifications.create", NOTIFICATIONS_CREATE)
++QT_BROWSER_HOST_FUNCTION(QtNotificationsUpdate, "notifications.update", NOTIFICATIONS_UPDATE)
++QT_BROWSER_HOST_FUNCTION(QtNotificationsClear, "notifications.clear", NOTIFICATIONS_CLEAR)
++QT_BROWSER_HOST_FUNCTION(QtNotificationsGetAll, "notifications.getAll", NOTIFICATIONS_GET_ALL)
++QT_BROWSER_HOST_FUNCTION(QtNotificationsGetPermissionLevel, "notifications.getPermissionLevel", NOTIFICATIONS_GETPERMISSIONLEVEL)
++
++QT_BROWSER_HOST_FUNCTION(QtContextMenusCreate, "contextMenus.create", CONTEXTMENUS_CREATE)
++QT_BROWSER_HOST_FUNCTION(QtContextMenusUpdate, "contextMenus.update", CONTEXTMENUS_UPDATE)
++QT_BROWSER_HOST_FUNCTION(QtContextMenusRemove, "contextMenus.remove", CONTEXTMENUS_REMOVE)
++QT_BROWSER_HOST_FUNCTION(QtContextMenusRemoveAll, "contextMenus.removeAll", CONTEXTMENUS_REMOVEALL)
 +
 +#undef QT_BROWSER_HOST_FUNCTION
 +
@@ -621,7 +711,7 @@ index ad62c92..6c02519 100644
  // Copied from chrome/browser/extensions/chrome_extensions_browser_api_provider.(h|cc)
  class ChromeExtensionsBrowserAPIProvider : public ExtensionsBrowserAPIProvider
  {
-@@ -241,6 +360,18 @@ public:
+@@ -241,6 +372,27 @@ public:
      {
          // Generated APIs from QtWebEngine.
          api::QtWebEngineGeneratedFunctionRegistry::RegisterAll(registry);
@@ -637,10 +727,19 @@ index ad62c92..6c02519 100644
 +        registry->RegisterFunction<QtWindowsGetLastFocused>();
 +        registry->RegisterFunction<QtWindowsUpdate>();
 +        registry->RegisterFunction<QtWebNavigationGetAllFrames>();
++        registry->RegisterFunction<QtNotificationsCreate>();
++        registry->RegisterFunction<QtNotificationsUpdate>();
++        registry->RegisterFunction<QtNotificationsClear>();
++        registry->RegisterFunction<QtNotificationsGetAll>();
++        registry->RegisterFunction<QtNotificationsGetPermissionLevel>();
++        registry->RegisterFunction<QtContextMenusCreate>();
++        registry->RegisterFunction<QtContextMenusUpdate>();
++        registry->RegisterFunction<QtContextMenusRemove>();
++        registry->RegisterFunction<QtContextMenusRemoveAll>();
      }
  };
  
-@@ -278,6 +409,111 @@ bool ExtensionsBrowserClientQt::IsValidContext(void *)
+@@ -278,6 +430,176 @@ bool ExtensionsBrowserClientQt::IsValidContext(void *)
      return true;
  }
  
@@ -655,6 +754,32 @@ index ad62c92..6c02519 100644
 +            *windowId = host->property("_igaExtensionWindowId").toInt();
 +        }
 +    }
++}
++
++bool ExtensionsBrowserClientQt::IsValidTabId(content::BrowserContext *context, int tabId,
++                                             bool includeIncognito,
++                                             content::WebContents **contents) const
++{
++    Q_UNUSED(includeIncognito);
++    if (!context || context->IsOffTheRecord() || tabId < 0)
++        return false;
++    for (auto *candidate : content::WebContentsImpl::GetAllWebContents()) {
++        if (candidate->GetBrowserContext() != context)
++            continue;
++        const auto *adapter = extensionAdapter(candidate);
++        if (adapter && adapter->extensionBrowserHost() && adapter->extensionTabId() == tabId) {
++            if (contents)
++                *contents = candidate;
++            return true;
++        }
++    }
++    return false;
++}
++
++ScriptExecutor *ExtensionsBrowserClientQt::GetScriptExecutorForTab(content::WebContents &contents)
++{
++    auto *observer = ExtensionWebContentsObserverQt::FromWebContents(&contents);
++    return observer ? observer->GetScriptExecutor() : nullptr;
 +}
 +
 +std::optional<base::Value::Dict> ExtensionsBrowserClientQt::DispatchBrowserHostCommand(
@@ -684,6 +809,7 @@ index ad62c92..6c02519 100644
 +        return std::nullopt;
 +    base::Value::Dict request;
 +    request.Set("extension", extension.id());
++    request.Set("extensionName", extension.name());
 +    request.Set("method", method);
 +    request.Set("arguments", arguments.Clone());
 +    request.Set("canReadTabs", extension.permissions_data()->HasAPIPermission(mojom::APIPermissionID::kTab));
@@ -706,10 +832,17 @@ index ad62c92..6c02519 100644
 +    if (!context || context->IsOffTheRecord())
 +        return;
 +    static constexpr std::pair<std::string_view, events::HistogramValue> supported[] = {
++        {"commands.onCommand", events::COMMANDS_ON_COMMAND},
++        {"notifications.onButtonClicked", events::NOTIFICATIONS_ON_BUTTON_CLICKED},
++        {"notifications.onClicked", events::NOTIFICATIONS_ON_CLICKED},
++        {"notifications.onClosed", events::NOTIFICATIONS_ON_CLOSED},
++        {"contextMenus.onClicked", events::CONTEXT_MENUS_ON_CLICKED},
++        {"tabs.onCreated", events::TABS_ON_CREATED},
 +        {"tabs.onUpdated", events::TABS_ON_UPDATED},
 +        {"tabs.onRemoved", events::TABS_ON_REMOVED},
 +        {"tabs.onActivated", events::TABS_ON_ACTIVATED},
 +        {"windows.onFocusChanged", events::WINDOWS_ON_FOCUS_CHANGED},
++        {"windows.onCreated", events::WINDOWS_ON_CREATED},
 +        {"windows.onRemoved", events::WINDOWS_ON_REMOVED},
 +    };
 +    const auto event = base::JSONReader::ReadDict(encoded, base::JSON_PARSE_RFC);
@@ -729,20 +862,51 @@ index ad62c92..6c02519 100644
 +    auto *router = EventRouter::Get(context);
 +    if (!router || !router->HasEventListener(*name))
 +        return;
++    const bool isContextMenuEvent = it->second == events::CONTEXT_MENUS_ON_CLICKED;
++    if (isContextMenuEvent || name->starts_with("notifications.")) {
++        const auto *extensionId = event->FindString("extension");
++        const auto *extension = extensionId ? enabled.GetByID(*extensionId) : nullptr;
++        const auto permission = isContextMenuEvent ? mojom::APIPermissionID::kContextMenus
++                                                   : mojom::APIPermissionID::kNotifications;
++        if (!extension
++            || !extension->permissions_data()->HasAPIPermission(permission)
++            || !router->ExtensionHasEventListener(*extensionId, *name))
++            return;
++        router->DispatchEventToExtension(*extensionId, std::make_unique<Event>(
++                it->second, *name, arguments->Clone(), context));
++        return;
++    }
++    if (it->second == events::COMMANDS_ON_COMMAND) {
++        const auto *extensionId = event->FindString("extension");
++        const auto *command = arguments->empty() ? nullptr : (*arguments)[0].GetIfString();
++        const auto *extension = extensionId ? enabled.GetByID(*extensionId) : nullptr;
++        const auto *commands = extension ? CommandsInfo::GetNamedCommands(extension) : nullptr;
++        if (!commands || !command || !commands->contains(*command)
++            || !router->ExtensionHasEventListener(*extensionId, *name))
++            return;
++        router->DispatchEventToExtension(*extensionId, std::make_unique<Event>(
++                it->second, *name, arguments->Clone(), context));
++        return;
++    }
 +    for (const auto &extension : enabled) {
 +        if (!router->ExtensionHasEventListener(extension->id(), *name))
 +            continue;
 +        auto eventArgs = arguments->Clone();
-+        if (it->second == events::TABS_ON_UPDATED && eventArgs.size() == 3
-+            && !extension->permissions_data()->HasAPIPermission(mojom::APIPermissionID::kTab)) {
-+            for (size_t index : {1u, 2u}) {
-+                if (auto *details = eventArgs[index].GetIfDict()) {
++        if (!extension->permissions_data()->HasAPIPermission(mojom::APIPermissionID::kTab)) {
++            const auto redactTabDetails = [](base::Value &argument) {
++                if (auto *details = argument.GetIfDict()) {
 +                    for (const auto field : {"url", "pendingUrl", "title", "favIconUrl"})
 +                        details->Remove(field);
 +                }
++            };
++            if (it->second == events::TABS_ON_CREATED && eventArgs.size() == 1) {
++                redactTabDetails(eventArgs[0]);
++            } else if (it->second == events::TABS_ON_UPDATED && eventArgs.size() == 3) {
++                redactTabDetails(eventArgs[1]);
++                redactTabDetails(eventArgs[2]);
++                if (const auto *changes = eventArgs[1].GetIfDict(); changes && changes->empty())
++                    continue;
 +            }
-+            if (const auto *changes = eventArgs[1].GetIfDict(); changes && changes->empty())
-+                continue;
 +        }
 +        router->DispatchEventToExtension(extension->id(), std::make_unique<Event>(
 +                it->second, *name, std::move(eventArgs), context));
@@ -753,15 +917,18 @@ index ad62c92..6c02519 100644
                                                BrowserContext *second)
  {
 diff --git a/src/core/extensions/extensions_browser_client_qt.h b/src/core/extensions/extensions_browser_client_qt.h
-index 5f8c35f..5e95566 100644
+index 5f8c35f..74183ad 100644
 --- a/src/core/extensions/extensions_browser_client_qt.h
 +++ b/src/core/extensions/extensions_browser_client_qt.h
-@@ -32,6 +32,13 @@ public:
+@@ -32,6 +32,16 @@ public:
      bool AreExtensionsDisabled(const base::CommandLine &command_line,
                                 content::BrowserContext *context) override;
      bool IsValidContext(void*) override;
 +    void GetTabAndWindowIdForWebContents(content::WebContents *contents,
 +                                         int *tabId, int *windowId) override;
++    bool IsValidTabId(content::BrowserContext *context, int tabId, bool includeIncognito,
++                      content::WebContents **contents) const override;
++    ScriptExecutor *GetScriptExecutorForTab(content::WebContents &contents) override;
 +    std::optional<base::Value::Dict> DispatchBrowserHostCommand(
 +            content::BrowserContext *context, content::WebContents *sender,
 +            const Extension &extension, const std::string &method,
@@ -1612,6 +1779,69 @@ index 1f816e3..d21e806 100644
      void setWebContentsAdapter(WebContentsAdapter *adapter) { m_adapter = adapter; }
  
      WebContentsAdapter* m_adapter;
+diff --git a/src/core/api/qwebengineextensionmanager.cpp b/src/core/api/qwebengineextensionmanager.cpp
+index f2f0914..5675b44 100644
+--- a/src/core/api/qwebengineextensionmanager.cpp
++++ b/src/core/api/qwebengineextensionmanager.cpp
+@@ -7,6 +7,7 @@
+ #if QT_CONFIG(webengine_extensions)
+ #include "qwebengineextensioninfo_p.h"
+ #include "extensions/extension_manager.h"
++#include <QtCore/QVariant>
+ 
+ QT_BEGIN_NAMESPACE
+ 
+@@ -45,6 +46,7 @@ QWebEngineExtensionManager::QWebEngineExtensionManager(QtWebEngineCore::Extensio
+     : d_ptr(d)
+ {
+     d->q_ptr = this;
++    setProperty("_igaNativeExtensionNetwork", 1);
+ }
+ 
+ QWebEngineExtensionManager::~QWebEngineExtensionManager() { }
+diff --git a/src/core/common/extensions/extensions_client_qt.cpp b/src/core/common/extensions/extensions_client_qt.cpp
+index 71821a9..a475ff1 100644
+--- a/src/core/common/extensions/extensions_client_qt.cpp
++++ b/src/core/common/extensions/extensions_client_qt.cpp
+@@ -120,13 +120,14 @@ const GURL &ExtensionsClientQt::GetWebstoreUpdateURL() const
+ // extension blacklist URL.
+ bool ExtensionsClientQt::IsBlocklistUpdateURL(const GURL &url) const
+ {
+-    return true;
++    return url.SchemeIsHTTPOrHTTPS() && url.host_piece() == "www.gstatic.com"
++            && url.path_piece().starts_with("/chrome/extensions/blocklist/");
+ }
+ 
+ const GURL &ExtensionsClientQt::GetNewWebstoreBaseURL() const
+ {
+-    static GURL dummy;
+-    return dummy;
++    static const GURL baseUrl(extension_urls::kNewChromeWebstoreBaseURL);
++    return baseUrl;
+ }
+ 
+ // Returns the set of file paths corresponding to any images within an
+diff --git a/src/core/render_widget_host_view_qt.cpp b/src/core/render_widget_host_view_qt.cpp
+index 8552dfe..70d32e8 100644
+--- a/src/core/render_widget_host_view_qt.cpp
++++ b/src/core/render_widget_host_view_qt.cpp
+@@ -344,3 +344,3 @@ bool RenderWidgetHostViewQt::HasFocus()
+ {
+-    return m_delegate->hasKeyboardFocus();
++    return m_delegate && m_delegate->hasKeyboardFocus();
+ }
+@@ -380,2 +380,5 @@ void RenderWidgetHostViewQt::Hide()
+ {
++    m_deferredShow = false;
++    if (!m_delegate)
++        return;
+     Q_ASSERT(m_delegate);
+@@ -386,4 +389,3 @@ bool RenderWidgetHostViewQt::IsShowing()
+ {
+-    Q_ASSERT(m_delegate);
+-    return m_delegate->isVisible();
++    return m_delegate && m_delegate->isVisible();
+ }
 diff --git a/src/core/web_contents_adapter.h b/src/core/web_contents_adapter.h
 index 3a23f1c..d28280f 100644
 --- a/src/core/web_contents_adapter.h
