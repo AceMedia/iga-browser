@@ -990,7 +990,7 @@ index 0000000..33b1190
 +}  // namespace extensions
 diff --git a/qtwebengine/browser/extensions/api/proxy/proxy_settings.h b/qtwebengine/browser/extensions/api/proxy/proxy_settings.h
 new file mode 100644
-index 0000000..9052718
+index 0000000..c43c637
 --- /dev/null
 +++ b/qtwebengine/browser/extensions/api/proxy/proxy_settings.h
 @@ -0,0 +1,21 @@
@@ -1000,13 +1000,13 @@ index 0000000..9052718
 +#ifndef QTWEBENGINE_BROWSER_EXTENSIONS_API_PROXY_SETTINGS_H_
 +#define QTWEBENGINE_BROWSER_EXTENSIONS_API_PROXY_SETTINGS_H_
 +
++class ExtensionFunctionRegistry;
++
 +namespace content {
 +class BrowserContext;
 +}
 +
 +namespace extensions {
-+
-+class ExtensionFunctionRegistry;
 +
 +void RegisterQtProxySettings(ExtensionFunctionRegistry* registry);
 +void NotifyQtProxySettingsChanged(content::BrowserContext* context);
