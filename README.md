@@ -223,3 +223,11 @@ uBlock Origin Lite blocked a test ad in a regular tab. NordVPN opened Nord Accou
 ![uBlock Origin Lite selected and enabled in the IGA extension manager](https://iga.acemedia.ninja/assets/preview42/extensions-installed.png)
 
 [Install optional extensions (GIF)](https://iga.acemedia.ninja/assets/preview42/download-extensions.gif) · [Preview 42 guide](https://iga.acemedia.ninja/blog/install-optional-extensions/)
+
+### Check the current tab
+
+In Windows Preview 43, open **Settings → Chrome extensions → Check current tab…** from a regular tab in the extension profile. IGA compares a local sample ad with a control request.
+
+For NordVPN, sign in and connect from **Open controls**, then choose **Check again**. IGA verifies proxy control and compares the public IP of a sample request with a temporary reference. The dialog shows the result without listing either IP. Individual pages can have bypass rules.
+
+[Preview 43 verification guide and GIF](https://iga.acemedia.ninja/blog/check-ad-blocking-and-nordvpn/)
