@@ -29,12 +29,17 @@ def marker(address):
 
 def renderer_recovery(reload_page):
     from PyQt6.QtCore import Qt
-    from PyQt6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
+    from PyQt6.QtWidgets import QFrame, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
-    page = QWidget()
-    page.setObjectName("igaInternalBody")
+    page = QScrollArea()
+    page.setObjectName("igaInternalPage")
     page.setAccessibleName("Page stopped")
-    layout = QVBoxLayout(page)
+    page.setFrameShape(QFrame.Shape.NoFrame)
+    page.setWidgetResizable(True)
+    body = QWidget()
+    body.setObjectName("igaInternalBody")
+    page.setWidget(body)
+    layout = QVBoxLayout(body)
     layout.setContentsMargins(24, 24, 24, 24)
     layout.setSpacing(12)
     title = QLabel("Page stopped")
@@ -49,6 +54,7 @@ def renderer_recovery(reload_page):
     retry = QPushButton("Reload page")
     retry.clicked.connect(reload_page)
     layout.addWidget(retry, alignment=Qt.AlignmentFlag.AlignLeft)
+    page.setFocusProxy(retry)
     layout.addStretch()
     return page
 

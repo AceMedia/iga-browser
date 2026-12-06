@@ -1478,7 +1478,7 @@ def build(win, host, initial_url=None, restore_urls=()):
                 st["private_profile"], st["private_downloads"] = session, temporary
             return st["private_profile"]
 
-        def end_private_session():
+        def end_private_session(last_view=None):
             private = st.pop("private_profile", None)
             if private is None:
                 return
@@ -1488,8 +1488,11 @@ def build(win, host, initial_url=None, restore_urls=()):
                     entry["req"].cancel()
             st.pop("private_cookie_store", None)
             private.destroyed.connect(lambda: temporary.cleanup())
-            # Let the page and view deletions finish before releasing their shared profile.
-            QTimer.singleShot(0, private.deleteLater)
+            if last_view is None:
+                private.deleteLater()
+            else:
+                # Let both the last page and its containing view finish destruction first.
+                last_view.destroyed.connect(private.deleteLater)
 
         page.caption_details = lambda: tuple((st["info"].get(pid, {}).get("icon"),
                                                bool(st["info"].get(pid, {}).get("private")))
@@ -2660,9 +2663,10 @@ def build(win, host, initial_url=None, restore_urls=()):
                 if pid not in st["info"] or status == wp.RenderProcessTerminationStatus.NormalTerminationStatus:
                     return
                 state = info(pid)
-                state.update(renderer_crashed=True, background_loading=False)
-                loading(pid, False)
+                state["renderer_crashed"] = True
                 if not state.get("own") and _web(view.url().toString()):
+                    state["background_loading"] = False
+                    loading(pid, False)
                     show_native(pid, "renderer_stopped")
 
             wp.renderer_observer = wp.renderProcessTerminated.connect(renderer_terminated)
@@ -3180,8 +3184,10 @@ def build(win, host, initial_url=None, restore_urls=()):
                     inspector.parent().close()
             engine_page = view.page()
             QObject.disconnect(engine_page.renderer_observer)
-            engine_page.deleteLater()            # release the page before its profile
-            view.deleteLater()
+            view.stop()
+            if closed.get("private") and not any(item.get("private") for item in st["info"].values()):
+                end_private_session(view)
+            view.deleteLater()                   # the view owns its page
             if holder is not None:
                 holder.deleteLater()
             if fresh is not None:
@@ -3191,8 +3197,6 @@ def build(win, host, initial_url=None, restore_urls=()):
             choose(pages.current)
             page.caption_details_changed.emit()
             page.session_changed.emit()
-            if closed.get("private") and not any(item.get("private") for item in st["info"].values()):
-                end_private_session()
 
         def reopen_page():
             address = st.get("last_closed_page")
@@ -3866,6 +3870,7 @@ def build(win, host, initial_url=None, restore_urls=()):
                 engine_page.deleteLater()
             QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
             end_private_session()
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
         def recolour():
             for browser_view in st["views"].values():
