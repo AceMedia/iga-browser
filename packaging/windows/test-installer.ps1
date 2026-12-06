@@ -26,6 +26,31 @@ function Get-ActiveRuntime {
     if ($slot -cnotin @("runtime-a", "runtime-b")) { throw "Invalid runtime selector: '$slot'." }
     return Join-Path $destination $slot
 }
+function Confirm-TestTabRestore($runtime) {
+    $scope = [System.Windows.Automation.TreeScope]
+    $element = [System.Windows.Automation.AutomationElement]
+    $invokePattern = [System.Windows.Automation.InvokePattern]
+    $dialogName = [System.Windows.Automation.PropertyCondition]::new($element::NameProperty, 'Reopen previous tabs?')
+    $buttonName = [System.Windows.Automation.PropertyCondition]::new($element::NameProperty, 'Reopen tabs')
+    foreach ($process in Get-Process -Name pythonw -ErrorAction SilentlyContinue) {
+        if ($process.Path -ne (Join-Path $runtime 'pythonw.exe')) { continue }
+        $processId = [System.Windows.Automation.PropertyCondition]::new($element::ProcessIdProperty, $process.Id)
+        $dialogCondition = [System.Windows.Automation.AndCondition]::new($processId, $dialogName)
+        try {
+            $dialog = $element::RootElement.FindFirst($scope::Children, $dialogCondition)
+            if (!$dialog) { continue }
+            $button = $dialog.FindFirst($scope::Descendants, $buttonName)
+            $action = $null
+            if ($button -and $button.Current.IsEnabled -and $button.TryGetCurrentPattern($invokePattern::Pattern, [ref]$action)) {
+                $action.Invoke()
+                return $true
+            }
+        } catch [System.Windows.Automation.ElementNotAvailableException] {
+            continue
+        }
+    }
+    return $false
+}
 $setup = (Resolve-Path "dist/IGA-Setup-windows-x64.exe").Path
 $previousSetup = Join-Path $env:RUNNER_TEMP "IGA-Upgrade-Baseline.exe"
 $previousRelease = "https://github.com/AceMedia/iga-browser/releases/download/v0.1.0-preview.39"
@@ -114,17 +139,25 @@ updates.start_install(folder, ("v" + sys.argv[5], digest, setup.stat().st_size),
     $marker = Join-Path $staging "applying-update"
     $deadline = (Get-Date).AddSeconds(120)
     if ($browserProfile) {
+        Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+        $restoreConfirmed = $false
         $logPath = Join-Path $browserProfile "update-log.txt"
         $log = ""
         while ((Get-Date) -lt $deadline) {
+            $activeRuntime = Get-ActiveRuntime
+            if (!$restoreConfirmed -and $activeRuntime -ne $previousRuntime) {
+                $restoreConfirmed = Confirm-TestTabRestore $activeRuntime
+                if ($restoreConfirmed) { Write-Output 'Confirmed the installed browser tab restore prompt.' }
+            }
             if (Test-Path $logPath) {
                 $log = Get-Content -Raw $logPath
-                if ($log -match "Changelog (loaded|did not load|load timed out)" -and
+                if ($restoreConfirmed -and $log -match "Changelog (loaded|did not load|load timed out)" -and
                     $log -match "Restored 4 regular tabs\.") { break }
             }
             Start-Sleep -Milliseconds 250
         }
         $version = [regex]::Escape("v$expectedVersion")
+        if (!$restoreConfirmed) { throw "The installed browser did not offer its tab restore prompt: $log" }
         if ($log -notmatch "Setup installed IGA $version\." -or
             $log -notmatch "The updater relaunched IGA $version\." -or
             $log -notmatch "Restored 4 regular tabs\." -or
