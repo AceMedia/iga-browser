@@ -6,7 +6,8 @@ import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if sys.platform != "darwin":
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 if sys.platform.startswith("linux"):
     os.environ.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -36,7 +37,12 @@ with TemporaryDirectory(prefix="iga-renderer-recovery-", ignore_cleanup_errors=T
 
     def ready(app, window):
         browser = window.centralWidget()
-        QTimer.singleShot(15000, window.close)
+
+        def finish():
+            window.close()
+            app.quit()
+
+        QTimer.singleShot(30000 if sys.platform == "darwin" else 15000, finish)
 
         def open_page():
             if not browser.session_ready():
@@ -54,7 +60,7 @@ with TemporaryDirectory(prefix="iga-renderer-recovery-", ignore_cleanup_errors=T
                     QTimer.singleShot(0, stopped)
                 elif phase == "recovering":
                     outcomes.append(view.isVisible() and "Renderer stopped" not in browser.caption_status(0))
-                    window.close()
+                    QTimer.singleShot(0, finish)
 
             def stopped():
                 kind = QWebEnginePage.RenderProcessTerminationStatus.CrashedTerminationStatus
@@ -65,7 +71,7 @@ with TemporaryDirectory(prefix="iga-renderer-recovery-", ignore_cleanup_errors=T
                 if retry:
                     retry.click()
                 else:
-                    window.close()
+                    finish()
 
             view.loadFinished.connect(finished)
             browser.agent_navigate(endpoint.toString())

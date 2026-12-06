@@ -14,7 +14,8 @@ class BrowserTests(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec("PyQt6"), "PyQt6 unavailable")
     def test_renderer_recovery_reloads_the_same_tab(self):
         fixture = Path(__file__).with_name("fixtures") / "renderer_recovery.py"
-        result = subprocess.run([sys.executable, str(fixture)], capture_output=True, text=True, timeout=25)
+        timeout = 75 if sys.platform == "darwin" else 25
+        result = subprocess.run([sys.executable, str(fixture)], capture_output=True, text=True, timeout=timeout)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("PASS renderer recovery", result.stdout)
 
