@@ -135,10 +135,10 @@ index 9d2559e..5433cd0 100644
  
  void ExtensionInstaller::uninstallExtension(scoped_refptr<const Extension> extension)
 diff --git a/src/core/extensions/extension_loader.cpp b/src/core/extensions/extension_loader.cpp
-index eafb641..095940e 100644
+index eafb641..3aa1c70 100644
 --- a/src/core/extensions/extension_loader.cpp
 +++ b/src/core/extensions/extension_loader.cpp
-@@ -11,13 +11,19 @@
+@@ -11,13 +11,23 @@
  #include "base/files/file_path.h"
  #include "base/files/file_util.h"
  #include "base/task/sequenced_task_runner.h"
@@ -155,10 +155,14 @@ index eafb641..095940e 100644
  #include "extensions/browser/extension_registry_observer.h"
  #include "extensions/common/file_util.h"
 +#include "qtwebengine/browser/extensions/api/permissions/permissions_api.h"
++
++// Qt WebEngine omits the sync ordinal implementation. ExtensionPrefs uses
++// an invalid page ordinal when installing an ordinary extension.
++syncer::StringOrdinal::StringOrdinal() : is_valid_(false) {}
  
  using namespace extensions;
  
-@@ -65,7 +71,15 @@ ExtensionLoader::LoadingInfo ExtensionLoader::loadExtensionOnFileThread(const ba
+@@ -65,7 +75,15 @@
          return result;
      }
  
@@ -175,7 +179,7 @@ index eafb641..095940e 100644
      return result;
  }
  
-@@ -80,12 +94,28 @@ void ExtensionLoader::loadExtension(const base::FilePath &path)
+@@ -80,12 +98,28 @@
              base::BindOnce(&ExtensionLoader::loadExtensionFinished, m_weakFactory.GetWeakPtr()));
  }
  
@@ -208,7 +212,7 @@ index eafb641..095940e 100644
  }
  
  void ExtensionLoader::reloadExtension(const std::string &id)
-@@ -103,7 +133,7 @@ void ExtensionLoader::loadExtensionFinished(const LoadingInfo &loadingInfo)
+@@ -103,7 +137,7 @@
      scoped_refptr<const Extension> extension = loadingInfo.extension;
      Q_ASSERT(extension);
  
@@ -217,7 +221,7 @@ index eafb641..095940e 100644
      m_manager->onExtensionLoaded(extension.get());
  }
  
-@@ -125,8 +155,13 @@ void ExtensionLoader::disableExtension(const std::string &id)
+@@ -125,8 +159,13 @@
  
  void ExtensionLoader::enableExtension(const std::string &id)
  {
