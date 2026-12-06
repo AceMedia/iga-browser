@@ -69,8 +69,13 @@ def check_popup(folder, address, addon, screenshot=None):
                     if fields and fields.get("ready"):
                         result.append(fields)
                         if screenshot:
-                            dialog.grab().save(str(screenshot))
-                        window.close()
+                            def save_screenshot():
+                                dialog.grab().save(str(screenshot))
+                                window.close()
+
+                            QTimer.singleShot(650, save_screenshot)
+                        else:
+                            window.close()
                     elif attempts:
                         QTimer.singleShot(200, lambda: capture(attempts - 1))
                     else:
@@ -80,10 +85,12 @@ def check_popup(folder, address, addon, screenshot=None):
                 web.page().runJavaScript('''(() => {
                     const label = document.querySelector('#filteringModeText label')?.textContent.trim();
                     const hostname = document.querySelector('#hostname')?.textContent.trim();
-                    const localized = chrome.i18n.getMessage('popupFilteringModeLabel');
+                    const localized = chrome.i18n?.getMessage('popupFilteringModeLabel');
+                    const slider = document.querySelector('.filteringModeSlider');
                     return {hostname, label, localized, ready:
                         document.documentElement.classList.contains('isHTTP') &&
-                        hostname === '127.0.0.1' && !!localized && label === localized};
+                        hostname === '127.0.0.1' && !!localized && label === localized &&
+                        slider && getComputedStyle(slider).visibility === 'visible'};
                 })()''', inspected)
 
             QTimer.singleShot(400, lambda: capture(65))
