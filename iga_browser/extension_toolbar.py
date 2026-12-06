@@ -28,17 +28,18 @@ def extension_icon(info):
 
 
 class ExtensionToolbar(QWidget):
-    def __init__(self, window, controller, open_address, button_size, icon_size, parent):
+    def __init__(self, window, controller, open_address, ensure_tab, button_size, icon_size, parent):
         super().__init__(parent)
         self.setObjectName("igaExtensionToolbar")
         self.host_window = window
         self.controller = controller
         self.open_address = open_address
+        self.ensure_tab = ensure_tab
         self.button_size = button_size
         self.icon_size = icon_size
         self.buttons = {}
         self.capacity = 0
-        self.regular = False
+        self.in_scope = False
         self.strip = QHBoxLayout(self)
         self.strip.setContentsMargins(0, 0, 0, 0)
         self.strip.setSpacing(0)
@@ -81,31 +82,31 @@ class ExtensionToolbar(QWidget):
             button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             button.customContextMenuRequested.connect(
                 lambda point, k=key, b=button: self.show_context(k, b.mapToGlobal(point)))
-        self.show_scope(self.regular, self.capacity)
+        self.show_scope(self.in_scope, self.capacity)
 
-    def show_scope(self, regular, capacity):
-        self.regular, self.capacity = regular, capacity
+    def show_scope(self, in_scope, capacity):
+        self.in_scope, self.capacity = in_scope, capacity
         overflow = len(self.buttons) > capacity
         visible = max(0, capacity - int(overflow))
         for index, button in enumerate(self.buttons.values()):
-            button.setVisible(regular and index < visible)
-        self.more.setVisible(regular and overflow)
-        self.setVisible(regular and bool(self.buttons))
+            button.setVisible(in_scope and index < visible)
+        self.more.setVisible(in_scope and overflow)
+        self.setVisible(in_scope and bool(self.buttons))
 
     def open(self, key, anchor):
         info = self.controller.installed().get(key)
-        if not self.regular or info is None or not info.isEnabled():
+        if not self.in_scope or info is None or not info.isEnabled():
             return
         if not info.actionPopupUrl().isEmpty():
             self.controller.open_controls(self.host_window, info, self.open_address, anchor=anchor)
         elif not self.controller.settings_url(info).isEmpty():
             self.controller.open_controls(self.host_window, info, self.open_address, show_options=True)
         else:
-            self.controller.show(self.host_window, self.open_address, selection=key)
+            self.controller.show(self.host_window, self.open_address, ensure_tab=self.ensure_tab, selection=key)
 
     def show_context(self, key, point):
         info = self.controller.installed().get(key)
-        if not self.regular or info is None or not info.isEnabled():
+        if not self.in_scope or info is None or not info.isEnabled():
             return
         menu = QMenu(self)
         menu.addAction("Open controls", lambda: self.open(key, self.buttons[key]))
@@ -114,7 +115,7 @@ class ExtensionToolbar(QWidget):
                                      self.host_window, info, self.open_address, show_options=True))
         options.setEnabled(not self.controller.settings_url(info).isEmpty())
         menu.addAction("Manage extensions…",
-                       lambda: self.controller.show(self.host_window, self.open_address, selection=key))
+                       lambda: self.controller.show(self.host_window, self.open_address, ensure_tab=self.ensure_tab, selection=key))
         menu.addSeparator()
         menu.addAction("Disable extension", lambda: self.controller.set_enabled(info, False))
         menu.exec(point)

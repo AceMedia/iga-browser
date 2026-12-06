@@ -235,13 +235,15 @@ def run(mode, addon, port, check, *, expected_ruleset=None):
                 finish("IGA's native extension profile did not start")
                 return
             manager = controller.manager
+            ordinary = browser.agent_view()
+            browser.open_extension_tab()
             regular = browser.agent_view()
             browser.open_private_tab()
             private = browser.agent_view()
             if not private.page().profile().isOffTheRecord() or regular.page().profile().isOffTheRecord():
                 finish("The fixture did not obtain distinct regular and private IGA tabs")
                 return
-            browser.select_caption_tab(0)
+            browser.select_caption_tab(1)
             extension = None
 
             def disabled():
@@ -253,19 +255,19 @@ def run(mode, addon, port, check, *, expected_ruleset=None):
 
             def confirm_script():
                 if expected_ruleset != "test":
-                    visit(private, "private", disabled)
+                    visit(ordinary, "ordinary", lambda: visit(private, "private", disabled))
                     return
 
                 def checked(value):
                     if value == "yes":
-                        visit(private, "private", disabled)
+                        visit(ordinary, "ordinary", lambda: visit(private, "private", disabled))
                     else:
                         finish("The registered script did not run in the regular IGA tab.")
 
                 regular.page().runJavaScript("document.documentElement.dataset.igaScriptRan", checked)
 
             def open_controls():
-                controller.open_controls(window, extension, browser.open_external)
+                controller.open_controls(window, extension, browser.open_extension_tab)
                 dialog = controller.control_dialogs.get(extension.id())
                 view = dialog.findChild(QWebEngineView) if dialog is not None else None
                 if view is None:
@@ -373,8 +375,8 @@ def dnr_check(addon, *, expected_ruleset):
 
     def check(results):
         print(f"Ad requests reaching loopback: {hits}", flush=True)
-        return results == {"baseline": "yes", "enabled": None, "private": "yes", "disabled": "yes"} and (
-            hits == ["baseline", "private", "disabled"]
+        return results == {"baseline": "yes", "enabled": None, "ordinary": "yes", "private": "yes", "disabled": "yes"} and (
+            hits == ["baseline", "ordinary", "private", "disabled"]
         )
 
     with serve(respond) as port:
@@ -399,7 +401,8 @@ def proxy_check(directory):
             api == {"windows": True, "proxy": True, "privacy": True, "authListener": True,
                     "windowType": "normal", "privacyPolicy": "disable_non_proxied_udp",
                     "control": "controlled_by_this_extension", "proxyChange": "pac_script"}
-            and results.get("baseline") == results.get("private") == results.get("disabled") == "direct"
+            and results.get("baseline") == results.get("ordinary") == results.get("private")
+            == results.get("disabled") == "direct"
             and results.get("enabled") == "proxied"
             and [auth for target, auth in hits if target == url] == [False, True]
         )

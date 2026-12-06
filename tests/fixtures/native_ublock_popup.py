@@ -53,6 +53,7 @@ def check_popup(folder, address, addon, screenshot=None):
                 window.close()
                 return
             browser.chrome_extensions.set_enabled(info, True)
+            browser.open_extension_tab()
             regular = browser.agent_view()
             regular.loadFinished.connect(lambda ok: QTimer.singleShot(350, open_popup)
                                          if ok and regular.url().toString() == address else None)

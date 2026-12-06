@@ -27,10 +27,10 @@ class ChromeExtensionTests(unittest.TestCase):
                         self.assertEqual(read_manifest(folder, network_apis=True), ("Example", (permission,)))
 
     @unittest.skipUnless(importlib.util.find_spec("PyQt6"), "Qt is not installed")
-    def test_settings_install_uses_regular_tabs_and_persists_the_extension(self):
+    def test_extension_tabs_are_isolated_and_restore_extension_settings(self):
         if not sys.platform.startswith("win"):
             self.skipTest("Native extension profile has been verified on Windows")
         fixture = Path(__file__).with_name("fixtures") / "native_extensions_smoke.py"
         process = subprocess.run([sys.executable, str(fixture)], capture_output=True, encoding="utf-8",
-                                 errors="replace", timeout=85)
+                                 errors="replace", timeout=110)
         self.assertEqual(process.returncode, 0, process.stdout + process.stderr)

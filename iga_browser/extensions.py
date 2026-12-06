@@ -1,4 +1,4 @@
-"""On-demand Chrome extensions for IGA's regular Qt WebEngine profile."""
+"""On-demand Chrome extensions for IGA's dedicated Qt WebEngine profile."""
 import hashlib
 import json
 import os
@@ -71,6 +71,8 @@ class Extensions:
         for signal in (self.manager.loadFinished, self.manager.installFinished,
                        self.manager.unloadFinished, self.manager.uninstallFinished):
             signal.connect(lambda _info: self.changes.changed.emit())
+        for info in self.manager.extensions():
+            self.restore_enabled(info)
 
     def installed(self):
         return {info.id(): info for info in self.manager.extensions()
@@ -120,6 +122,11 @@ class Extensions:
         dialog = self.control_dialogs.get(extension_id)
         if dialog is not None:
             QTimer.singleShot(0, dialog.close)
+
+    def dismiss_action_controls(self):
+        for key in tuple(self.control_dialogs):
+            if isinstance(key, str):
+                self.dismiss_controls(key)
 
     def settings_url(self, info):
         from PyQt6.QtCore import QUrl
@@ -248,7 +255,7 @@ class Extensions:
                 if not name.startswith("_") and isinstance(details, dict)
                 and isinstance(details.get("description"), str)}
 
-    def show(self, window, open_address, *, selection=None):
+    def show(self, window, open_address, *, ensure_tab, selection=None):
         from PyQt6.QtCore import QTimer, Qt
         from PyQt6.QtWebEngineCore import qWebEngineChromiumVersion
         from PyQt6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QLabel, QListWidget,
@@ -433,6 +440,8 @@ class Extensions:
         def open_selected(show_options=False):
             info = self.installed().get(selected())
             if info is not None and info.isEnabled():
+                if not show_options and not ensure_tab():
+                    return
                 dialog.accept()
                 self.open_controls(window, info, open_address, show_options=show_options)
 

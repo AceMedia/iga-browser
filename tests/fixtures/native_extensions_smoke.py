@@ -44,16 +44,28 @@ if len(sys.argv) == 1:
         {
           "manifest_version": 3, "name": "IGA native scope test", "version": "1.0",
           "content_scripts": [{"matches": ["http://127.0.0.1/*"], "js": ["mark.js"], "run_at": "document_end"}],
+          "permissions": ["storage"],
           "action": {"default_popup": "controls.html"}
         }
         """, encoding="utf-8")
         (root / "addon" / "mark.js").write_text("document.documentElement.dataset.igaAddon = 'enabled';",
                                                encoding="utf-8")
-        (root / "addon" / "controls.html").write_text("<title>Extension controls</title>", encoding="utf-8")
+        (root / "addon" / "controls.html").write_text(
+            '<title>Extension controls</title><script src="storage.js" defer></script>', encoding="utf-8")
+        (root / "addon" / "storage.js").write_text("""
+            chrome.storage.local.get('test').then(async ({test}) => {
+                if (test === 'saved-config') {
+                    document.title = 'saved-config';
+                } else {
+                    await chrome.storage.local.set({test: 'saved-config'});
+                    document.title = 'initialized';
+                }
+            }).catch(error => { document.title = String(error); });
+        """, encoding="utf-8")
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            for mode in ("install", "reopen", "off"):
+            for mode in ("install", "reopen", "off", "reopen"):
                 subprocess.run([sys.executable, __file__, str(root), str(server.server_port), mode],
                                check=True, timeout=25)
         finally:
@@ -71,6 +83,7 @@ from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWidgets import QFileDialog, QListWidget, QMessageBox, QPushButton
 
 from iga_browser import desktop, dialogs, extensions
+from iga_browser.extension_toolbar import ExtensionToolbar
 
 root = Path(sys.argv[1])
 origin = "http://127.0.0.1:" + sys.argv[2]
@@ -131,30 +144,42 @@ def ready(app, window):
             if errors:
                 return
 
-            def verify_controls():
-                popup = next((dialog for dialog in app.topLevelWidgets()
-                              if dialog.windowTitle() == "IGA native scope test"), None)
-                if popup is None:
-                    errors.append("Extension controls did not open in IGA")
-                    finish()
-                    return
-                controls_view = popup.findChild(QWebEngineView)
-                if controls_view.url().scheme() != "chrome-extension":
-                    QTimer.singleShot(50, verify_controls)
-                    return
-                popup.close()
-                verify_tabs()
-
-            QTimer.singleShot(50, verify_controls)
+            verify_controls()
         elif mode == "reopen":
             controller = page.chrome_extensions
-            if not any(info.isEnabled() for info in controller.installed().values()):
+            extension = next((item for item in controller.installed().values() if item.isEnabled()), None)
+            if extension is None:
                 QTimer.singleShot(50, start)
                 return
-            verify_tabs()
+            page.open_extension_tab()
+            controller.open_controls(window, extension, page.open_extension_tab)
+            verify_controls()
         else:
             assert page.chrome_extensions is None
             verify_tabs()
+
+    def verify_controls():
+        def verify():
+            popup = next((dialog for dialog in app.topLevelWidgets()
+                          if dialog.windowTitle() == "IGA native scope test"), None)
+            if popup is None:
+                errors.append("Extension controls did not open in IGA")
+                finish()
+                return
+            controls_view = popup.findChild(QWebEngineView)
+            title = controls_view.title()
+            if title in ("", "Extension controls") or controls_view.url().scheme() != "chrome-extension":
+                QTimer.singleShot(50, verify)
+                return
+            expected = "initialized" if mode == "install" else "saved-config"
+            if title != expected:
+                errors.append(f"Extension storage returned {title!r}, expected {expected!r}")
+                finish()
+                return
+            popup.close()
+            verify_tabs()
+
+        QTimer.singleShot(50, verify)
 
     def verify_tabs():
         def verify_host():
@@ -209,7 +234,7 @@ def ready(app, window):
                     view.page().runJavaScript("document.documentElement.dataset.igaAddon || null", marker_read)
 
                 def marker_read(value):
-                    if ok and mode != "off" and label != "private" and value is None:
+                    if ok and mode != "off" and label in ("first", "second") and value is None:
                         # The renderer can deliver loadFinished before running the document_end script.
                         QTimer.singleShot(30, read_marker)
                         return
@@ -225,7 +250,7 @@ def ready(app, window):
             results[label] = value
             if not ok:
                 errors.append(f"{label} failed to load")
-            if len(results) == 3:
+            if len(results) == 4:
                 if mode != "off":
                     try:
                         verify_host()
@@ -234,10 +259,19 @@ def ready(app, window):
                         errors.append(repr(error))
                 QTimer.singleShot(0, finish)
 
+        toolbar = window.findChild(ExtensionToolbar)
+        if mode != "off":
+            assert page.agent_is_extension() and toolbar.isVisible()
+            assert page.agent_view().page().profile() is page.chrome_extensions.profile
         check(page.agent_view(), "first")
-        page.open_external(origin + "/second")
+        open_second = page.open_external if mode == "off" else page.open_extension_tab
+        open_second(origin + "/second")
         check(page.agent_view(), "second", navigate=False)
+        page.open_external(origin + "/ordinary")
+        check(page.agent_view(), "ordinary", navigate=False)
+        assert not page.agent_is_extension() and (toolbar is None or not toolbar.isVisible())
         page.open_private_tab()
+        assert not page.agent_is_extension() and (toolbar is None or not toolbar.isVisible())
         check(page.agent_view(), "private")
 
     def timeout():
@@ -254,5 +288,5 @@ def ready(app, window):
 desktop.main([], folder=profile, on_ready=ready)
 expected = "enabled" if mode != "off" else None
 assert not errors, errors
-assert results == {"first": expected, "second": expected, "private": None}, results
+assert results == {"first": expected, "second": expected, "ordinary": None, "private": None}, results
 print(f"{mode}: {results}", flush=True)

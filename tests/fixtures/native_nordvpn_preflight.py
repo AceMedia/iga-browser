@@ -142,7 +142,7 @@ def run(addon, profile, *, live_routing=False):
                 if info is None:
                     status.setText("NordVPN is unavailable in this test profile.")
                     return None
-                controller.open_controls(window, info, browser.open_external)
+                controller.open_controls(window, info, browser.open_extension_tab)
                 return controller.control_dialogs.get(NORDVPN_ID)
 
             def check():
@@ -165,7 +165,7 @@ def run(addon, profile, *, live_routing=False):
                     finish("IGA could not open a regular tab for the routing check")
                     return
                 regular = browser.agent_view()
-                if regular.page().profile().isOffTheRecord():
+                if regular.page().profile() is not browser.chrome_extensions.profile:
                     finish("IGA could not obtain a regular tab for the routing check")
                     return
                 probe_egress(regular, callback)
@@ -313,7 +313,7 @@ def run(addon, profile, *, live_routing=False):
                     finish("The NordVPN extension is absent from the IGA profile")
                     return
                 manager.setExtensionEnabled(info, True)
-                controller.open_controls(window, info, browser.open_external)
+                controller.open_controls(window, info, browser.open_extension_tab)
                 popup = controller.control_dialogs.get(NORDVPN_ID)
                 view = popup.findChild(QWebEngineView) if popup is not None else None
                 if view is None:
@@ -329,6 +329,7 @@ def run(addon, profile, *, live_routing=False):
                 QTimer.singleShot(0, enabled)
 
             def load_extension():
+                browser.open_extension_tab()
                 manager.loadFinished.connect(loaded)
                 manager.loadExtension(str(addon))
 

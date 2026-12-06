@@ -120,13 +120,22 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
         if private_mode or not preferences.value("restore_tabs", False, type=bool):
             return ()
         values = preferences.value("saved_tabs", [], type=list)
-        return tuple(url for item in values if isinstance(item, str)
-                     if (url := browser.external_address(item)))[:browser.DESKTOP_PAGES]
+        enabled = preferences.value(extensions.PROFILE_SETTING, False, type=bool)
+        key = "saved_extension_tab_positions"
+        positions = (set(preferences.value(key, [], type=list)) if preferences.contains(key)
+                     else {str(index) for index in range(len(values))} if enabled else set())
+        records = ((browser.external_address(item), str(index) in positions)
+                   for index, item in enumerate(values) if isinstance(item, str))
+        return tuple((url, extension) for url, extension in records
+                     if url and (enabled or not extension))[:browser.DESKTOP_PAGES]
 
     def save_session():
         if (not private_mode and view.session_ready()
                 and preferences.value("restore_tabs", False, type=bool)):
-            preferences.setValue("saved_tabs", list(view.session_urls()))
+            records = view.session_records()
+            preferences.setValue("saved_tabs", [url for url, _extension in records])
+            preferences.setValue("saved_extension_tab_positions",
+                                 [str(index) for index, (_url, extension) in enumerate(records) if extension])
             preferences.sync()
 
     def load_settings():
@@ -466,9 +475,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             QDockWidget#igaDevToolsDock::title { background: $panel; color: $text; border-bottom: 1px solid $border; padding: 4px; }
             QLabel#igaTransferLabel { color: $accent; font-size: 11px; border-left: 1px solid $border; }
             QPushButton#igaPrivateButton { background: $bg; border: none; border-right: 1px solid $border; padding: 0; }
-            QPushButton#igaMinimiseButton, QPushButton#igaMinimiseButton:focus {
-                border-left: 1px solid $border; border-right: 1px solid $border;
-            }
+            QFrame#igaCaptionControlDivider { background: $border; }
             QPushButton#igaPrivateButton:checked, QPushButton#igaPrivateButton:hover,
             QPushButton#igaPrivateButton:focus { color: $accent; }
             QToolButton#igaSiteInfo { background: transparent; border: none; }
@@ -575,7 +582,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
 
         def log_restored(count):
             noun = "tab" if count == 1 else "tabs"
-            updates.log_update(folder, f"Restored {count} regular {noun}.")
+            updates.log_update(folder, f"Restored {count} web {noun}.")
 
         view.session_changed.connect(schedule_session_save)
         view.session_restored.connect(log_restored)
@@ -626,6 +633,8 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
         window.update()
         escape.setEnabled(pane is view)
         if pane is not view:
+            if view.chrome_extensions is not None:
+                view.chrome_extensions.dismiss_action_controls()
             pane.setFocus()
 
     def auxiliary_details():
@@ -759,7 +768,8 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
 
         def manage_extensions():
             if view.chrome_extensions is not None:
-                view.chrome_extensions.show(window, view.open_external)
+                view.chrome_extensions.show(window, view.open_extension_tab,
+                                            ensure_tab=view.ensure_extension_tab)
             elif not browser.use_disk_profile(window.settings):
                 dialogs.information(window, "Chrome extensions",
                                     "Chrome extensions require a regular profile that keeps site data.")
@@ -771,7 +781,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             else:
                 change_extension_mode(True)
 
-        extensions_mode = addons.addAction("Use extension profile")
+        extensions_mode = addons.addAction("Enable extension tabs")
         extensions_mode.setCheckable(True)
         extensions_mode.setChecked(preferences.value(extensions.PROFILE_SETTING, False, type=bool))
 
@@ -785,10 +795,10 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
                 dialogs.information(window, "Chrome extensions",
                                     "Turn on Keep site logins and data in Settings before using an extension profile.")
                 return
-            message = ("Regular tabs will use the extension profile, which keeps its own site logins and data."
-                       if enabled else "Regular tabs will return to your usual profile and its site logins and data.")
+            message = ("You can open extension tabs with their own site logins, extensions and settings."
+                       if enabled else "Extension tabs will close. IGA will keep your installed extensions and their settings.")
             if preferences.value("restore_tabs", False, type=bool):
-                message += " IGA will ask whether to reopen your regular web tabs."
+                message += " IGA will ask whether to reopen eligible web tabs."
             else:
                 message += " Tabs will close when IGA restarts."
             if (preferences.value("restore_tabs", False, type=bool)
@@ -807,6 +817,14 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
                 extension_restart = None
 
         extensions_mode.triggered.connect(change_extension_mode)
+        def new_extension_tab():
+            if view.chrome_extensions is not None:
+                view.open_extension_tab()
+            else:
+                manage_extensions()
+
+        window.open_extension_tab = new_extension_tab
+        addons.addAction("New extension tab", new_extension_tab)
         addons.addAction("Manage extensions…", manage_extensions)
 
         def check_current_tab():
@@ -818,7 +836,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             elif (window.active_auxiliary() >= 0 or current is None
                   or current.page().profile() is not controller.profile):
                 dialogs.information(window, "Check current tab",
-                                    "Select a regular tab in the extension profile to check uBlock Origin Lite and NordVPN.")
+                                    "Select an extension tab to check uBlock Origin Lite and NordVPN.")
             else:
                 from . import extension_checks
 
@@ -869,6 +887,7 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
         else:
             session_timer.stop()
             preferences.remove("saved_tabs")
+            preferences.remove("saved_extension_tab_positions")
         preferences.sync()
         if preferences.status() != QSettings.Status.NoError:
             restore.setChecked(preferences.value("restore_tabs", False, type=bool))

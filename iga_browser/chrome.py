@@ -600,6 +600,18 @@ def build_menu_bar(window, browser_view):
         browser_view.key_act("new")
 
     new_tab.clicked.connect(open_web_tab)
+    new_tab.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+
+    def new_tab_menu(position):
+        callback = getattr(window, "open_extension_tab", None)
+        if callback is not None:
+            menu = QMenu(new_tab)
+            menu.addAction("New tab", open_web_tab)
+            menu.addAction("New extension tab", callback)
+            menu.aboutToHide.connect(menu.deleteLater)
+            menu.popup(new_tab.mapToGlobal(position))
+
+    new_tab.customContextMenuRequested.connect(new_tab_menu)
     row.addWidget(tabs)
     private = QPushButton(header)
     private.setObjectName("igaPrivateButton")
@@ -1190,6 +1202,12 @@ def build_menu_bar(window, browser_view):
             image = bitmap_image(window_glyphs[name], progress_colour, scale=2)
             painter = QPainter(self)
             painter.drawImage((self.width() - image.width()) // 2, (self.height() - image.height()) // 2, image)
+
+    if custom_frame:
+        divider = QFrame(header)
+        divider.setObjectName("igaCaptionControlDivider")
+        divider.setFixedWidth(1)
+        row.addWidget(divider)
 
     for name, action in (("Minimise", window.showMinimized),
                          ("Maximise or restore", toggle_maximised),

@@ -870,14 +870,13 @@ def title_slots(width, first=False, last=False):
 
 
 def address_slots(width, editing=False, first=False, last=False):
-    """Where things sit inside the current page's tab: {'mark', 'favicon', 'text'} as (x, y, w, h). The mark
-    starts PAD inside the left wall, as the favicon does on the other tabs, then the favicon, then the words, which
-    end PAD inside the right wall; all on one centre line. While typing there is no favicon ('favicon' is None)."""
+    """Place the favicon, security mark and text on the same centre line."""
     left, right = visible_box(width, first, last, True)
     c = centre_line(True)
-    mark = (left + PAD, c - FAVICON // 2, FAVICON, FAVICON)
-    favicon = None if editing else (mark[0] + FAVICON + ICON_GAP, c - FAVICON // 2, FAVICON, FAVICON)
-    x = (favicon or mark)[0] + FAVICON + TEXT_GAP
+    first_icon = (left + PAD, c - FAVICON // 2, FAVICON, FAVICON)
+    favicon = None if editing else first_icon
+    mark = first_icon if editing else (first_icon[0] + FAVICON + ICON_GAP, *first_icon[1:])
+    x = mark[0] + FAVICON + TEXT_GAP
     return {"mark": mark, "favicon": favicon, "text": (x, c - FONT_PX // 2, max(0, right - PAD - x), FONT_PX)}
 
 
@@ -1220,8 +1219,8 @@ def build(win, host, initial_url=None, restore_urls=()):
     from pathlib import Path
     from . import diagnostics, media
     from .navigation import ReloadButton
-    from PyQt6.QtCore import QCoreApplication, QEvent, QObject, QSignalBlocker, QSize, QStringListModel, Qt, QTimer, QUrl, pyqtSignal
-    from PyQt6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QShortcut
+    from PyQt6.QtCore import QCoreApplication, QEvent, QObject, QRect, QSignalBlocker, QSize, QStringListModel, Qt, QTimer, QUrl, pyqtSignal
+    from PyQt6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QPainter, QShortcut
     from PyQt6.QtWidgets import (QApplication, QCompleter, QDialog, QDockWidget, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMessageBox,
                                  QMenu, QProgressBar, QPushButton, QSizePolicy, QSplitter, QStackedWidget,
                                  QToolButton, QToolTip, QVBoxLayout, QWidget)
@@ -1322,6 +1321,10 @@ def build(win, host, initial_url=None, restore_urls=()):
     queued_urls = []
     page.open_external = lambda address, on_load=None, release_note=False: queued_urls.append((address, on_load, release_note))
     page.session_urls = lambda: ()
+    page.session_records = lambda: ()
+    page.open_extension_tab = lambda _address=None: None
+    page.ensure_extension_tab = lambda: False
+    page.agent_is_extension = lambda: False
     page.session_ready = lambda: False
     page.caption_details = lambda: ()
     page.caption_panes = lambda: ()
@@ -1357,23 +1360,20 @@ def build(win, host, initial_url=None, restore_urls=()):
         _private_folder(pending)
         startup_prefs = prefs()
         extension_settings = getattr(win, "chrome_extension_settings", None)
+        extension_profile = None
         if use_disk_profile(startup_prefs):
+            _private_folder(browser_profile)
+            profile = QWebEngineProfile("aiov2-iga", page)
+            profile.setPersistentStoragePath(browser_profile)
+            profile.setCachePath(os.path.join(browser_profile, "cache"))
             if extension_settings is not None and hasattr(QWebEngineProfile, "extensionManager"):
                 from .extensions import Extensions, profile_name
 
-                # Qt initializes extension services against the named profile's default storage.
-                profile = QWebEngineProfile(profile_name(folder), page)
-                page.chrome_extensions = Extensions(profile, extension_settings)
-            else:
-                _private_folder(browser_profile)
-                profile = QWebEngineProfile("aiov2-iga", page)
-                profile.setPersistentStoragePath(browser_profile)
-                profile.setCachePath(os.path.join(browser_profile, "cache"))
-            profile.setHttpCacheMaximumSize(DISK_CACHE_BYTES)
+                extension_profile = QWebEngineProfile(profile_name(folder), page)
+                page.chrome_extensions = Extensions(extension_profile, extension_settings)
         else:
             profile = QWebEngineProfile(page)
             profile.setHttpCacheType(QWebEngineProfile.HttpCacheType.MemoryHttpCache)
-            profile.setHttpCacheMaximumSize(DISK_CACHE_BYTES)
         class RequestFilter(core.QWebEngineUrlRequestInterceptor):
             def interceptRequest(self, request):
                 url = request.requestUrl()
@@ -1386,16 +1386,28 @@ def build(win, host, initial_url=None, restore_urls=()):
                     request.block(True)
 
         st["tracker_filter"] = RequestFilter(profile)
-        profile.setUrlRequestInterceptor(st["tracker_filter"])
-        if not startup_prefs["iga_allow_tracking"]:
-            cookie_store = profile.cookieStore()
-            cookie_store.setCookieFilter(lambda request: not request.thirdParty)
-            st["cookie_store"] = cookie_store
-        for call, value in (("setSpellCheckEnabled", False), ("setPushServiceEnabled", False), ("setDownloadPath", pending)):
-            try:
-                getattr(profile, call)(value)
-            except Exception:
-                pass
+
+        def configure_profile(session):
+            session.setHttpCacheMaximumSize(DISK_CACHE_BYTES)
+            session.setUrlRequestInterceptor(st["tracker_filter"])
+            if not startup_prefs["iga_allow_tracking"]:
+                cookie_store = session.cookieStore()
+                cookie_store.setCookieFilter(lambda request: not request.thirdParty)
+                st.setdefault("cookie_stores", []).append(cookie_store)
+            for call, value in (("setSpellCheckEnabled", False), ("setPushServiceEnabled", False), ("setDownloadPath", pending)):
+                method = getattr(session, call, None)
+                if method is not None:
+                    method(value)
+            settings = session.settings()
+            for name, value in ENGINE_SETTINGS:
+                attribute = getattr(QWebEngineSettings.WebAttribute, name, None)
+                if attribute is not None:
+                    settings.setAttribute(attribute, value)
+            settings.setAttribute(QWebEngineSettings.WebAttribute.AutoLoadImages, startup_prefs["iga_load_images"])
+
+        configure_profile(profile)
+        if extension_profile is not None:
+            configure_profile(extension_profile)
         scrollbar = core.QWebEngineScript()
         scrollbar.setName("IGA muted scrollbars")
         scrollbar.setWorldId(core.QWebEngineScript.ScriptWorldId.ApplicationWorld.value)
@@ -1410,6 +1422,8 @@ def build(win, host, initial_url=None, restore_urls=()):
             }
         """)
         profile.scripts().insert(scrollbar)
+        if extension_profile is not None:
+            extension_profile.scripts().insert(scrollbar)
         if caption_tabs:
             activity = core.QWebEngineScript()
             activity.setName("IGA page transfer indicator")
@@ -1438,12 +1452,8 @@ def build(win, host, initial_url=None, restore_urls=()):
                 })();
             """)
             profile.scripts().insert(activity)
-        es = profile.settings()
-        for name, value in ENGINE_SETTINGS:
-            attr = getattr(QWebEngineSettings.WebAttribute, name, None)
-            if attr is not None:
-                es.setAttribute(attr, value)
-        es.setAttribute(QWebEngineSettings.WebAttribute.AutoLoadImages, startup_prefs["iga_load_images"])
+            if extension_profile is not None:
+                extension_profile.scripts().insert(activity)
         st["profile"] = profile
         pages = Pages(open_first=False, limit=DESKTOP_PAGES if caption_tabs else MOST_PAGES)         # open_page() below makes the first, with its view and its tab
         st["pages"] = pages
@@ -1735,10 +1745,10 @@ def build(win, host, initial_url=None, restore_urls=()):
             meter_timer.timeout.connect(poll_media_levels)
             meter_timer.start(200)
 
-        def open_requested_window(request, private=False):
+        def open_requested_window(request, private=False, extension=False):
             if not request.isUserInitiated():
                 return
-            pid = open_page(blank=True, private=private)
+            pid = open_page(blank=True, private=private, extension=extension)
             if pid is not None:
                 request.openIn(st["views"][pid].page())
 
@@ -1885,7 +1895,8 @@ def build(win, host, initial_url=None, restore_urls=()):
                 from .extension_toolbar import ExtensionToolbar
 
                 extension_toolbar = ExtensionToolbar(win, page.chrome_extensions,
-                                                     lambda url: page.open_external(url),
+                                                     lambda url: page.open_extension_tab(url),
+                                                     lambda: page.ensure_extension_tab(),
                                                      CHROME_CONTROL_SIZE, CHROME_ICON_SIZE, right_box)
                 right_box.layout().insertWidget(1, extension_toolbar)
         rl = QHBoxLayout(row)                    # row_geometry(): inset, buttons, strip, buttons, inset
@@ -1914,11 +1925,26 @@ def build(win, host, initial_url=None, restore_urls=()):
         mark_lab.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         mark_lab.clicked.connect(lambda: site_info())
         mark_lab.hide()
-        fav_lab, text_lab = QLabel(address), QLabel(address)
+        class AddressFavicon(QWidget):
+            def __init__(self, parent):
+                super().__init__(parent)
+                self.setObjectName("igaAddressFavicon")
+                self.icon = QIcon()
+
+            def set_icon(self, icon):
+                if self.icon.cacheKey() != icon.cacheKey():
+                    self.icon = icon
+                    self.update()
+
+            def paintEvent(self, event):
+                size = CHROME_ICON_SIZE if caption_tabs else FAVICON
+                bounds = QRect((self.width() - size) // 2, (self.height() - size) // 2, size, size)
+                self.icon.paint(QPainter(self), bounds)
+
+        fav_lab, text_lab = AddressFavicon(address), QLabel(address)
         text_lab.setObjectName("igaAddressText")
         text_lab.setTextFormat(Qt.TextFormat.RichText)
         text_lab.setFont(host.pixel_font(14 if compact else FONT_PX))
-        fav_lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         class AddressField(QLineEdit):
             def keyPressEvent(self, event):
@@ -2075,7 +2101,7 @@ def build(win, host, initial_url=None, restore_urls=()):
             width = max(0, page.width())                   # row_layout takes the insets off itself
             if extension_toolbar is not None:
                 capacity = max(1, (width - 4 * CHROME_CONTROL_SIZE[0] - 240) // CHROME_CONTROL_SIZE[0])
-                extension_toolbar.show_scope(not info().get("private"), capacity)
+                extension_toolbar.show_scope(bool(info().get("extension")), capacity)
             if caption_tabs:
                 progress.setGeometry(0, row.height() - 1, row.width(), 1)
                 progress.raise_()
@@ -2220,12 +2246,13 @@ def build(win, host, initial_url=None, restore_urls=()):
                 words = f"Site information · {mark_words(url, own)}"
                 mark_lab.setToolTip(words)
                 mark_lab.setAccessibleName(words)
-                hide_favicon = compact and (own or st["info"].get(pid, {}).get("icon") is None)
+                hide_favicon = compact and not caption_tabs and (own or info(pid).get("icon") is None)
                 if slots["favicon"] is None or hide_favicon:
                     fav_lab.hide()
                 else:
                     fav_lab.setGeometry(*slots["favicon"])
-                    fav_lab.setPixmap(favicon(pid).pixmap(FAVICON, FAVICON))
+                    app_icon = win.windowIcon() if caption_tabs and own else QIcon()
+                    fav_lab.set_icon(favicon(pid) if app_icon.isNull() else app_icon)
                     fav_lab.show()
                 x, y, w, h = slots["text"]
                 text_lab.setGeometry(x, y, w, h)
@@ -2620,14 +2647,15 @@ def build(win, host, initial_url=None, restore_urls=()):
                     return
                 super().javaScriptConsoleMessage(level, message, line, source)
 
-        def make_view(pid, private=False):
+        def make_view(pid, private=False, extension=False):
             view = QWebEngineView()
             view.setProperty("typing_zone", True)        # the app's letter shortcuts leave a web page alone
-            wp = BrowserPage(private_profile() if private else profile, view)
+            session = private_profile() if private else extension_profile if extension else profile
+            wp = BrowserPage(session, view)
             wp.iga_page_id = pid
-            if extension_tabs is not None and not private:
+            if extension_tabs is not None and extension:
                 extension_tabs.bind(wp, pid)
-            if extension_tabs is not None and not private and page.chrome_extensions.network_apis:
+            if extension_tabs is not None and extension and page.chrome_extensions.network_apis:
                 view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
 
                 def show_context_menu(position):
@@ -2641,7 +2669,7 @@ def build(win, host, initial_url=None, restore_urls=()):
                 if (info(pid).get("extension_authorization")
                         and request.requestedUrl().scheme().casefold() == "nordvpn"):
                     return
-                open_requested_window(request, private)
+                open_requested_window(request, private, extension)
 
             wp.newWindowRequested.connect(new_window_requested)
             view.setPage(wp)
@@ -2673,7 +2701,7 @@ def build(win, host, initial_url=None, restore_urls=()):
             if hasattr(wp, "fullScreenRequested"):
                 wp.fullScreenRequested.connect(page_fullscreen)
             st["views"][pid] = view
-            st["info"][pid] = {"private": private}
+            st["info"][pid] = {"private": private, "extension": extension}
             holder = QWidget()
             hv = QVBoxLayout(holder)
             hv.setContentsMargins(0, 0, 0, 0)
@@ -2756,7 +2784,7 @@ def build(win, host, initial_url=None, restore_urls=()):
                     i.update(own=None, shown=START)
                 if not i.get("own") and i.get("was_own"):      # Back to one of the app's own pages
                     i["own"] = i["was_own"]
-            if extension_tabs is not None and not i.get("private"):
+            if extension_tabs is not None and i.get("extension"):
                 extension_tabs.updated(st["views"][pid].page(), pid, {"url": exposed_url(url)})
             page.session_changed.emit()
             relayout()
@@ -2787,7 +2815,7 @@ def build(win, host, initial_url=None, restore_urls=()):
                 if state.get("native_address") == "renderer_stopped":
                     show_native(pid, None)
                 state.update(progress=0, background_loading=False, renderer_crashed=False)
-            if extension_tabs is not None and changed and not state.get("private"):
+            if extension_tabs is not None and changed and state.get("extension"):
                 extension_tabs.updated(st["views"][pid].page(), pid,
                                        {"status": "loading" if on else "complete"})
             if pid == pages.current:
@@ -2966,7 +2994,8 @@ def build(win, host, initial_url=None, restore_urls=()):
         page.place_devtools = place_devtools
 
         def open_page(blank=False, url=None, on_load=None, release_note=False, private=False,
-                      activate=True, deferred_url=None):
+                      activate=True, deferred_url=None, extension=False):
+            extension = bool(extension and extension_profile is not None and not private)
             previous = pages.current
             pid, why = pages.open(extra=release_note)
             if pid is None:
@@ -2978,7 +3007,7 @@ def build(win, host, initial_url=None, restore_urls=()):
             if inherited_group is not None:
                 groups.move(pid, position, inherited_group)
             pages.move(pid, groups.tabs.index(pid))
-            make_view(pid, private)
+            make_view(pid, private, extension)
             if release_note:
                 st["info"][pid]["release_note"] = True
             if deferred_url:
@@ -3087,7 +3116,8 @@ def build(win, host, initial_url=None, restore_urls=()):
                 status = "Ready"
             renderer = web_page.renderProcessPid()
             process = f"Renderer PID {renderer}" if renderer > 0 and not state.get("renderer_crashed") else ""
-            return tuple(detail for detail in (address, status, process) if detail)
+            scope = "Extension tab" if state.get("extension") else ""
+            return tuple(detail for detail in (address, scope, status, process) if detail)
 
         page.caption_status = caption_status
 
@@ -3105,9 +3135,11 @@ def build(win, host, initial_url=None, restore_urls=()):
             pages.select(pid)
             st["previous_active"] = pid
             engine_page = current().page()
-            if extension_tabs is not None and previous != pid and not info(pid).get("private"):
+            if extension_tabs is not None and previous != pid and info(pid).get("extension"):
                 extension_tabs.send_event(engine_page, "tabs.onActivated",
                                           {"tabId": pid, "windowId": extension_tabs.window_id})
+            if extension_tabs is not None and not info(pid).get("extension"):
+                page.chrome_extensions.dismiss_action_controls()
             if caption_tabs and engine_page.lifecycleState() == QWebEnginePage.LifecycleState.Frozen:
                 engine_page.setLifecycleState(QWebEnginePage.LifecycleState.Active)
             refresh_bookmark_bar()
@@ -3161,13 +3193,13 @@ def build(win, host, initial_url=None, restore_urls=()):
             fresh = pages.close(pid)
             view = st["views"].pop(pid)
             closed = st["info"].pop(pid, {})
-            if extension_tabs is not None and not closed.get("private"):
+            if extension_tabs is not None and closed.get("extension"):
                 extension_tabs.send_event(view.page(), "tabs.onRemoved", pid,
                                           {"windowId": extension_tabs.window_id, "isWindowClosing": False})
             address = (external_address(view.url().toString())
                        if not any(closed.get(key) for key in ("own", "private", "extension_authorization")) else None)
             if address:
-                st["last_closed_page"] = address
+                st["last_closed_page"] = (address, closed.get("extension", False))
             holder = st["holders"].pop(pid, None)
             if top.parent() is holder:
                 top.setParent(page)                 # kept: it moves to the next current page
@@ -3199,10 +3231,10 @@ def build(win, host, initial_url=None, restore_urls=()):
             page.session_changed.emit()
 
         def reopen_page():
-            address = st.get("last_closed_page")
-            if not address:
+            record = st.get("last_closed_page")
+            if not record:
                 message("There is no recently closed web page in this session.")
-            elif open_page(url=address) is not None:
+            elif open_page(url=record[0], extension=record[1]) is not None:
                 st.pop("last_closed_page", None)
                 arrive()
 
@@ -3313,7 +3345,8 @@ def build(win, host, initial_url=None, restore_urls=()):
             return (
                 ("Reload tab", reload_tab, True),
                 *split_actions,
-                ("Duplicate tab", lambda: open_page(url=address, private=info(pid).get("private", False)), bool(address) and room),
+                ("Duplicate tab", lambda: open_page(url=address, private=info(pid).get("private", False),
+                                                   extension=info(pid).get("extension", False)), bool(address) and room),
                 ("Reopen closed tab", reopen_page, bool(st.get("last_closed_page")) and room),
                 ("Close other tabs", close_others, len(pages.order) > 1),
                 ("Close tab", lambda: close_page(pid), True),
@@ -3583,8 +3616,8 @@ def build(win, host, initial_url=None, restore_urls=()):
 
         def clear_data():
             st.pop("last_closed_page", None)
-            for call in (lambda: profile.clearHttpCache(), lambda: profile.cookieStore().deleteAllCookies(),
-                         lambda: profile.clearAllVisitedLinks()):
+            session = extension_profile if info().get("extension") else profile
+            for call in (session.clearHttpCache, session.cookieStore().deleteAllCookies, session.clearAllVisitedLinks):
                 try:
                     call()
                 except Exception:
@@ -3734,6 +3767,8 @@ def build(win, host, initial_url=None, restore_urls=()):
                 return
             ask_download(entry)
         profile.downloadRequested.connect(download)
+        if extension_profile is not None:
+            extension_profile.downloadRequested.connect(download)
 
         # ---- the strip that slides in at the top right in full screen
         strip = QFrame(win)
@@ -3886,13 +3921,14 @@ def build(win, host, initial_url=None, restore_urls=()):
         page.stop = stop
         page.set_row_hidden = set_row_hidden
         page.arrive = arrive
-        def session_urls():
-            urls = [entry.get("session_url")
-                    for pid in pages.order if (entry := st["info"][pid])
-                    and not (entry.get("own") or entry.get("release_note") or entry.get("private"))]
-            return tuple(url for url in urls if url)
+        def session_records():
+            return tuple((entry["session_url"], bool(entry.get("extension")))
+                         for pid in pages.order if (entry := st["info"][pid])
+                         and entry.get("session_url") and not any(entry.get(key) for key in
+                             ("own", "release_note", "private", "extension_authorization")))
 
-        page.session_urls = session_urls
+        page.session_records = session_records
+        page.session_urls = lambda: tuple(address for address, _extension in session_records())
         page.session_ready = lambda: True
         st["ready"] = True
         page.open_external = lambda address, on_load=None, release_note=False: open_page(
@@ -3900,10 +3936,31 @@ def build(win, host, initial_url=None, restore_urls=()):
         if page.chrome_extensions is not None and caption_tabs:
             from .extension_tabs import AUTH_WORKER_PROPERTY, ExtensionTabs, exposed_url
 
-            def regular_tabs():
+            def open_extension_tab(address=None):
+                win.select_auxiliary(-1)
+                pid = open_page(url=address, extension=True)
+                if pid is not None:
+                    arrive()
+                return pid
+
+            def ensure_extension_tab():
+                win.select_auxiliary(-1)
+                if info().get("extension"):
+                    return True
+                existing = next((pid for pid in pages.order if info(pid).get("extension")), None)
+                if existing is not None:
+                    choose(existing)
+                    return True
+                return open_extension_tab() is not None
+
+            page.open_extension_tab = open_extension_tab
+            page.ensure_extension_tab = ensure_extension_tab
+            page.agent_is_extension = lambda: bool(info().get("extension"))
+
+            def extension_profile_tabs():
                 rows = []
                 for pid in pages.order:
-                    if st["info"][pid].get("private"):
+                    if not info(pid).get("extension"):
                         continue
                     view = st["views"][pid]
                     address = exposed_url(view.url())
@@ -3914,7 +3971,7 @@ def build(win, host, initial_url=None, restore_urls=()):
                 return rows
 
             def extension_open(url, activate, authorization=None):
-                pid = open_page(blank=True, activate=activate)
+                pid = open_page(blank=True, activate=activate, extension=True)
                 if pid is not None:
                     view = st["views"][pid]
                     if authorization:
@@ -3930,7 +3987,7 @@ def build(win, host, initial_url=None, restore_urls=()):
                     choose(pid)
 
             def extension_event_page():
-                first = next((pid for pid in pages.order if not st["info"][pid].get("private")), None)
+                first = next((pid for pid in pages.order if info(pid).get("extension")), None)
                 return st["views"][first].page() if first is not None else None
 
             def extension_reload(pid, bypass_cache):
@@ -3939,7 +3996,7 @@ def build(win, host, initial_url=None, restore_urls=()):
                 st["views"][pid].page().triggerAction(action)
 
             extension_tabs = ExtensionTabs(
-                win, page, regular_tabs, extension_event_page, extension_open, extension_select, close_page,
+                win, page, extension_profile_tabs, extension_event_page, extension_open, extension_select, close_page,
                 extension_reload,
                 lambda extension_id: any(item.id() == extension_id and item.isEnabled()
                                          for item in page.chrome_extensions.manager.extensions()),
@@ -3949,7 +4006,9 @@ def build(win, host, initial_url=None, restore_urls=()):
             page.extension_window_closed = extension_tabs.window_closed
         if initial_url:
             page.open_external(initial_url)
-        restored = sum(open_page(activate=False, deferred_url=url) is not None for url in restore_urls)
+        records = ((item, False) if isinstance(item, str) else item for item in restore_urls)
+        restored = sum(open_page(activate=False, deferred_url=url, extension=is_extension) is not None
+                       for url, is_extension in records if not is_extension or extension_profile is not None)
         if restored:
             page.session_restored.emit(restored)
         if queued_urls:

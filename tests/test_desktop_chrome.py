@@ -196,7 +196,10 @@ class DesktopChromeTests(unittest.TestCase):
                         self.assertFalse(window.isMaximized())
                     minimise = window.findChild(QPushButton, "igaMinimiseButton")
                     if minimise is not None:
-                        image = minimise.grab().toImage()
+                        control_divider = window.findChild(QWidget, "igaCaptionControlDivider")
+                        self.assertEqual(control_divider.width(), 1)
+                        self.assertEqual(control_divider.geometry().right() + 1, minimise.geometry().left())
+                        image = control_divider.grab().toImage()
                         self.assertEqual(image.pixelColor(0, 2), divider)
                     progress = window.findChild(QWidget, "igaTransferProgress")
                     self.assertFalse(progress.isVisible())

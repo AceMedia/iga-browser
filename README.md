@@ -29,7 +29,7 @@ I built IGA so I could open a manual or follow a link on my uConsole while I had
 | Compact browsing | Up to 12 desktop web tabs, keyboard shortcuts, a download destination chooser and an option to turn page images off. |
 | Appearance | The desktop app has light, dark and system modes, with a choice of accent colours. |
 | Developer Tools | Open the Developer menu or press **Ctrl+Shift+I** to inspect the current desktop page with Chromium DevTools. |
-| Chrome extensions | Windows Preview 42 supports compatible Manifest V3 extensions in an optional regular browsing profile. [Extension guide](https://github.com/AceMedia/iga-browser/wiki/Chrome-extensions) |
+| Chrome extensions | Windows Preview 50 runs compatible Manifest V3 extensions in dedicated extension tabs. [Extension guide](https://github.com/AceMedia/iga-browser/wiki/Chrome-extensions) |
 | Shared runtime | The same browser widget powers the standalone desktop app and the optional uConsole Ops tab. |
 
 ![IGA Preview 35 with a private tab open](https://iga.acemedia.ninja/assets/preview35/preview35-private-tab.png)
@@ -225,16 +225,16 @@ requesting origin. [Preview 40 guide](https://iga.acemedia.ninja/blog/tor-setup-
 
 ## Chrome extensions on Windows
 
-On Windows Preview 42, compatible Manifest V3 extensions can run in regular IGA tabs.
+Windows Preview 50 runs compatible Manifest V3 extensions in dedicated extension tabs.
 
 1. Turn on **Keep site data** in your browsing setup.
 2. Open **Settings → Chrome extensions → Manage extensions**. If the extension profile is off, choose **Restart now**. IGA restarts and reopens the manager automatically.
 3. Open **Manage extensions** and choose **Get uBlock Origin Lite…** or **Get NordVPN…**. IGA downloads and verifies the Chrome Web Store package. Review the permissions and choose **Install and enable**.
-4. Use **Open controls** for an enabled extension. Choose **Install unpacked…** to install from a local folder.
+4. Choose **Settings → Chrome extensions → New extension tab**, or right-click **+** and choose **New extension tab**. **Open controls** from the manager also opens or selects an extension tab. Use **Install unpacked…** for a local folder.
 
-The extension profile has separate site logins and storage. Turn off **Use extension profile** and confirm **Restart now** to return to the previous regular profile. IGA restarts automatically. Private and Tor tabs stay outside the extension profile.
+Extension tabs share their own site logins and storage. To pause extensions, turn off **Enable extension tabs** and confirm **Restart now**. IGA keeps installed extensions, their enabled states and their configuration for the next time you turn the feature on. Regular, Private and Tor tabs each continue to use their usual profiles.
 
-uBlock Origin Lite blocked a test ad in a regular tab. Signed-in NordVPN routing was verified in a regular IGA tab on Windows Preview 48.
+uBlock Origin Lite and NordVPN run in IGA. On Windows Preview 50, use an extension tab for ad blocking or NordVPN routing.
 
 ![uBlock Origin Lite selected and enabled in the IGA extension manager](https://iga.acemedia.ninja/assets/preview42/extensions-installed.png)
 
@@ -244,7 +244,7 @@ uBlock Origin Lite blocked a test ad in a regular tab. Signed-in NordVPN routing
 
 ### Use the extension toolbar
 
-In Windows Preview 45, enabled extensions have individual buttons beside Bookmarks in regular IGA tabs. Click a button to open its controls. Right-click for extension options, management or disabling. To sign in to NordVPN, start a fresh sign-in from its toolbar button. IGA keeps the extension available through Nord Account sign-in and blocks the desktop-app handoff from that sign-in tab.
+When an extension tab is active, enabled extensions have square buttons beside Bookmarks. Click a button to open its controls. Right-click for extension options, management or disabling. To sign in to NordVPN, start a fresh sign-in from its toolbar button. IGA keeps the extension available through Nord Account sign-in and blocks the desktop-app handoff from that sign-in tab.
 
 ![NordVPN and uBlock Origin Lite beside Bookmarks](https://iga.acemedia.ninja/assets/preview45/extension-toolbar.png)
 
@@ -252,7 +252,7 @@ In Windows Preview 45, enabled extensions have individual buttons beside Bookmar
 
 ### Check the current tab
 
-In Windows Preview 43, open **Settings → Chrome extensions → Check current tab…** from a regular tab in the extension profile. IGA compares a local sample ad with a control request.
+From an extension tab, open **Settings → Chrome extensions → Check current tab…**. IGA compares a local sample ad with a control request.
 
 For NordVPN, sign in and connect from **Open controls**, then choose **Check again**. IGA verifies proxy control and compares the public IP of a sample request with a temporary reference. The dialog shows the result without listing either IP. Individual pages can have bypass rules.
 
