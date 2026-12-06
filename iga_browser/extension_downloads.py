@@ -15,10 +15,9 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zipfile import ZipFile
 
 
-EXTENSIONS = {
-    "ddkjiahejlhfcafbddmgiahcphecmpfh": "uBlock Origin Lite",
-    "fjoaledfpmneenckfbpdfhkmimnjocfa": "NordVPN",
-}
+UBLOCK_LITE_ID = "ddkjiahejlhfcafbddmgiahcphecmpfh"
+NORDVPN_ID = "fjoaledfpmneenckfbpdfhkmimnjocfa"
+EXTENSIONS = {UBLOCK_LITE_ID: "uBlock Origin Lite", NORDVPN_ID: "NordVPN"}
 STORE_UPDATE = "https://clients2.google.com/service/update2/crx"
 STORE_HOSTS = {"clients2.google.com", "clients2.googleusercontent.com", "www.gstatic.com"}
 # Chromium components/crx_file/crx_verifier.cc, production publisher key.

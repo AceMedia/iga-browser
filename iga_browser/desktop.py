@@ -744,6 +744,23 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
 
         extensions_mode.triggered.connect(change_extension_mode)
         addons.addAction("Manage extensions…", manage_extensions)
+
+        def check_current_tab():
+            controller = view.chrome_extensions
+            current = view.agent_view()
+            if controller is None or not controller.network_apis:
+                dialogs.information(window, "Check current tab",
+                                    "Start IGA with the extension profile on a build that supports native network extensions.")
+            elif (window.active_auxiliary() >= 0 or current is None
+                  or current.page().profile() is not controller.profile):
+                dialogs.information(window, "Check current tab",
+                                    "Select a regular tab in the extension profile to check uBlock Origin Lite and NordVPN.")
+            else:
+                from . import extension_checks
+
+                extension_checks.show(window, current.page().profile(), controller.installed)
+
+        addons.addAction("Check current tab…", check_current_tab)
     tab_settings = settings.addMenu("Tabs and menus")
     placement = QActionGroup(tab_settings)
     placement.setExclusive(True)
