@@ -30,8 +30,9 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y libegl1 libgl1 libnss3 libasound2 libstdc++6 libxcb-cursor0 \
-            libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxkbcommon-x11-0
+          sudo apt-get install -y libegl1 libffi8 libgbm1 libgcc-s1 libgl1 libnss3 libasound2 \
+            libstdc++6 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 \
+            libxkbcommon-x11-0 libzstd1
       - name: Install Python dependencies
         run: python -m pip install ".[bundle]" "asyncssh>=2.22,<3"
       - name: Run shared tests
@@ -93,9 +94,8 @@ jobs:
         run: |
           case "$RUNNER_OS" in
             Linux)
-              # Mesa loads the host's graphics drivers in-process. They can need newer C++ symbols
-              # than the PyInstaller build runner's bundled library exports.
-              rm -f -- dist/IGA/_internal/libstdc++.so.6
+              # Keep Mesa's in-process dependencies on the same distro as the loaded graphics driver.
+              rm -f -- dist/IGA/_internal/{libstdc++.so.6,libgcc_s.so.1,libgbm.so.1,libffi.so.8,libzstd.so.1}
               QT_QPA_PLATFORM=offscreen dist/IGA/IGA --smoke-test
               tor_dir=$(python -c 'import os; from pathlib import Path; from iga_browser.tor_install import installed; print(installed(Path(os.environ["RUNNER_TEMP"]) / "iga-managed-tor")[1].parent)')
               QT_QPA_PLATFORM=offscreen LD_LIBRARY_PATH="$tor_dir" PATH="$tor_dir:$PATH" dist/IGA/IGA --tor-tab-smoke

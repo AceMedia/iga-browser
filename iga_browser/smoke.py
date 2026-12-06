@@ -16,6 +16,7 @@ class Fixture(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        self.server.page_requested.set()
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.end_headers()
@@ -34,13 +35,18 @@ def run():
         return 3
     check_paint = os.environ.get("IGA_SMOKE_CHECK_PAINT") == "1"
     with tempfile.TemporaryDirectory() as directory, ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
+        server.page_requested = threading.Event()
         settings = QSettings(str(Path(directory, "settings.ini")), QSettings.Format.IniFormat)
         settings.setValue("iga_keep_site_data", False)
         settings.sync()
         threading.Thread(target=server.serve_forever, daemon=True).start()
 
         def setup(app, window):
+            title_seen = False
+            sampled_colour = None
+
             def painted(view):
+                nonlocal sampled_colour
                 screen = window.screen()
                 handle = window.windowHandle()
                 if screen is None or handle is None or not handle.isExposed():
@@ -48,11 +54,15 @@ def run():
                 # Sample the composited X11 window, since a title can arrive even when the page stays black.
                 centre = view.mapTo(window, view.rect().center())
                 pixel = screen.grabWindow(window.winId(), centre.x(), centre.y(), 1, 1).toImage()
-                return not pixel.isNull() and pixel.pixelColor(0, 0).getRgb()[:3] == PAGE_COLOUR
+                if not pixel.isNull():
+                    sampled_colour = pixel.pixelColor(0, 0).getRgb()[:3]
+                return sampled_colour == PAGE_COLOUR
 
             def check():
+                nonlocal title_seen
                 for view in window.findChildren(QWidget):
                     if view.inherits("QWebEngineView") and view.title() == "IGA smoke test":
+                        title_seen = True
                         private = view.page().profile().isOffTheRecord()
                         if private and not Path(directory, "profile").exists():
                             if not check_paint or painted(view):
@@ -64,8 +74,8 @@ def run():
                         break
 
             def timed_out():
-                print("IGA timed out waiting for the loopback page to load and paint." if check_paint
-                      else "IGA timed out waiting for the loopback page to load.", flush=True)
+                print(f"IGA smoke test timed out (HTTP request: {server.page_requested.is_set()}, "
+                      f"page title: {title_seen}, sampled colour: {sampled_colour}).", flush=True)
                 app.exit(1)
 
             timer = QTimer(window)
