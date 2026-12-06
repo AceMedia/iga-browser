@@ -203,8 +203,18 @@ def ready(app, window):
                 if view.url() != url:
                     return
                 view.loadFinished.disconnect(loaded)
-                view.page().runJavaScript("document.documentElement.dataset.igaAddon || null",
-                                          lambda value: store(label, value, ok))
+
+                def read_marker():
+                    view.page().runJavaScript("document.documentElement.dataset.igaAddon || null", marker_read)
+
+                def marker_read(value):
+                    if ok and mode != "off" and label != "private" and value is None:
+                        # The renderer can deliver loadFinished before running the document_end script.
+                        QTimer.singleShot(30, read_marker)
+                        return
+                    store(label, value, ok)
+
+                read_marker()
 
             view.loadFinished.connect(loaded)
             if navigate:
