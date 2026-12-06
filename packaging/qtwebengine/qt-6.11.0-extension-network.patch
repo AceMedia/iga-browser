@@ -24,7 +24,7 @@ index 917b8aa..12f401f 100644
      QtWebEngineCore::RenderWidgetHostViewQtDelegate* CreateRenderWidgetHostViewQtDelegate(QtWebEngineCore::RenderWidgetHostViewQtDelegateClient *client) override;
      QtWebEngineCore::RenderWidgetHostViewQtDelegate* CreateRenderWidgetHostViewQtDelegateForPopup(QtWebEngineCore::RenderWidgetHostViewQtDelegateClient *client) override;
 diff --git a/src/core/content_browser_client_qt.cpp b/src/core/content_browser_client_qt.cpp
-index de06186..8bdebab 100644
+index de06186..2753664 100644
 --- a/src/core/content_browser_client_qt.cpp
 +++ b/src/core/content_browser_client_qt.cpp
 @@ -120,6 +120,8 @@
@@ -45,7 +45,16 @@ index de06186..8bdebab 100644
      associated_registry.AddInterface<extensions::mojom::LocalFrameHost>(
                  base::BindRepeating(
                      [](content::RenderFrameHost *render_frame_host,
-@@ -965,13 +969,16 @@ bool ContentBrowserClientQt::HasErrorPage(int httpStatusCode, content::WebConten
+@@ -593,6 +597,8 @@ void ContentBrowserClientQt::RegisterAssociatedInterfaceBindersForServiceWorker(
+ {
+     associated_registry.AddInterface<extensions::mojom::ServiceWorkerHost>(base::BindRepeating(
+             &extensions::ServiceWorkerHost::BindReceiver, service_worker_version_info.process_id));
++    associated_registry.AddInterface<extensions::mojom::EventRouter>(base::BindRepeating(
++            &extensions::EventRouter::BindForRenderer, service_worker_version_info.process_id));
+ }
+ #endif
+ 
+@@ -965,13 +971,16 @@ bool ContentBrowserClientQt::HasErrorPage(int httpStatusCode, content::WebConten
  
  std::unique_ptr<content::LoginDelegate> ContentBrowserClientQt::CreateLoginDelegate(
          const net::AuthChallengeInfo &authInfo, content::WebContents *web_contents,
@@ -65,7 +74,7 @@ index de06186..8bdebab 100644
      return loginDelegate;
  }
  
-@@ -1303,6 +1310,20 @@ void ContentBrowserClientQt::WillCreateURLLoaderFactory(
+@@ -1303,6 +1312,20 @@ void ContentBrowserClientQt::WillCreateURLLoaderFactory(
      Q_UNUSED(bypass_redirect_checks);
      Q_UNUSED(disable_secure_dns);
      Q_UNUSED(navigation_response_task_runner);
@@ -482,7 +491,7 @@ index f239a0e..19d6bf8 100644
      WEB_CONTENTS_USER_DATA_KEY_DECL();
  };
 diff --git a/src/core/extensions/extensions_browser_client_qt.cpp b/src/core/extensions/extensions_browser_client_qt.cpp
-index ad62c92..2fd388f 100644
+index ad62c92..8f3ca22 100644
 --- a/src/core/extensions/extensions_browser_client_qt.cpp
 +++ b/src/core/extensions/extensions_browser_client_qt.cpp
 @@ -9,9 +9,14 @@
@@ -695,7 +704,7 @@ index ad62c92..2fd388f 100644
      }
  };
  
-@@ -278,6 +430,176 @@ bool ExtensionsBrowserClientQt::IsValidContext(void *)
+@@ -278,6 +430,178 @@ bool ExtensionsBrowserClientQt::IsValidContext(void *)
      return true;
  }
  
@@ -844,8 +853,10 @@ index ad62c92..2fd388f 100644
 +                it->second, *name, arguments->Clone(), context));
 +        return;
 +    }
++    const auto *targetExtension = event->FindString("extension");
 +    for (const auto &extension : enabled) {
-+        if (!router->ExtensionHasEventListener(extension->id(), *name))
++        if ((targetExtension && extension->id() != *targetExtension)
++            || !router->ExtensionHasEventListener(extension->id(), *name))
 +            continue;
 +        auto eventArgs = arguments->Clone();
 +        if (!extension->permissions_data()->HasAPIPermission(mojom::APIPermissionID::kTab)) {

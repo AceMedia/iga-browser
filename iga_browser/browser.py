@@ -3821,7 +3821,8 @@ def build(win, host, initial_url=None, restore_urls=()):
                     address = exposed_url(view.url())
                     rows.append({"id": pid, "index": len(rows), "url": address, "title": view.title(),
                                  "active": pid == pages.current, "highlighted": pid == pages.current,
-                                 "pinned": False, "status": "loading" if st["info"][pid].get("loading") else "complete"})
+                                 "pinned": False, "status": "loading" if st["info"][pid].get("loading") else "complete",
+                                 "authorization": st["info"][pid].get("extension_authorization")})
                 return rows
 
             def extension_open(url, activate, authorization=None):

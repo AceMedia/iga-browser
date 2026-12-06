@@ -78,7 +78,8 @@ class ExtensionTabs(QObject):
         page = self.event_page()
         tab = next((item for item in self.tabs() if item["id"] == tab_id), None)
         if page is not None and tab is not None:
-            self.send_event(page, "tabs.onCreated", self.visible_details(tab, True))
+            self.send_event(page, "tabs.onCreated", self.visible_details(tab, True),
+                            extension=tab.get("authorization"))
 
     def window_details(self, tabs, populate=False):
         rect = self.window.frameGeometry()
@@ -96,8 +97,11 @@ class ExtensionTabs(QObject):
             result["tabs"] = tabs
         return result
 
-    def send_event(self, engine_page, name, *arguments):
-        engine_page.setProperty(EVENT_PROPERTY, json.dumps({"event": name, "arguments": arguments}))
+    def send_event(self, engine_page, name, *arguments, extension=None):
+        event = {"event": name, "arguments": arguments}
+        if extension is not None:
+            event["extension"] = extension
+        engine_page.setProperty(EVENT_PROPERTY, json.dumps(event))
         engine_page.setProperty(EVENT_PROPERTY, None)
 
     def run_command(self, extension, command):
@@ -118,14 +122,14 @@ class ExtensionTabs(QObject):
 
     def append_context_menu(self, menu, tab_id):
         tab = next((item for item in self.tabs() if item["id"] == tab_id), None)
-        if tab is not None:
+        if tab is not None and not tab.get("authorization"):
             self.context_menus.append(menu, dict(self.visible_details(tab, False), url=tab["url"]))
 
     def updated(self, engine_page, tab_id, changes):
         for tab in self.tabs():
             if tab["id"] == tab_id:
                 self.send_event(engine_page, "tabs.onUpdated", tab_id, changes,
-                                self.visible_details(tab, True))
+                                self.visible_details(tab, True), extension=tab.get("authorization"))
                 break
 
     def safe_url(self, value, extension):
@@ -142,7 +146,7 @@ class ExtensionTabs(QObject):
         raise ValueError("This URL cannot be opened by an extension.")
 
     def dispatch(self, method, arguments, extension, can_read_tabs):
-        tabs = self.tabs()
+        tabs = [tab for tab in self.tabs() if tab.get("authorization") in (None, extension)]
         by_id = {tab["id"]: tab for tab in tabs}
         safe_tabs = [self.visible_details(tab, can_read_tabs) for tab in tabs]
         if method in ("windows.getCurrent", "windows.getLastFocused", "windows.getAll", "windows.get"):
@@ -223,6 +227,7 @@ class ExtensionTabs(QObject):
 
     def visible_details(self, tab, can_read_tabs):
         result = dict(tab, windowId=self.window_id, incognito=False)
+        result.pop("authorization", None)
         if not can_read_tabs:
             for field in ("url", "pendingUrl", "title", "favIconUrl"):
                 result.pop(field, None)
