@@ -87,3 +87,12 @@ In an isolated Windows test environment, run `packaging/windows/test-installer.p
 with `-ExpectedQtVersion` and `-ExpectedWebEngineSha256` from the verified
 runtime. This checks that an in-place upgrade installs the engine that passed
 the vendor tests.
+
+Keep a copy of the tested engine with `export-windows-runtime.ps1`. Supply the
+Qt build directory, a new destination directory, the version and build
+configuration, and the SHA-256 of the core DLL from the verified runtime. The
+archive contains the binaries and resources required by IGA, plus a checksum
+manifest. For later app-only releases, use that directory as `-QtWebEngineBuild`.
+The packager checks the manifest before copying any engine files. Keep the
+archive alongside the corresponding Qt and Chromium source revisions and patch
+files. Rebuild the engine when its sources or Qt runtime version change.

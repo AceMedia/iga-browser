@@ -1,19 +1,4 @@
-function Install-IgaQtWebEngine {
-    param(
-        [Parameter(Mandatory)] [string] $Build,
-        [Parameter(Mandatory)] [string] $Runtime,
-        [Parameter(Mandatory)] [string] $QtVersion,
-        [ValidateSet('Release', 'RelWithDebInfo')] [string] $Configuration = 'RelWithDebInfo'
-    )
-
-    $buildPath = (Resolve-Path -LiteralPath $Build).Path
-    $runtimePath = (Resolve-Path -LiteralPath $Runtime).Path
-    $python = Join-Path $runtimePath 'python.exe'
-    $qt = Join-Path $runtimePath 'packages/PyQt6/Qt6'
-    $runtimeVersion = & $python -c 'from PyQt6.QtCore import qVersion; print(qVersion())'
-    if ($LASTEXITCODE -ne 0 -or $runtimeVersion -ne $QtVersion) {
-        throw "Patch build targets Qt $QtVersion, but the IGA runtime reports Qt $runtimeVersion."
-    }
+function Get-IgaQtWebEngineFiles($BuildPath, $QtVersion, $Configuration) {
 
     $chromium = Join-Path $buildPath "src/core/$Configuration/AMD64"
     $files = [ordered]@{}
@@ -53,6 +38,40 @@ function Install-IgaQtWebEngine {
     $coreVersion = "$($coreVersionInfo.FileMajorPart).$($coreVersionInfo.FileMinorPart).$($coreVersionInfo.FileBuildPart)"
     if ($coreVersion -ne $QtVersion) {
         throw "Compiled Qt WebEngine reports version $coreVersion, expected $QtVersion."
+    }
+    return $files
+}
+
+function Install-IgaQtWebEngine {
+    param(
+        [Parameter(Mandatory)] [string] $Build,
+        [Parameter(Mandatory)] [string] $Runtime,
+        [Parameter(Mandatory)] [string] $QtVersion,
+        [ValidateSet('Release', 'RelWithDebInfo')] [string] $Configuration = 'RelWithDebInfo'
+    )
+
+    $buildPath = (Resolve-Path -LiteralPath $Build).Path
+    $runtimePath = (Resolve-Path -LiteralPath $Runtime).Path
+    $python = Join-Path $runtimePath 'python.exe'
+    $qt = Join-Path $runtimePath 'packages/PyQt6/Qt6'
+    $runtimeVersion = & $python -c 'from PyQt6.QtCore import qVersion; print(qVersion())'
+    if ($LASTEXITCODE -ne 0 -or $runtimeVersion -ne $QtVersion) {
+        throw "Patch build targets Qt $QtVersion, but the IGA runtime reports Qt $runtimeVersion."
+    }
+
+    $files = Get-IgaQtWebEngineFiles $buildPath $QtVersion $Configuration
+    $manifest = Join-Path $buildPath 'iga-qtwebengine.json'
+    if (Test-Path -LiteralPath $manifest -PathType Leaf) {
+        $record = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json -AsHashtable
+        if ($record.format -ne 1 -or $record.qt -ne $QtVersion -or $record.configuration -ne $Configuration -or
+            $record.sha256.Count -ne $files.Count) {
+            throw 'The archived WebEngine manifest does not match the package build.'
+        }
+        foreach ($item in $files.GetEnumerator()) {
+            if ((Get-FileHash -LiteralPath $item.Value -Algorithm SHA256).Hash -ne $record.sha256[$item.Key]) {
+                throw "The archived WebEngine file failed its SHA-256 check: $($item.Key)"
+            }
+        }
     }
 
     foreach ($item in $files.GetEnumerator()) {
