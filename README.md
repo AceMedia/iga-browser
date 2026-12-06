@@ -237,6 +237,14 @@ uBlock Origin Lite blocked a test ad in a regular tab. NordVPN opened Nord Accou
 
 [Automatic restart walkthrough](https://iga.acemedia.ninja/blog/restart-for-extension-profile/)
 
+### Use the extension toolbar
+
+In Windows Preview 45, enabled extensions have individual buttons beside Bookmarks in regular IGA tabs. Click a button to open its controls. Right-click for extension options, management or disabling. To sign in to NordVPN, start a fresh sign-in from its toolbar button. IGA keeps the extension available through Nord Account sign-in and blocks the desktop-app handoff from that sign-in tab.
+
+![NordVPN and uBlock Origin Lite beside Bookmarks](https://iga.acemedia.ninja/assets/preview45/extension-toolbar.png)
+
+[Extension toolbar and sign-in walkthrough (GIF)](https://iga.acemedia.ninja/assets/preview45/extension-toolbar.gif) · [Preview 45 guide](https://iga.acemedia.ninja/blog/extensions-on-the-toolbar/)
+
 ### Check the current tab
 
 In Windows Preview 43, open **Settings → Chrome extensions → Check current tab…** from a regular tab in the extension profile. IGA compares a local sample ad with a control request.
