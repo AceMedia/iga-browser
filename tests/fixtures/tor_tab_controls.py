@@ -117,12 +117,12 @@ def restart_with_tor_tab(window, pane, folder, settings):
         start_install.assert_not_called()
         assert not pane.closed.is_set()
 
-        def check_worker(*args):
+        def check_worker(*args, **kwargs):
             assert pane.process.poll() == 0, "Installer started before the Tor worker exited"
 
         start_install.side_effect = check_worker
         restart.trigger()
-        start_install.assert_called_once_with(folder, candidate, True)
+        start_install.assert_called_once_with(folder, candidate, True, open_extensions=False)
     assert not window.private_window_open()
     assert not window.isVisible()
     print("PASS: Restart to update shuts down an open Tor tab before starting setup", flush=True)
