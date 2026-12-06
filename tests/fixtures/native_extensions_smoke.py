@@ -106,7 +106,8 @@ def ready(app, window):
                 try:
                     buttons = {button.text(): button for button in dialog.findChildren(QPushButton)}
                     listing = dialog.findChild(QListWidget)
-                    if listing.count() and listing.currentRow() != 0:
+                    if listing.count() and not getattr(dialog, "opened_controls", False):
+                        dialog.opened_controls = True
                         listing.setCurrentRow(0)
                         buttons["Enable"].click()
                         assert "Enabled" in listing.item(0).text()
