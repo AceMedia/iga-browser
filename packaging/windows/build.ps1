@@ -13,10 +13,12 @@ $ErrorActionPreference = "Stop"
 if ([bool]$QtWebEngineBuild -ne [bool]$QtVersion) {
     throw 'Specify both the patched Qt WebEngine build directory and its Qt version.'
 }
-if (!(Test-Path -LiteralPath $InnoCompiler -PathType Leaf)) {
-    throw 'Install Inno Setup 6.6 or later, or pass the path to ISCC.exe.'
+if ($Stage -ne 'Payload') {
+    if (!(Test-Path -LiteralPath $InnoCompiler -PathType Leaf)) {
+        throw 'Install Inno Setup 6.6 or later, or pass the path to ISCC.exe.'
+    }
+    $iscc = (Resolve-Path -LiteralPath $InnoCompiler).Path
 }
-$iscc = (Resolve-Path -LiteralPath $InnoCompiler).Path
 function Assert-Command([string]$Name) {
     if ($LASTEXITCODE -ne 0) { throw "$Name exited with code $LASTEXITCODE" }
 }

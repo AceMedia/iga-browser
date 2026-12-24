@@ -10,9 +10,9 @@ from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 BUNDLES = {
-    "windows-x64": ("windows-x86_64", "b70cabe2b93b5b1fd144466e42afaabe7a1a470228912657b3b5776e9cb7a9f1"),
-    "macos-arm64": ("macos-aarch64", "0afc78ae11288edd5e5cbb6f3ca45ede0505f275aabd95ccccd620630ee59e28"),
-    "macos-x64": ("macos-x86_64", "57b86966733bc1abf7f2aedaad95a94f4dd79517bdadf9028260f2ac97204a8a"),
+    "windows-x64": ("windows-x86_64", "a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9"),
+    "macos-arm64": ("macos-aarch64", "cad68d130daeaa24a10a6dd3c42174f5c20cbc0a91e84a9e0a88422fafebf0c8"),
+    "macos-x64": ("macos-x86_64", "ef8d2b4e251b4649816caccac4b1006c0b44aa1d61ee7f08f3e10bb7724a6fd0"),
 }
 
 def download(url, archive):
@@ -35,7 +35,7 @@ def main(target, destination):
     platform, expected = BUNDLES[target]
     destination.mkdir()
     archive = destination / "tor.tar.gz"
-    release = "16.0.3"
+    release = "16.0.4"
     download(f"https://dist.torproject.org/torbrowser/{release}/tor-expert-bundle-{platform}-{release}.tar.gz", archive)
     with archive.open("rb") as data:
         if hashlib.file_digest(data, "sha256").hexdigest() != expected:

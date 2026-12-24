@@ -50,8 +50,8 @@ signing service.
 
 ## Privacy
 
-TODO: publish a privacy policy at a stable address and link it here. It must
-cover at least the connections IGA makes without being asked each time:
+See the draft [privacy policy](privacy.md). TODO: publish it at a stable address
+and link that here. In short:
 
 - IGA checks for updates. On Windows it reads `https://iga.acemedia.ninja/updates.json`;
   on other systems it reads the release list from `api.github.com`. Turn this off

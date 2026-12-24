@@ -201,6 +201,10 @@ Include your operating system and architecture, how you installed IGA, the relea
 
 IGA’s source keeps its original MIT licence and copyright notice. The bundled typefaces and browser dependencies retain their own terms. The Windows installer includes PyQt, Qt and Chromium components, so binary distribution has separate obligations. See the [MIT licence](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).
 
+The installers and app bundles include PyQt, which is licensed under GPL-3.0, so those binaries are distributed under the GNU GPL version 3. The IGA source in this repository stays MIT. The complete source for a release is this repository at the release's tag, plus the patches in `packaging/qtwebengine` for a build that uses them.
+
+IGA has no analytics or accounts. See the draft [privacy policy](docs/privacy.md).
+
 Releases are not code-signed yet. The draft [code signing policy](docs/code-signing-policy.md) describes how they will be.
 
 ### Browser graphics
