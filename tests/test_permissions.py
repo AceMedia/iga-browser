@@ -20,7 +20,7 @@ class PermissionTests(unittest.TestCase):
                              encoding="utf-8", errors="replace", timeout=120)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertEqual(webengine_framework(), qt_before, "the fixture changed the installed Qt")
-        self.assertIn("PASS notifications, location, camera and microphone were refused", run.stdout)
+        self.assertIn("PASS notifications", run.stdout)
 
 
 if __name__ == "__main__":

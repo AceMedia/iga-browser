@@ -161,7 +161,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server, \
                 if not ok:
                     fail("the test page did not load")
                     return
-                until("the bookmark button is ready", lambda: toolbar("bookmark").isEnabled(), add)
+                until("the bookmark button is ready",
+                      lambda: toolbar("bookmark").isEnabled() and view.title() == "Bookmark page", add)
 
             view.loadFinished.connect(loaded)
             page.agent_navigate(address)
