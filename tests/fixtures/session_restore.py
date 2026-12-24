@@ -81,7 +81,8 @@ def stage(name, folder, address):
                     QTimer.singleShot(100, first)
                     return
                 page.agent_navigate(address + "a")
-                until("the first page is open", lambda: page.session_urls() == (address + "a",), second)
+                until("the first page is open",
+                      lambda: page.session_urls() == (address + "a",) and hits() == {"a": 1, "b": 0}, second)
 
             QTimer.singleShot(100, first)
         elif name == "reopen":
@@ -94,7 +95,9 @@ def stage(name, folder, address):
                     "every reopened tab loads once it is shown", lambda: hits() == {"a": 1, "b": 1},
                     lambda: settle(finish))))
 
-            until("the tabs are back", lambda: len(page.session_urls()) == 2 and page.agent_view() is not None,
+            # Once the front tab has asked the site for its page, a tab loading eagerly would follow at once.
+            until("the tabs are back and the front one loads",
+                  lambda: len(page.session_urls()) == 2 and page.agent_view() is not None and sum(hits().values()),
                   lambda: QTimer.singleShot(2500, started))
         else:
             until("IGA has started", lambda: page.agent_view() is not None, lambda: QTimer.singleShot(2500, finish))
@@ -147,7 +150,9 @@ def main():
                 break
             seen = results[name] = json.loads(line[6:])
             errors.extend(f"{name}: {message}" for message in seen["errors"])
-            if seen["errors"]:
+            if run.returncode:
+                errors.append(f"{name}: IGA ended with exit code {run.returncode}: {run.stderr[-600:]}")
+            if errors:
                 break
         server.shutdown()
 
@@ -163,8 +168,10 @@ def main():
         expect("closing saves the open tabs in order", save["saved"] == both, save["saved"])
         expect("the next start offers them back", reopen["asked"] == [prompt], reopen["asked"])
         expect("reopening brings both tabs back", reopen["tabs_at_start"] == both, reopen["tabs_at_start"])
+        front = reopen["front_at_start"][-1:]
         expect("only the tab in front loads at first",
-               sum(reopen["hits_at_start"].values()) == 1, [reopen["front_at_start"], reopen["hits_at_start"]])
+               front in ("a", "b") and reopen["hits_at_start"] == {**{"a": 0, "b": 0}, front: 1},
+               [reopen["front_at_start"], reopen["hits_at_start"]])
         expect("the reopened session is saved again", reopen["saved"] == both, reopen["saved"])
         expect("the third start offers them too", decline["asked"] == [prompt], decline["asked"])
         expect("declining opens none of them", decline["tabs"] == [] and decline["hits"] == {"a": 0, "b": 0},

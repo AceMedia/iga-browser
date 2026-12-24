@@ -48,6 +48,10 @@ class DownloadAndSessionTests(unittest.TestCase):
     def test_tabs_are_saved_reopened_lazily_and_can_be_declined(self):
         self.run_fixture("session_restore.py", "PASS session restore", 360)
 
+    def test_extension_context_menus_and_notifications(self):
+        # Qt widgets: run apart from the other unit tests, which share one process.
+        self.run_fixture("extension_menus_and_notifications.py", "", 120)
+
 
 if __name__ == "__main__":
     unittest.main()

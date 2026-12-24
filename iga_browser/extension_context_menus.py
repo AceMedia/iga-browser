@@ -20,6 +20,11 @@ def checked(options):
     return dict(options)
 
 
+# Chrome has no stated limit; these keep one extension from making the menu too large or too deep to build.
+MOST_ITEMS = 200
+DEEPEST = 8
+
+
 class ExtensionContextMenus:
     def __init__(self, dispatch, enabled):
         self.dispatch = dispatch
@@ -38,6 +43,8 @@ class ExtensionContextMenus:
             key = options.get("id")
             if isinstance(key, bool) or not isinstance(key, (str, int)) or key in entries:
                 raise ValueError("Each extension menu item needs a unique ID.")
+            if len(entries) >= MOST_ITEMS:
+                raise ValueError("This extension has too many menu items.")
             entries[key] = (name, options)
             return None
         key = args[0] if args else None
@@ -73,10 +80,10 @@ class ExtensionContextMenus:
             if not visible:
                 continue
             group = menu.addMenu(next(iter(visible.values()))[0])
-            self.append_children(group, extension, visible, tab, parent=None, seen=set())
+            self.append_children(group, extension, visible, tab, parent=None, seen=set(), depth=1)
             group.menuAction().setVisible(bool(group.actions()))
 
-    def append_children(self, menu, extension, visible, tab, parent, seen):
+    def append_children(self, menu, extension, visible, tab, parent, seen, depth):
         for key, (_, options) in visible.items():
             if options.get("parentId") != parent or key in seen:
                 continue
@@ -88,9 +95,11 @@ class ExtensionContextMenus:
             if not isinstance(title, str) or not title:
                 continue
             if any(item.get("parentId") == key for _, item in visible.values()):
+                if depth >= DEEPEST:
+                    continue  # Deeper than any real menu: left out.
                 child = menu.addMenu(title[:120])
                 child.setEnabled(options.get("enabled", True))
-                self.append_children(child, extension, visible, tab, key, seen | {key})
+                self.append_children(child, extension, visible, tab, key, seen | {key}, depth + 1)
                 continue
             action = menu.addAction(title[:120])
             action.setEnabled(options.get("enabled", True))

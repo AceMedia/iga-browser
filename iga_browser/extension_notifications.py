@@ -53,7 +53,8 @@ class ExtensionNotifications:
         dialog.setWindowTitle("Extension notification")
         layout = QVBoxLayout(dialog)
         for value in (name, options.get("title", ""), options.get("message", "")):
-            label = QLabel(str(value)[:2000], dialog)
+            # Text only: anything else an extension sends is shown as nothing.
+            label = QLabel(value[:2000] if isinstance(value, str) else "", dialog)
             label.setTextFormat(Qt.TextFormat.PlainText)
             label.setWordWrap(True)
             layout.addWidget(label)

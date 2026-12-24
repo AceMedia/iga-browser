@@ -1,8 +1,12 @@
+"""Extension context menus and notifications, run in a process of their own because they need Qt widgets."""
 import importlib.util
 import os
+from pathlib import Path
+import sys
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 TAB = {"id": 7, "url": "https://example.com/page", "title": "Example"}
 
@@ -100,6 +104,21 @@ class ExtensionContextMenuTests(unittest.TestCase):
         # Nothing a refused request carried reached the menu.
         self.assertEqual(self.shown(), [("A", [("Fine", None)])])
 
+    def test_one_extension_cannot_make_the_menu_too_deep_or_too_large(self):
+        from iga_browser.extension_context_menus import DEEPEST, MOST_ITEMS
+
+        self.menus.run("contextMenus.create", [{"id": 0, "title": "Level 0"}], "ext-a", "A")
+        for level in range(1, MOST_ITEMS):
+            self.menus.run("contextMenus.create",
+                           [{"id": level, "title": f"Level {level}", "parentId": level - 1}], "ext-a", "A")
+        with self.assertRaises(ValueError):
+            self.menus.run("contextMenus.create", [{"id": "one more", "title": "Too many"}], "ext-a", "A")
+        # A chain of 200 nested items still builds, cut off at the deepest level IGA shows.
+        depth, level = 0, self.shown()
+        while level:
+            depth, level = depth + 1, level[0][1]
+        self.assertEqual(depth, DEEPEST)
+
 
 @unittest.skipUnless(importlib.util.find_spec("PyQt6"), "Qt is not installed")
 class ExtensionNotificationTests(unittest.TestCase):
@@ -188,6 +207,13 @@ class ExtensionNotificationTests(unittest.TestCase):
         self.assertEqual(self.events, [("ext-a", "notifications.onClicked", "a"),
                                        ("ext-a", "notifications.onClosed", "a", True),
                                        ("ext-a", "notifications.onClosed", "b", True)])
+
+    def test_only_text_is_shown(self):
+        nested = []
+        for _ in range(50):
+            nested = [nested]
+        self.notes.run("notifications.create", ["odd", {"title": nested, "message": {"a": 1}}], "ext-a", "A")
+        self.assertEqual(self.texts("ext-a", "odd")[0], ["A", "", ""])
 
     def test_invalid_requests_are_refused(self):
         for method, arguments in (("notifications.create", []), ("notifications.create", [5, {}]),
