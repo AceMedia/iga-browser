@@ -32,9 +32,9 @@ def run():
             pane = None
             process = None
             closed = False
-            timed_out = QTimer(window, interval=95000, singleShot=True)
-            asked_again = False
-            connected_at = None
+            timed_out = QTimer(window, interval=170000, singleShot=True)
+            asked = 0
+            asked_at = None
 
             def finish(result):
                 poll.stop()
@@ -52,13 +52,13 @@ def run():
                         and progress and int(progress.group(1)) > 0):
                     return finish(f"NETWORK {status}")
                 finish(f"Timed out loading the Tor Project onion service ({status} Address shown: "
-                       f"{pane.frame_address or 'nothing'}; title: {pane.tab_title or 'none'})")
+                       f"{pane.frame_address or 'nothing'}; title: {pane.tab_title or 'none'}; asked again {asked} times)")
 
             timed_out.timeout.connect(give_up)
             timed_out.start()
 
             def check():
-                nonlocal pane, process, closed, asked_again, connected_at
+                nonlocal pane, process, closed, asked, asked_at
                 if pane is None:
                     if regular.agent_view() is None:
                         return
@@ -98,11 +98,14 @@ def run():
                 if pane.closed.is_set():
                     return finish(pane.connection_status())
                 if pane.frame_address != ONION or "Tor Project" not in pane.tab_title or pane.canvas.image.isNull():
-                    # An onion service is sometimes not found on the first try. Ask once more, as a person would.
-                    if pane.ready and connected_at is None:
-                        connected_at = time.monotonic()
-                    if connected_at is not None and not asked_again and time.monotonic() - connected_at > 30:
-                        asked_again = True
+                    # An onion service is sometimes not found on the first try: Tor is connected and IGA shows its
+                    # own "Page unavailable". Ask again, as a person would, up to three more times.
+                    if pane.ready and asked_at is None:
+                        asked_at = time.monotonic()
+                    waited = time.monotonic() - asked_at if asked_at is not None else 0
+                    if asked < 3 and (waited > 30 or (waited > 5 and pane.tab_title == "Page unavailable")):
+                        asked += 1
+                        asked_at = time.monotonic()
                         pane.navigate(ONION)
                     return
                 if regular.agent_view().url().host().endswith(".onion") or not window.private_window_open():
