@@ -134,6 +134,14 @@ jobs:
       - name: Test installation, real browsing, the pinned engine and uninstall
         shell: pwsh
         run: ./packaging/windows/test-installer.ps1 -ExpectedQtVersion $env:IGA_ENGINE_QT -ExpectedWebEngineSha256 $env:IGA_ENGINE_SHA256
+      - name: Keep the feature regression logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: IGA-regression-logs
+          path: build/regression-logs
+          if-no-files-found: ignore
+          retention-days: 30
       - name: Write checksums and the build manifest
         shell: pwsh
         run: |

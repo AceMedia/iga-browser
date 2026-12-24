@@ -12,7 +12,7 @@ jobs:
   build:
     name: Build and smoke · ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -133,6 +133,14 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./packaging/windows/test-installer.ps1 -ExpectedQtVersion $env:IGA_ENGINE_QT -ExpectedWebEngineSha256 $env:IGA_ENGINE_SHA256
+      - name: Keep the feature regression logs
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: IGA-regression-logs
+          path: build/regression-logs
+          if-no-files-found: ignore
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
           name: IGA-${{ matrix.target }}

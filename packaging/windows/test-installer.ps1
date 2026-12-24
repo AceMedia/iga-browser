@@ -186,12 +186,11 @@ updates.start_install(folder, ("v" + sys.argv[5], digest, setup.stat().st_size),
             throw 'The updated runtime differs from the Qt WebEngine used for the vendor checks.'
         }
         Write-Output "Verified the tested Qt $ExpectedQtVersion engine after the in-place upgrade."
-        # The engine features Chrome extensions depend on, run by the installed runtime.
-        foreach ($feature in 'dnr', 'proxy') {
-            & "$runtime/python.exe" "$PWD/tests/fixtures/native_extension_network.py" $feature
-            if ($LASTEXITCODE -ne 0) { throw "The installed engine failed the extension $feature check." }
-        }
-        Write-Output 'Verified extension rulesets and extension-controlled proxying in the installed runtime.'
+        # Extension tabs, the store's uBlock Origin Lite and NordVPN packages, private tabs and Tor tabs,
+        # run by the installed runtime. One log per check is kept in build/regression-logs.
+        & "$runtime/python.exe" "$PWD/tests/regression.py" --results "$PWD/build/regression-logs"
+        if ($LASTEXITCODE -ne 0) { throw 'The installed runtime failed the feature regression suite.' }
+        Write-Output 'Verified the feature regression suite in the installed runtime.'
     }
     $verifyPreferences = @'
 import sys

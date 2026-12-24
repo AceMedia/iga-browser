@@ -184,6 +184,8 @@ def run(mode, addon, port, check, *, expected_ruleset=None):
         os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] += " --no-proxy-server"
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from time import monotonic
+    from PyQt6 import sip
     from PyQt6.QtCore import QSettings, QStandardPaths, QTimer, QUrl
     from PyQt6.QtWebEngineCore import qWebEngineChromiumVersion
     from PyQt6.QtWebEngineWidgets import QWebEngineView
@@ -266,23 +268,44 @@ def run(mode, addon, port, check, *, expected_ruleset=None):
 
                 regular.page().runJavaScript("document.documentElement.dataset.igaScriptRan", checked)
 
+            key = None
+            deadline = 0.0
+
+            def loaded_extension():
+                return next((item for item in manager.extensions() if item.isLoaded()
+                             and item.id() == key), None)
+
             def open_controls():
+                # An extension that reloads itself while starting closes or orphans its popup,
+                # so the controls are reopened until the extension reports that it is ready.
+                nonlocal extension
+                extension = loaded_extension()
+                dialog = controller.control_dialogs.get(key)
+                if (extension is None or not extension.isEnabled()
+                        or (dialog is not None and not dialog.isVisible())):
+                    if monotonic() > deadline:
+                        finish("The extension did not stay loaded and enabled")
+                    else:
+                        QTimer.singleShot(200, open_controls)
+                    return
                 controller.open_controls(window, extension, browser.open_extension_tab)
-                dialog = controller.control_dialogs.get(extension.id())
+                dialog = controller.control_dialogs.get(key)
                 view = dialog.findChild(QWebEngineView) if dialog is not None else None
                 if view is None:
                     finish("IGA could not open the extension controls")
                     return
-                wait_for_config(view, dialog)
+                reopen_at = monotonic() + 8 if mode == "dnr" else deadline
+                QTimer.singleShot(100, lambda: poll_controls(view, dialog, reopen_at))
 
-            def activate(key):
-                nonlocal extension
-                extension = next((item for item in manager.extensions() if item.isLoaded()
-                                  and item.id() == key), None)
+            def activate(extension_id):
+                nonlocal extension, key, deadline
+                key = extension_id
+                extension = loaded_extension()
                 if extension is None:
                     finish("Loaded extension is absent from the profile")
                     return
                 manager.setExtensionEnabled(extension, True)
+                deadline = monotonic() + 60
                 QTimer.singleShot(700, open_controls)
 
             def loaded(info):
@@ -296,17 +319,28 @@ def run(mode, addon, port, check, *, expected_ruleset=None):
             manager.loadFinished.connect(loaded)
             visit(regular, "baseline", lambda: manager.loadExtension(str(addon)))
 
-            def poll_controls(view, dialog, attempts):
-                if view.url().scheme() != "chrome-extension" and attempts > 1:
-                    QTimer.singleShot(100, lambda: poll_controls(view, dialog, attempts - 1))
+            def poll_controls(view, dialog, reopen_at):
+                final = monotonic() > deadline
+                stale = sip.isdeleted(dialog) or controller.control_dialogs.get(key) is not dialog
+                if not final and (stale or monotonic() > reopen_at):
+                    if not stale:
+                        dialog.close()
+                    QTimer.singleShot(200, open_controls)
                     return
+                if stale:
+                    finish("The extension controls closed before the extension finished starting")
+                    return
+                if view.url().scheme() != "chrome-extension" and not final:
+                    QTimer.singleShot(100, lambda: poll_controls(view, dialog, reopen_at))
+                    return
+                last = json.dumps(final)
                 query = "document.body?.textContent.trim()"
                 if expected_ruleset:
                     rule = json.dumps(expected_ruleset)
                     query = f"""(() => {{
                         const root = document.documentElement;
                         const api = globalThis.chrome?.declarativeNetRequest;
-                        if (!root || !api) return {attempts} <= 1
+                        if (!root || !api) return {last}
                             ? JSON.stringify({{page: location.protocol, networkAPI: Boolean(api)}})
                             : null;
                         const offscreen = {rule} === "test"
@@ -319,14 +353,14 @@ def run(mode, addon, port, check, *, expected_ruleset=None):
                         }});
                         const state = JSON.parse(root.dataset.igaRulesets || "null");
                         const ready = state?.rulesets?.includes({rule}) && state.restartReady;
-                        return ready || state?.error || state?.startupError || {attempts} <= 1
+                        return ready || state?.error || state?.startupError || {last}
                             ? root.dataset.igaRulesets : null;
                     }})()"""
-                view.page().runJavaScript(query,
-                                          lambda value: report_controls(value, view, dialog, attempts))
+                view.page().runJavaScript(
+                    query, lambda value: report_controls(value, view, dialog, final, reopen_at))
 
-            def report_controls(value, view, dialog, attempts):
-                if value or attempts <= 1:
+            def report_controls(value, view, dialog, final, reopen_at):
+                if value or final:
                     try:
                         controls = json.loads(value) if value else None
                     except ValueError:
@@ -343,13 +377,10 @@ def run(mode, addon, port, check, *, expected_ruleset=None):
                     dialog.close()
                     enabled()
                 else:
-                    QTimer.singleShot(100, lambda: poll_controls(view, dialog, attempts - 1))
-
-            def wait_for_config(view, dialog):
-                QTimer.singleShot(100, lambda: poll_controls(view, dialog, 50))
+                    QTimer.singleShot(100, lambda: poll_controls(view, dialog, reopen_at))
 
         timeout.timeout.connect(lambda: finish("Timed out"))
-        timeout.start(22000)
+        timeout.start(120000)
         QTimer.singleShot(50, start)
 
     with TemporaryDirectory(prefix="iga-extension-network-", ignore_cleanup_errors=True) as folder:

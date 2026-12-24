@@ -7,6 +7,22 @@ Read the [Development guide](https://github.com/AceMedia/iga-browser/wiki/Develo
 - For an installer change, verify a fresh install, an in-place upgrade from the previous release and a normal uninstall using disposable profiles.
 - Include focused reproduction steps and screenshots where they help. Remove personal browsing data before publishing anything.
 
+## Feature regression suite
+
+Run the suite with the Python of the candidate IGA build before a release. The Windows
+installer test runs it in the installed runtime, so a build that fails it is never uploaded.
+
+```text
+<runtime>/python.exe tests/regression.py --results build/regression-logs
+```
+
+It downloads the current uBlock Origin Lite and NordVPN packages from the Chrome Web Store
+with IGA's own verified downloader, then checks extension tabs, installing and re-enabling
+an extension, request rules, extension-controlled proxying, uBlock Origin Lite blocking and
+its popup, the NordVPN sign-in entry, private tab cookies, onion hand-off, Tor tab routing
+and split tabs. It needs the patched Qt WebEngine and access to the store and to Nord Account.
+It does not sign in to NordVPN or route traffic through it.
+
 ## Native extension network checks
 
 Use the Python environment from the candidate IGA build. These checks use separate
