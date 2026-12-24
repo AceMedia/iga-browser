@@ -186,6 +186,12 @@ updates.start_install(folder, ("v" + sys.argv[5], digest, setup.stat().st_size),
             throw 'The updated runtime differs from the Qt WebEngine used for the vendor checks.'
         }
         Write-Output "Verified the tested Qt $ExpectedQtVersion engine after the in-place upgrade."
+        # The engine features Chrome extensions depend on, run by the installed runtime.
+        foreach ($feature in 'dnr', 'proxy') {
+            & "$runtime/python.exe" "$PWD/tests/fixtures/native_extension_network.py" $feature
+            if ($LASTEXITCODE -ne 0) { throw "The installed engine failed the extension $feature check." }
+        }
+        Write-Output 'Verified extension rulesets and extension-controlled proxying in the installed runtime.'
     }
     $verifyPreferences = @'
 import sys
