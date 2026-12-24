@@ -9,7 +9,7 @@
 
 # IGA Browser
 
-[![Latest preview](https://img.shields.io/github/v/release/AceMedia/iga-browser?include_prereleases&style=flat-square&label=Latest%20preview&color=ff799e&labelColor=20151f)](https://github.com/AceMedia/iga-browser/releases)
+[![Latest preview](https://img.shields.io/github/v/release/AceMedia/iga-browser?include_prereleases&filter=v*&style=flat-square&label=Latest%20preview&color=ff799e&labelColor=20151f)](https://github.com/AceMedia/iga-browser/releases)
 [![Desktop builds](https://github.com/AceMedia/iga-browser/actions/workflows/build.yml/badge.svg)](https://github.com/AceMedia/iga-browser/actions/workflows/build.yml)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-ff799e?style=flat-square&labelColor=20151f)](LICENSE)
 
