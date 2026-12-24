@@ -65,6 +65,9 @@ def checks(source):
         ("onion-handoff-tracking-allowed", [fixtures / "onion_safety.py", "--tracking-allowed"], 60, None, False),
         ("tor-tab-routing-and-cleanup", [fixtures / "tor_tab_controls.py"], 150, None, False),
         ("pages-and-split-tabs", [fixtures / "native_pages_and_split.py", source], 150, None, False),
+        ("bookmarks", [fixtures / "bookmarks_smoke.py"], 150, None, False),
+        ("site-permission-requests-refused", [fixtures / "permission_denial.py"], 120, None, False),
+        ("local-agent-access", [fixtures / "agent_access.py"], 150, None, False),
     ]
 
 
