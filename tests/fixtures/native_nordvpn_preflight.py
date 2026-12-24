@@ -14,7 +14,7 @@ from uuid import uuid4
 NORDVPN_ID = "fjoaledfpmneenckfbpdfhkmimnjocfa"
 EGRESS_ENDPOINT = "https://api.ipify.org/?format=json"
 # Exit status when everything IGA controls worked and only the vendor's sign-in page is missing.
-VENDOR_SERVICE_UNAVAILABLE = 3
+VENDOR_SERVICE_UNAVAILABLE = 75
 
 POPUP_CHECK = r"""
 (() => {
@@ -315,6 +315,7 @@ def run(addon, profile, *, live_routing=False):
                     finish("The NordVPN extension is absent from the IGA profile")
                     return
                 manager.setExtensionEnabled(info, True)
+                result["tabs_before_sign_in"] = len(controller.tab_host.tabs())
                 controller.open_controls(window, info, browser.open_extension_tab)
                 popup = controller.control_dialogs.get(NORDVPN_ID)
                 view = popup.findChild(QWebEngineView) if popup is not None else None
@@ -353,6 +354,8 @@ def run(addon, profile, *, live_routing=False):
             host = getattr(browser.chrome_extensions, "tab_host", None)
             if host is not None:
                 result["tabs"] = [{"url": row.get("url"), "status": row.get("status")} for row in host.tabs()]
+                before = result.get("tabs_before_sign_in")
+                result["sign_in_tab_opened"] = before is not None and len(result["tabs"]) > before
             finish("Timed out before NordVPN verification completed")
 
         timeout.timeout.connect(timed_out)
@@ -360,6 +363,13 @@ def run(addon, profile, *, live_routing=False):
         QTimer.singleShot(100, start)
 
     desktop.main([], folder=profile, on_ready=ready)
+    # IGA loaded the vendor package, opened its popup, offered the browser APIs it needs, the popup
+    # asked to sign in and IGA opened a tab for it. Only the Nord Account page, which needs Nord's
+    # service, is missing. The result line carries the verdict so that a crash cannot imitate it.
+    if (not live_routing and result.get("sign_in_requested") is True and not result.get("nord_account_tab")
+            and result.get("sign_in_tab_opened") is True
+            and result.get("error", "").startswith("Timed out")):
+        result["vendor_service_unavailable"] = True
     print(json.dumps(result), flush=True)
     required = ["sign_in_requested", "nord_account_tab"]
     if live_routing:
@@ -367,10 +377,7 @@ def run(addon, profile, *, live_routing=False):
                      "regular_route_restored"]
     if all(result.get(key) is True for key in required) and "error" not in result:
         return 0
-    # IGA loaded the vendor package, opened its popup, offered the browser APIs it needs and the
-    # popup asked to sign in. Only the Nord Account page, which needs Nord's service, is missing.
-    if (not live_routing and result.get("sign_in_requested") is True
-            and result.get("error", "").startswith("Timed out")):
+    if result.get("vendor_service_unavailable"):
         return VENDOR_SERVICE_UNAVAILABLE
     return 1
 

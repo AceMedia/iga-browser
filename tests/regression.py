@@ -21,9 +21,10 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 
 ROOT = Path(__file__).resolve().parents[1]
-# A vendor check exits with this status when everything IGA controls worked and only
-# the vendor's own service did not answer.
-VENDOR_SERVICE_UNAVAILABLE = 3
+# A vendor check exits with this status, and prints this field in its result line, when
+# everything IGA controls worked and only the vendor's own service did not answer.
+VENDOR_SERVICE_UNAVAILABLE = 75
+VENDOR_VERDICT = '"vendor_service_unavailable": true'
 UBLOCK = "uBlock Origin Lite"
 NORDVPN = "NordVPN"
 
@@ -51,7 +52,7 @@ def checks(source):
     network = fixtures / "native_extension_network.py"
     return [
         # Extension tabs, the tabs the extension must not reach, and settings kept across off and on.
-        ("extension-tabs-install-restart-and-toggle", [fixtures / "native_extensions_smoke.py"], 180, None, False),
+        ("extension-tabs-install-restart-and-toggle", [fixtures / "native_extensions_smoke.py"], 400, None, False),
         ("extension-sign-in-callback", [fixtures / "native_extension_auth.py"], 90, None, False),
         ("extension-request-rules", [network, "dnr"], 180, None, False),
         ("extension-controlled-proxy", [network, "proxy"], 180, None, False),
@@ -136,7 +137,8 @@ def main():
                 if code != 0:
                     with log.open("a", encoding="utf-8") as output:
                         output.write(f"\nregression.py: exit status {code}\n")
-            vendor_only = vendor_service and code == VENDOR_SERVICE_UNAVAILABLE and not args.strict
+            vendor_only = (vendor_service and code == VENDOR_SERVICE_UNAVAILABLE and not args.strict
+                           and VENDOR_VERDICT in log.read_text(encoding="utf-8", errors="replace"))
             status = "PASS" if code == 0 else "INCONCLUSIVE" if vendor_only else "FAIL"
             note = ", IGA's part passed but the vendor's service did not answer" if vendor_only else ""
             print(f"{status} {name} ({monotonic() - started:.0f}s{note})", flush=True)

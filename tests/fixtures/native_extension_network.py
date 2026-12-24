@@ -364,8 +364,16 @@ def run(mode, addon, port, check, *, expected_ruleset=None):
                         return ready || state?.error || state?.startupError || {last}
                             ? root.dataset.igaRulesets : "waiting";
                     }})()"""
-                view.page().runJavaScript(
-                    query, lambda value: report_controls(value, view, dialog, final, silent_since))
+                answered = []
+
+                def answer(value):
+                    # A page that never calls back counts as silent, so polling cannot stall.
+                    if not answered:
+                        answered.append(True)
+                        report_controls(value, view, dialog, final, silent_since)
+
+                view.page().runJavaScript(query, answer)
+                QTimer.singleShot(5000, lambda: answer(None))
 
             def report_controls(value, view, dialog, final, silent_since):
                 if not current(dialog):
