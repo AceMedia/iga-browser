@@ -1,11 +1,16 @@
 """Exercise live onion routing from a packaged, isolated Tor tab."""
 
+import re
 import tempfile
+import time
 from pathlib import Path
 
 from . import desktop
 
 ONION = "http://xmrhfasfg5suueegrnc4gsgyi2tyclcy5oz7f5drnrodmdtob6t2ioyd.onion/"
+# The exit status when IGA did its part but the Tor network did not: Tor was running and had begun to connect,
+# and did not finish in time. A caller may treat that as inconclusive. Anything else that goes wrong is a failure.
+TOR_NETWORK_UNAVAILABLE = 75
 
 
 def run():
@@ -28,6 +33,8 @@ def run():
             process = None
             closed = False
             timed_out = QTimer(window, interval=95000, singleShot=True)
+            asked_again = False
+            connected_at = None
 
             def finish(result):
                 poll.stop()
@@ -35,11 +42,23 @@ def run():
                 outcome.append(result)
                 window.close()
 
-            timed_out.timeout.connect(lambda: finish("Timed out loading the Tor Project onion service"))
+            def give_up():
+                if pane is None or closed:
+                    return finish("Timed out before the Tor tab opened" if pane is None
+                                  else "Timed out waiting for the isolated worker to exit")
+                status = pane.connection_status()
+                progress = re.fullmatch(r"Tor is connecting: (\d+)%\.", status)
+                if (not pane.ready and not pane.closed.is_set() and process.poll() is None
+                        and progress and int(progress.group(1)) > 0):
+                    return finish(f"NETWORK {status}")
+                finish(f"Timed out loading the Tor Project onion service ({status} Address shown: "
+                       f"{pane.frame_address or 'nothing'}; title: {pane.tab_title or 'none'})")
+
+            timed_out.timeout.connect(give_up)
             timed_out.start()
 
             def check():
-                nonlocal pane, process, closed
+                nonlocal pane, process, closed, asked_again, connected_at
                 if pane is None:
                     if regular.agent_view() is None:
                         return
@@ -79,6 +98,12 @@ def run():
                 if pane.closed.is_set():
                     return finish(pane.connection_status())
                 if pane.frame_address != ONION or "Tor Project" not in pane.tab_title or pane.canvas.image.isNull():
+                    # An onion service is sometimes not found on the first try. Ask once more, as a person would.
+                    if pane.ready and connected_at is None:
+                        connected_at = time.monotonic()
+                    if connected_at is not None and not asked_again and time.monotonic() - connected_at > 30:
+                        asked_again = True
+                        pane.navigate(ONION)
                     return
                 if regular.agent_view().url().host().endswith(".onion") or not window.private_window_open():
                     return finish("The Tor session is not separated from the regular browser")
@@ -92,6 +117,10 @@ def run():
             poll.start()
 
         desktop.main([], folder=folder, on_ready=ready)
+    if outcome and outcome[0].startswith("NETWORK "):
+        print(f"INCONCLUSIVE: the Tor tab opened in the regular IGA window with its own controls, and Tor was "
+              f"running, but it did not finish connecting to the Tor network in time. {outcome[0][8:]}", flush=True)
+        return TOR_NETWORK_UNAVAILABLE
     if outcome != ["PASS"]:
         raise RuntimeError("Tor tab smoke failed: " + (outcome[0] if outcome else "no result"))
     print("PASS: live Tor Project onion service rendered inside the regular IGA window and closed cleanly.", flush=True)

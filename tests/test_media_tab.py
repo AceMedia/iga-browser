@@ -9,7 +9,7 @@ class MediaTabTests(unittest.TestCase):
         env=os.environ.copy();env['QT_QPA_PLATFORM']='offscreen'
         if sys.platform.startswith('linux'):env['QTWEBENGINE_DISABLE_SANDBOX']='1'
         fixture=Path(__file__).parent/'fixtures'/'media_smoke.py'
-        run=subprocess.run([sys.executable,str(fixture), *(['--private'] if private else [])],env=env,capture_output=True,text=True,timeout=55)
+        run=subprocess.run([sys.executable,str(fixture), *(['--private'] if private else [])],env=env,capture_output=True,text=True,timeout=150)  # the fixture ends itself 35 s after IGA has started; a slow runner needs the rest to start and stop it
         self.assertEqual(run.returncode,0,run.stdout+run.stderr)
         self.assertIn('PASS media tab',run.stdout)
 
@@ -27,6 +27,6 @@ class MediaTabTests(unittest.TestCase):
         if sys.platform.startswith('linux'):
             env['QTWEBENGINE_DISABLE_SANDBOX'] = '1'
         fixture = Path(__file__).parent / 'fixtures' / 'video_thumbnail.py'
-        run = subprocess.run([sys.executable, str(fixture)], env=env, capture_output=True, text=True, timeout=75)
+        run = subprocess.run([sys.executable, str(fixture)], env=env, capture_output=True, text=True, timeout=150)  # as above: the fixture ends itself 20 s after IGA has started
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn('PASS video frame fallback', run.stdout)

@@ -86,7 +86,7 @@ jobs:
           security unlock-keychain -p "$password" "$keychain"
           security default-keychain -d user -s "$keychain"
           dist/IGA.app/Contents/MacOS/IGA --desktop-services-smoke
-          dist/IGA.app/Contents/MacOS/IGA --tor-tab-smoke
+          dist/IGA.app/Contents/MacOS/IGA --tor-tab-smoke || { code=$?; if [ "$code" -eq 75 ]; then echo "::warning::Tor tab check inconclusive: IGA did its part but the Tor network did not connect in time."; else exit "$code"; fi; }
       - name: Smoke test bundled browser and package artifact
         id: bundle-smoke
         if: runner.os != 'Windows'
@@ -98,7 +98,7 @@ jobs:
               rm -f -- dist/IGA/_internal/{libstdc++.so.6,libgcc_s.so.1,libgbm.so.1,libffi.so.8,libzstd.so.1}
               QT_QPA_PLATFORM=offscreen dist/IGA/IGA --smoke-test
               tor_dir=$(python -c 'import os; from pathlib import Path; from iga_browser.tor_install import installed; print(installed(Path(os.environ["RUNNER_TEMP"]) / "iga-managed-tor")[1].parent)')
-              QT_QPA_PLATFORM=offscreen LD_LIBRARY_PATH="$tor_dir" PATH="$tor_dir:$PATH" dist/IGA/IGA --tor-tab-smoke
+              QT_QPA_PLATFORM=offscreen LD_LIBRARY_PATH="$tor_dir" PATH="$tor_dir:$PATH" dist/IGA/IGA --tor-tab-smoke || { code=$?; if [ "$code" -eq 75 ]; then echo "::warning::Tor tab check inconclusive: IGA did its part but the Tor network did not connect in time."; else exit "$code"; fi; }
               tar -czf dist/IGA-linux-x64.tar.gz -C dist IGA
               ;;
             macOS)

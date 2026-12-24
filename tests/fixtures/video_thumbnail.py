@@ -9,6 +9,7 @@ from PyQt6.QtWebEngineCore import QWebEngineSettings
 from iga_browser import desktop
 HTML=b'''<canvas id="c" width="64" height="64"></canvas><video id="v" muted autoplay></video><script>
 const c=document.querySelector('#c'),ctx=c.getContext('2d');
+ctx.fillStyle='red';ctx.fillRect(0,0,64,64);
 setInterval(()=>{ctx.fillStyle=Date.now()%2000<1000?'red':'blue';ctx.fillRect(0,0,64,64)},100);
 v.srcObject=c.captureStream(10);v.play();</script>'''
 class Server(BaseHTTPRequestHandler):
@@ -24,16 +25,18 @@ with ThreadingHTTPServer(('127.0.0.1',0),Server) as server, tempfile.TemporaryDi
             if view is None: QTimer.singleShot(100,start);return
             view.page().settings().setAttribute(QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture,False)
             page.agent_navigate('http://127.0.0.1:%d/'%server.server_port)
-            deadline=time.monotonic()+15
+            deadline=time.monotonic()+15;seen=[]
             def poll():
                 try:
                     data=page.caption_media();art=page.caption_media_art()
                     if data and data[0] and art and art[0] is not None:
                         assert not data[0]['artwork']
                         first=art[0].pixmap(32,32).toImage(); color=first.pixelColor(0,0).name()
-                        assert color in ('#ff0000','#0000ff'),color
-                        result.append('PASS video frame fallback');window.close();return
-                    if time.monotonic()>deadline: result.append('FAIL frame timeout '+repr((data,art)));window.close();return
+                        # The first frame can arrive before the video has decoded one: wait for a real frame.
+                        if color in ('#ff0000','#0000ff'):
+                            result.append('PASS video frame fallback');window.close();return
+                        seen.append(color)
+                    if time.monotonic()>deadline: result.append('FAIL frame timeout '+repr((data,art,seen[-3:])));window.close();return
                     QTimer.singleShot(200,poll)
                 except Exception as e:
                     result.append('FAIL '+repr(e));window.close()

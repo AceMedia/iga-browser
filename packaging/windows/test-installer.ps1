@@ -218,7 +218,10 @@ print("Verified browser and terminal settings after an in-place upgrade.")
         & "$runtime/python.exe" "$runtime/launcher.py" --desktop-services-smoke
         if ($LASTEXITCODE -ne 0) { throw "The installed Tor or Windows Credential Manager check failed." }
         & "$runtime/python.exe" "$runtime/launcher.py" --tor-tab-smoke
-        if ($LASTEXITCODE -ne 0) { throw "The installed Tor tab failed to open and close a live onion service." }
+        if ($LASTEXITCODE -eq 75) {
+            # IGA did its part: the tab opened and Tor was running, but the Tor network did not connect in time.
+            Write-Host "::warning::Tor tab check inconclusive: the Tor network did not connect in time."
+        } elseif ($LASTEXITCODE -ne 0) { throw "The installed Tor tab failed to open and close a live onion service." }
         python packaging/ssh-ci.py "$runtime/python.exe" "$runtime/launcher.py"
         if ($LASTEXITCODE -ne 0) { throw "The installed OpenSSH and ConPTY check failed." }
         & "$runtime/python.exe" "$PWD/packaging/windows/test-session-restart.py"
