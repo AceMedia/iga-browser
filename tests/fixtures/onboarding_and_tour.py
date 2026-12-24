@@ -177,7 +177,6 @@ def tour_steps(report):
                     action.trigger()
                     result["second_open_reuses"] = window.iga_tour is overlay
                     for index in range(len(tour.STEPS)):
-                        overlay.position()
                         target = overlay.target(tour.STEPS[index][2])
                         result["steps"].append({
                             "counter": overlay.counter.text(), "heading": overlay.heading.text(),
@@ -244,6 +243,21 @@ def main():
         first_saved = saved(profile)
         second = stage("second", profile)
         second_saved = saved(profile)
+        # A profile from before setup existed: the folder is there, every choice is on, and it was never asked.
+        from PyQt6.QtCore import QSettings
+        older = Path(directory) / "older"
+        older.mkdir()
+        settings = QSettings(str(older / "settings.ini"), QSettings.Format.IniFormat)
+        for key in KEYS:
+            settings.setValue(key, True)
+        settings.sync()
+        del settings
+        existing = stage("first", older)
+        existing_saved = saved(older)
+    expect(existing["offered"] == 1 and not existing["problems"],
+           f"an existing profile that was never asked was offered setup {existing['offered']} times", failures)
+    expect({key: existing_saved[key] for key in KEYS} == private and existing_saved["seen"],
+           f"choosing private browsing on an existing profile saved {existing_saved}", failures)
     expect(first["offered"] == 1, f"a first launch offered setup {first['offered']} times", failures)
     expect(not first["problems"], f"first launch: {first['problems']}", failures)
     expect((first.get("wizard") or {}).get("default") == "Custom setup",
@@ -297,6 +311,11 @@ def main():
     expect(not tour["problems"], f"tour: {tour['problems']}", failures)
     expect(len(steps) == 9 and [step["counter"] for step in steps] == [f"{n} / 9" for n in range(1, 10)],
            f"the tour did not walk nine steps: {[step['counter'] for step in steps]}", failures)
+    wanted_targets = ("Back", "IGA's open pages", "Open pages", "New tab", "New private tab", "Bookmark",
+                      "Settings", "Developer", "Help")
+    wrong = [(step["heading"], step["points_at"]) for step, name in zip(steps, wanted_targets)
+             if not (step["points_at"] or "").startswith(name)]
+    expect(not wrong, f"tour steps that point at the wrong control: {wrong}", failures)
     lost = [step["heading"] for step in steps if not step["spotlight"] or not step["points_at"]]
     expect(not lost, f"tour steps that point at nothing: {lost}", failures)
     expect(all(step["card_inside"] for step in steps), "a tour card is outside the window", failures)
