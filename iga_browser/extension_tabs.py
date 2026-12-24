@@ -169,7 +169,7 @@ class ExtensionTabs(QObject):
             if options.get("focused"):
                 self.window.raise_()
                 self.window.activateWindow()
-            return self.window_details(safe_tabs)
+            return self.window_details([])
         if method == "tabs.query":
             options = arguments[0]
             if set(options) - {"active", "currentWindow", "index", "lastFocusedWindow",

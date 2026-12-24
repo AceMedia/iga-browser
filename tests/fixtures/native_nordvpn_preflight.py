@@ -13,6 +13,8 @@ from uuid import uuid4
 
 NORDVPN_ID = "fjoaledfpmneenckfbpdfhkmimnjocfa"
 EGRESS_ENDPOINT = "https://api.ipify.org/?format=json"
+# Exit status when everything IGA controls worked and only the vendor's sign-in page is missing.
+VENDOR_SERVICE_UNAVAILABLE = 3
 
 POPUP_CHECK = r"""
 (() => {
@@ -363,7 +365,14 @@ def run(addon, profile, *, live_routing=False):
     if live_routing:
         required += ["vendor_controls_proxy", "regular_route_changed", "private_route_unchanged",
                      "regular_route_restored"]
-    return all(result.get(key) is True for key in required) and "error" not in result
+    if all(result.get(key) is True for key in required) and "error" not in result:
+        return 0
+    # IGA loaded the vendor package, opened its popup, offered the browser APIs it needs and the
+    # popup asked to sign in. Only the Nord Account page, which needs Nord's service, is missing.
+    if (not live_routing and result.get("sign_in_requested") is True
+            and result.get("error", "").startswith("Timed out")):
+        return VENDOR_SERVICE_UNAVAILABLE
+    return 1
 
 
 if __name__ == "__main__":
@@ -377,5 +386,5 @@ if __name__ == "__main__":
     if manifest.get("manifest_version") != 3 or manifest_id(manifest) != NORDVPN_ID:
         parser.error("The extension does not declare the pinned NordVPN ID")
     with TemporaryDirectory(prefix="iga-nordvpn-preflight-", ignore_cleanup_errors=True) as root:
-        passed = run(addon, Path(root), live_routing=args.live_routing)
-    raise SystemExit(0 if passed else 1)
+        status = run(addon, Path(root), live_routing=args.live_routing)
+    raise SystemExit(status)

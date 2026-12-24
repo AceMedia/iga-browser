@@ -27,3 +27,22 @@ class ExtensionTabTests(unittest.TestCase):
         self.assertEqual(query({"url": "https://other.example/*"}, readable), [])
         tabs[0]["url"] = "https://new.example/"
         self.assertNotIn("url", query({"active": True}, readable)[0])
+
+    def test_focusing_the_window_returns_the_window_without_tabs(self):
+        calls = []
+        window = SimpleNamespace(raise_=lambda: calls.append("raise"),
+                                 activateWindow=lambda: calls.append("activate"))
+        bridge = SimpleNamespace(window_id=1, window=window, tabs=lambda: [{"id": 1, "url": "https://a.example/"}],
+                                 window_details=lambda tabs, populate=False: {"id": 1, "listed": tabs})
+
+        def update(*arguments):
+            return ExtensionTabs.dispatch(bridge, "windows.update", list(arguments), "extension", False)
+
+        self.assertEqual(update(1, {"focused": True}), {"id": 1, "listed": []})
+        self.assertEqual(calls, ["raise", "activate"])
+        self.assertEqual(update(1, {}), {"id": 1, "listed": []})
+        self.assertEqual(calls, ["raise", "activate"])
+        with self.assertRaises(ValueError):
+            update(2, {"focused": True})
+        with self.assertRaises(ValueError):
+            update(1, {"state": "minimized"})

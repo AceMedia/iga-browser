@@ -195,6 +195,7 @@ def run(mode, addon, port, check, *, expected_ruleset=None):
     QStandardPaths.setTestModeEnabled(True)
     results = {}
     errors = []
+    reopened = []
 
     def ready(app, window):
         browser = window.centralWidget()
@@ -276,8 +277,9 @@ def run(mode, addon, port, check, *, expected_ruleset=None):
                              and item.id() == key), None)
 
             def open_controls():
-                # An extension that reloads itself while starting closes or orphans its popup,
-                # so the controls are reopened until the extension reports that it is ready.
+                # An extension that reloads itself while starting closes or orphans its popup.
+                # The controls are reopened only after the popup has closed or its page has stopped
+                # answering. A popup that is still answering is left open until the deadline.
                 nonlocal extension
                 extension = loaded_extension()
                 dialog = controller.control_dialogs.get(key)
@@ -294,8 +296,7 @@ def run(mode, addon, port, check, *, expected_ruleset=None):
                 if view is None:
                     finish("IGA could not open the extension controls")
                     return
-                reopen_at = monotonic() + 8 if mode == "dnr" else deadline
-                QTimer.singleShot(100, lambda: poll_controls(view, dialog, reopen_at))
+                QTimer.singleShot(100, lambda: poll_controls(view, dialog, None))
 
             def activate(extension_id):
                 nonlocal extension, key, deadline
@@ -319,10 +320,16 @@ def run(mode, addon, port, check, *, expected_ruleset=None):
             manager.loadFinished.connect(loaded)
             visit(regular, "baseline", lambda: manager.loadExtension(str(addon)))
 
-            def poll_controls(view, dialog, reopen_at):
+            def current(dialog):
+                return not sip.isdeleted(dialog) and controller.control_dialogs.get(key) is dialog
+
+            def poll_controls(view, dialog, silent_since):
+                # silent_since is when the popup's page last stopped answering, or None while it answers.
                 final = monotonic() > deadline
-                stale = sip.isdeleted(dialog) or controller.control_dialogs.get(key) is not dialog
-                if not final and (stale or monotonic() > reopen_at):
+                stale = not current(dialog)
+                silent = silent_since is not None and monotonic() - silent_since > 5
+                if not final and (stale or silent):
+                    reopened.append(key)
                     if not stale:
                         dialog.close()
                     QTimer.singleShot(200, open_controls)
@@ -331,10 +338,11 @@ def run(mode, addon, port, check, *, expected_ruleset=None):
                     finish("The extension controls closed before the extension finished starting")
                     return
                 if view.url().scheme() != "chrome-extension" and not final:
-                    QTimer.singleShot(100, lambda: poll_controls(view, dialog, reopen_at))
+                    since = silent_since or monotonic()
+                    QTimer.singleShot(100, lambda: poll_controls(view, dialog, since))
                     return
                 last = json.dumps(final)
-                query = "document.body?.textContent.trim()"
+                query = 'document.body ? (document.body.textContent.trim() || "waiting") : null'
                 if expected_ruleset:
                     rule = json.dumps(expected_ruleset)
                     query = f"""(() => {{
@@ -342,7 +350,7 @@ def run(mode, addon, port, check, *, expected_ruleset=None):
                         const api = globalThis.chrome?.declarativeNetRequest;
                         if (!root || !api) return {last}
                             ? JSON.stringify({{page: location.protocol, networkAPI: Boolean(api)}})
-                            : null;
+                            : "waiting";
                         const offscreen = {rule} === "test"
                             ? chrome.storage.local.get(["restartReady", "startupError"])
                             : Promise.resolve({{restartReady: true}});
@@ -354,12 +362,20 @@ def run(mode, addon, port, check, *, expected_ruleset=None):
                         const state = JSON.parse(root.dataset.igaRulesets || "null");
                         const ready = state?.rulesets?.includes({rule}) && state.restartReady;
                         return ready || state?.error || state?.startupError || {last}
-                            ? root.dataset.igaRulesets : null;
+                            ? root.dataset.igaRulesets : "waiting";
                     }})()"""
                 view.page().runJavaScript(
-                    query, lambda value: report_controls(value, view, dialog, final, reopen_at))
+                    query, lambda value: report_controls(value, view, dialog, final, silent_since))
 
-            def report_controls(value, view, dialog, final, reopen_at):
+            def report_controls(value, view, dialog, final, silent_since):
+                if not current(dialog):
+                    # The popup closed while this answer was on its way. Only a live popup counts.
+                    QTimer.singleShot(100, lambda: poll_controls(view, dialog, silent_since))
+                    return
+                # A live page answers "waiting". No answer at all means the page is gone.
+                silent_since = (silent_since or monotonic()) if value is None else None
+                if value == "waiting":
+                    value = None
                 if value or final:
                     try:
                         controls = json.loads(value) if value else None
@@ -377,7 +393,7 @@ def run(mode, addon, port, check, *, expected_ruleset=None):
                     dialog.close()
                     enabled()
                 else:
-                    QTimer.singleShot(100, lambda: poll_controls(view, dialog, reopen_at))
+                    QTimer.singleShot(100, lambda: poll_controls(view, dialog, silent_since))
 
         timeout.timeout.connect(lambda: finish("Timed out"))
         timeout.start(120000)
@@ -391,6 +407,7 @@ def run(mode, addon, port, check, *, expected_ruleset=None):
         prefs.setValue(extensions.PROFILE_SETTING, True)
         prefs.sync()
         desktop.main([], folder=profile, on_ready=ready)
+    print(f"Extension controls reopened after closing or going silent: {len(reopened)}", flush=True)
     print(json.dumps({"pages": results, "errors": errors}), flush=True)
     return check(results) and not errors
 

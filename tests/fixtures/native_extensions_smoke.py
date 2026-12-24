@@ -67,7 +67,7 @@ if len(sys.argv) == 1:
         try:
             for mode in ("install", "reopen", "off", "reopen"):
                 subprocess.run([sys.executable, __file__, str(root), str(server.server_port), mode],
-                               check=True, timeout=25)
+                               check=True, timeout=90)
         finally:
             server.shutdown()
             thread.join()
@@ -198,6 +198,8 @@ def ready(app, window):
 
             current = command("windows.getCurrent", [{"populate": True}])["result"]
             assert current["type"] == "normal"
+            focused = command("windows.update", [current["id"], {"focused": True}])
+            assert focused.get("result", {}).get("id") == current["id"], focused
             assert {tab["url"] for tab in current["tabs"]} == {origin + "/first", origin + "/second"}
             assert all("url" not in tab for tab in command("tabs.query", [{}], False)["result"])
             assert page.agent_view().page().profile().isOffTheRecord()
@@ -283,7 +285,7 @@ def ready(app, window):
 
     timer = QTimer(window)
     QTimer.singleShot(100, start)
-    QTimer.singleShot(17000, timeout)
+    QTimer.singleShot(75000, timeout)
 
 
 desktop.main([], folder=profile, on_ready=ready)

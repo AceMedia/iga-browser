@@ -188,7 +188,7 @@ updates.start_install(folder, ("v" + sys.argv[5], digest, setup.stat().st_size),
         Write-Output "Verified the tested Qt $ExpectedQtVersion engine after the in-place upgrade."
         # Extension tabs, the store's uBlock Origin Lite and NordVPN packages, private tabs and Tor tabs,
         # run by the installed runtime. One log per check is kept in build/regression-logs.
-        & "$runtime/python.exe" "$PWD/tests/regression.py" --results "$PWD/build/regression-logs"
+        & "$runtime/python.exe" "$PWD/tests/regression.py" --installed --results "$PWD/build/regression-logs"
         if ($LASTEXITCODE -ne 0) { throw 'The installed runtime failed the feature regression suite.' }
         Write-Output 'Verified the feature regression suite in the installed runtime.'
     }
