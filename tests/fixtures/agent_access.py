@@ -9,7 +9,7 @@ from threading import Thread
 from unittest.mock import patch
 from uuid import uuid4
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ["QT_QPA_PLATFORM"] = "offscreen"  # Always: enabling access copies a token to the clipboard.
 os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = "--disable-gpu"
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -153,6 +153,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server, \
                 return
 
             def loaded(ok):
+                if view.url().toString() != address:
+                    return  # The start page finishing, not the test page.
                 view.loadFinished.disconnect(loaded)
                 if expect("the test page loads", ok, ok):
                     call("anything", "browser_state", {}, before_enabling)

@@ -1317,6 +1317,7 @@ def build(win, host, initial_url=None, restore_urls=()):
     page.stop = lambda: None
     page.shutdown_engine = lambda: None
     page.set_row_hidden = lambda hidden: None
+    page.exit_page_fullscreen = lambda: None
     page.arrive = lambda: None
     queued_urls = []
     page.open_external = lambda address, on_load=None, release_note=False: queued_urls.append((address, on_load, release_note))
@@ -2700,7 +2701,7 @@ def build(win, host, initial_url=None, restore_urls=()):
 
             wp.renderer_observer = wp.renderProcessTerminated.connect(renderer_terminated)
             if hasattr(wp, "fullScreenRequested"):
-                wp.fullScreenRequested.connect(page_fullscreen)
+                wp.fullScreenRequested.connect(lambda req, asking=view: page_fullscreen(req, asking))
             st["views"][pid] = view
             st["info"][pid] = {"private": private, "extension": extension}
             holder = QWidget()
@@ -2742,12 +2743,22 @@ def build(win, host, initial_url=None, restore_urls=()):
                 pass
             relayout()
 
-        def page_fullscreen(req):
+        def page_fullscreen(req, asking=None):
+            """Only the page in front may take the window full screen, and only that page's leaving ends it."""
             try:
-                req.accept()
                 on = req.toggleOn()
+                if on and asking is not current():
+                    req.reject()
+                    return
+                req.accept()
             except Exception:
                 return
+            if on:
+                st["fullscreen_view"] = asking
+            elif st.get("fullscreen_view") is not asking:
+                return
+            else:
+                st["fullscreen_view"] = None
             hook = getattr(win, "iga_fullscreen", None)
             if hook is not None:
                 hook("page_on" if on else "page_off")
@@ -3879,6 +3890,16 @@ def build(win, host, initial_url=None, restore_urls=()):
             else:
                 focus_content(pages.current)
 
+        def exit_page_fullscreen():
+            """End the full screen a page holds, when the person leaves it from IGA instead of from the page."""
+            holder = st.get("fullscreen_view")
+            st["fullscreen_view"] = None
+            try:
+                if holder is not None:
+                    holder.page().triggerAction(QWebEnginePage.WebAction.ExitFullScreen)
+            except RuntimeError:
+                pass  # The page was closed while it held full screen.
+
         def set_row_hidden(hidden):
             st["row_hidden"] = bool(hidden)
             if not st["editing"]:
@@ -3921,6 +3942,7 @@ def build(win, host, initial_url=None, restore_urls=()):
         page.recolour = recolour
         page.stop = stop
         page.set_row_hidden = set_row_hidden
+        page.exit_page_fullscreen = exit_page_fullscreen
         page.arrive = arrive
         def session_records():
             return tuple((entry["session_url"], bool(entry.get("extension")))

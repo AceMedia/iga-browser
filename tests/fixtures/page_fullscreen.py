@@ -14,12 +14,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from PyQt6.QtCore import QPoint, Qt, QTimer
 from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtTest import QTest
-from iga_browser import desktop
+from PyQt6.QtWidgets import QAbstractButton, QWidget
+from iga_browser import browser, desktop
 
 PAGE = b"""<!doctype html><title>Full screen</title><body style="margin:0">
 <div id="box" style="width:400px;height:300px;background:#a00"
      onclick="this.requestFullscreen().then(() => window.asked = 'entered', e => window.asked = 'refused:' + e.name)">
-box</div>"""
+box</div>
+<div id="late" style="width:400px;height:200px;background:#00a" onclick="setTimeout(() =>
+    this.requestFullscreen().then(() => window.lateAnswer = 'entered', e => window.lateAnswer = 'refused:' + e.name), 1200)">
+late</div>"""
 
 
 class Site(BaseHTTPRequestHandler):
@@ -38,48 +42,53 @@ errors = []
 with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server, \
         TemporaryDirectory(prefix="iga-fullscreen-", ignore_cleanup_errors=True) as folder:
     Thread(target=server.serve_forever, daemon=True).start()
+    address = f"http://127.0.0.1:{server.server_port}/"
 
     def ready(app, window):
         page = window.centralWidget()
         header = window.menuWidget()
+        first = None
 
         def fail(message):
             errors.append(f"after {steps[-1] if steps else 'start'}: {message}")
             window.close()
 
         def state():
-            return {"window_full": window.isFullScreen(), "state": window.iga_fs, "tabs": not header.isHidden()}
+            row = any(item.isVisible() for item in page.findChildren(QAbstractButton)
+                      if item.accessibleName() in (browser.ICON_WORDS["back"], browser.ICON_WORDS["menu"]))
+            return {"window_full": window.isFullScreen(), "state": window.iga_fs, "tabs": header.isVisible(),
+                    "row": row, "bookmarks": page.findChild(QWidget, "igaBookmarkBar").isVisible()}
 
-        def page_state(then):
-            page.agent_view().page().runJavaScript(
+        def page_state(then, view=None):
+            (view or page.agent_view()).page().runJavaScript(
                 "[window.asked || null, document.fullscreenElement ? document.fullscreenElement.id : null]", then)
 
-        def until(label, wanted, wanted_page, then, attempts=80):
+        def until(label, wanted, wanted_page, then, attempts=80, view=None):
             """Wait until the window and the page both report the wanted state."""
             def read(seen):
                 if state() == wanted and (wanted_page is None or seen == wanted_page):
                     steps.append(label)
                     QTimer.singleShot(0, then)
                 elif attempts:
-                    QTimer.singleShot(100, lambda: until(label, wanted, wanted_page, then, attempts - 1))
+                    QTimer.singleShot(100, lambda: until(label, wanted, wanted_page, then, attempts - 1, view))
                 else:
                     fail(f"{label}: window {state()}, page {seen}")
-            page_state(read)
+            page_state(read, view)
 
-        normal = {"window_full": False, "state": 0, "tabs": True}
-        page_full = {"window_full": True, "state": 2, "tabs": False}
-        browser_full = {"window_full": True, "state": 1, "tabs": False}
+        normal = {"window_full": False, "state": 0, "tabs": True, "row": True, "bookmarks": True}
+        browser_full = {"window_full": True, "state": 1, "tabs": False, "row": True, "bookmarks": True}
+        page_full = {"window_full": True, "state": 2, "tabs": False, "row": False, "bookmarks": False}
 
         def f11():
             key = next(item for item in window.findChildren(QShortcut) if item.key() == QKeySequence(Qt.Key.Key_F11))
             key.activated.emit()
 
-        def click_page():
-            QTest.mouseClick(page.agent_view().focusProxy(), Qt.MouseButton.LeftButton, pos=QPoint(60, 60))
+        def click_page(view=None):
+            QTest.mouseClick((view or page.agent_view()).focusProxy(), Qt.MouseButton.LeftButton, pos=QPoint(60, 60))
 
         def ask():
             click_page()
-            until("a page request makes the window full screen and hides the tabs", page_full, ["entered", "box"],
+            until("a page request makes the window full screen and hides every bar", page_full, ["entered", "box"],
                   escape)
 
         def escape():
@@ -101,31 +110,69 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server, \
             until("a page request from browser full screen hides IGA's row too", page_full, ["entered", "box"],
                   lambda: (page.agent_view().page().runJavaScript("document.exitFullscreen()"),
                            until("the page leaving returns to browser full screen", browser_full, ["entered", None],
-                                 lambda: (f11(), until("F11 leaves full screen", normal, None, window.close)))))
+                                 system_leaves)))
+
+        def system_leaves():
+            window.showNormal()  # What a window manager does when it takes the window out of full screen.
+            until("the system ending full screen brings the bars back", normal, None, background)
+
+        def background():
+            # A page that is not in front asks: it is refused and the window stays as it is.
+            # It is clicked while in front and asks a moment later, when another page has been opened over it.
+            requests = []
+            first.page().fullScreenRequested.connect(lambda request: requests.append(request.toggleOn()))
+            QTest.mouseClick(first.focusProxy(), Qt.MouseButton.LeftButton, pos=QPoint(60, 400))
+            page.key_act("new")
+
+            def asked(attempts=80):
+                if not requests and attempts:
+                    QTimer.singleShot(150, lambda: asked(attempts - 1))
+                elif requests != [True] or state() != normal:
+                    fail(f"background page: requests {requests}, window {state()}")
+                else:
+                    steps.append("a page in the background reaches IGA and the window stays as it was")
+                    QTimer.singleShot(500, lambda: (page.key_act("previous"), QTimer.singleShot(1500, answered)))
+
+            def answered():
+                # The engine leaves the page's promise open after a refusal, so only the outcome is checked.
+                def read(seen):
+                    if seen[0] != "entered" and seen[1] is None and state() == normal:
+                        steps.append("and it is not full screen when it comes back to the front")
+                        window.close()
+                    else:
+                        fail(f"background page: answer {seen}, window {state()}")
+                first.page().runJavaScript("[window.lateAnswer || null, document.fullscreenElement"
+                                           " ? document.fullscreenElement.id : null]", read)
+
+            QTimer.singleShot(1000, asked)
 
         def start():
-            view = page.agent_view()
-            if view is None:
+            nonlocal first
+            first = page.agent_view()
+            if first is None:
                 QTimer.singleShot(100, start)
                 return
 
             def loaded(ok):
-                view.loadFinished.disconnect(loaded)
+                if first.url().toString() != address:
+                    return  # The start page finishing, not the test page.
+                first.loadFinished.disconnect(loaded)
+                window.toggle_bookmark_bar()
                 if not ok or state() != normal:
                     fail(f"the test page did not load normally: {ok}, {state()}")
                     return
                 QTimer.singleShot(300, ask)
 
-            view.loadFinished.connect(loaded)
-            page.agent_navigate(f"http://127.0.0.1:{server.server_port}/")
+            first.loadFinished.connect(loaded)
+            page.agent_navigate(address)
 
         QTimer.singleShot(100, start)
-        QTimer.singleShot(90000, lambda: fail("timed out"))
+        QTimer.singleShot(100000, lambda: fail("timed out"))
 
     desktop.main([], folder=Path(folder), on_ready=ready)
     server.shutdown()
 
 print(json.dumps({"steps": steps, "errors": errors}), flush=True)
-if errors or len(steps) != 8:
+if errors or len(steps) != 10:
     raise SystemExit("FAIL page full screen")
-print("PASS page full screen: page request, Escape, the page leaving, and F11")
+print("PASS page full screen: page request, Escape, the page leaving, F11, the system leaving, background pages")

@@ -155,6 +155,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server, \
                 return
 
             def loaded(ok):
+                if view.url().toString() != address:
+                    return  # The start page finishing, not the test page.
                 view.loadFinished.disconnect(loaded)
                 if not ok:
                     fail("the test page did not load")

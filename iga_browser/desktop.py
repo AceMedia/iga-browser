@@ -181,6 +181,13 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
         return False
 
     class Window(QMainWindow):
+        def changeEvent(self, event):
+            from PyQt6.QtCore import QEvent
+
+            super().changeEvent(event)
+            if event.type() == QEvent.Type.WindowStateChange:
+                getattr(self, "iga_window_state_changed", lambda: None)()
+
         def closeEvent(self, event):
             if extension_restart is None and any(pane.connected for _title, pane in terminal_tabs) and dialogs.question(
                 self, "Close terminal sessions?", "Closing IGA will close active terminal sessions."
@@ -622,13 +629,12 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             fullscreen_memory["page_asked"] = False
             if action == "back":
                 action = "page_off"
-            web_view = view.agent_view()
-            if web_view is not None:
-                from PyQt6.QtWebEngineCore import QWebEnginePage
-                web_view.page().triggerAction(QWebEnginePage.WebAction.ExitFullScreen)
+            view.exit_page_fullscreen()
         new = browser.next_fullscreen(old, action, fullscreen_memory["before"])
         if new == old:
             return
+        if old == 0 and terminal_stack is not None and terminal_stack.currentWidget() is not view:
+            return  # A terminal or Tor tab is in front: its controls stay on screen.
         shows = browser.chrome_view(True, new)
         if old == 0:
             fullscreen_memory["maximised"] = window.isMaximized()
@@ -639,14 +645,30 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
             part.setVisible(shows["app_tabs"])
         view.set_row_hidden(not shows["iga_row"])
         view.refresh_bookmark_bar()
-        if shows["window_full"]:
-            window.showFullScreen()
-        elif fullscreen_memory["maximised"]:
-            window.showMaximized()
-        else:
-            window.showNormal()
+        fullscreen_memory["changing"] = True
+        try:
+            if shows["window_full"]:
+                window.showFullScreen()
+            elif fullscreen_memory["maximised"]:
+                window.showMaximized()
+            else:
+                window.showNormal()
+        finally:
+            fullscreen_memory["changing"] = False
+
+    def window_state_changed():
+        """The system took the window out of full screen (a window manager, or the macOS green button)."""
+        if window.iga_fs and not window.isFullScreen() and not fullscreen_memory.get("changing"):
+            fullscreen_memory["page_asked"] = False
+            view.exit_page_fullscreen()
+            window.iga_fs = 0
+            for part in fullscreen_memory["hidden"]:
+                part.setVisible(True)
+            view.set_row_hidden(False)
+            view.refresh_bookmark_bar()
 
     window.iga_fullscreen = iga_fullscreen
+    window.iga_window_state_changed = window_state_changed
     fullscreen_key = QShortcut(QKeySequence(Qt.Key.Key_F11), window)
     fullscreen_key.activated.connect(lambda: iga_fullscreen(browser.f11_action(window.iga_fs)))
 

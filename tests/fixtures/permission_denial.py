@@ -80,6 +80,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server, \
                 view.page().runJavaScript("window.result || null", read)
 
             def loaded(ok):
+                if view.url().toString() != address + label:
+                    return  # The start page finishing, not the test page.
                 view.loadFinished.disconnect(loaded)
                 if ok:
                     poll(100)

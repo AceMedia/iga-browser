@@ -69,6 +69,7 @@ def checks(source):
         ("site-permission-requests-refused", [fixtures / "permission_denial.py"], 120, None, False),
         ("local-agent-access", [fixtures / "agent_access.py"], 150, None, False),
         ("page-full-screen", [fixtures / "page_fullscreen.py"], 150, None, False),
+        ("find-zoom-and-page-shortcuts", [fixtures / "find_and_zoom.py"], 150, None, False),
     ]
 
 
