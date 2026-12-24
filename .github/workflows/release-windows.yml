@@ -39,11 +39,18 @@ jobs:
           if ($LASTEXITCODE -or $current -ne $env:GITHUB_REF_NAME) {
               throw "Tag $env:GITHUB_REF_NAME does not match the source version $current."
           }
+      # These packages run the tests on the runner. The installer's own contents
+      # come only from the dependency lock.
+      - name: Install the test tooling
+        run: python -m pip install ".[bundle]" "asyncssh>=2.22,<3"
       - name: Build the wheel
         shell: pwsh
+        run: python -m build --wheel
+      - name: Prepare pinned Tor for the installed browser checks
+        shell: bash
         run: |
-          python -m pip install "build>=1.2,<2"
-          python -m build --wheel
+          tor_dir=$(python packaging/fetch-tor-ci.py windows-x64 "$RUNNER_TEMP/iga-tor")
+          printf '%s\n' "$tor_dir" >> "$GITHUB_PATH"
       # Releases always ship the patched engine that makes Chrome extensions work.
       # The installer test below fails the build if any other engine is installed.
       - name: Fetch the pinned Qt WebEngine with extension support
