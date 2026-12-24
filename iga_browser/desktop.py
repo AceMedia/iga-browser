@@ -600,6 +600,56 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
     menu = chrome.build_menu_bar(window, view)
     chrome.install_edge_resize(window)
 
+    # Full screen: the browser asks through window.iga_fullscreen and reads window.iga_fs (browser.next_fullscreen).
+    window.iga_fs = 0
+    fullscreen_memory = {"before": 0, "page_asked": False, "maximised": False, "hidden": []}
+
+    def iga_fullscreen(action):
+        from PyQt6.QtWidgets import QDockWidget
+
+        old = window.iga_fs
+        if action == "page_on":
+            if not fullscreen_memory["page_asked"]:
+                fullscreen_memory["before"] = old if old in (0, 1) else 0
+            fullscreen_memory["page_asked"] = True
+        elif action == "page_off":
+            if not fullscreen_memory["page_asked"]:
+                return  # The page's full screen was already ended from here.
+            fullscreen_memory["page_asked"] = False
+        elif fullscreen_memory["page_asked"]:
+            # Escape, F11 or the strip while a page holds full screen: end the page's request as well. Escape and
+            # F11 go back to where the window was before the page asked, as page_off would.
+            fullscreen_memory["page_asked"] = False
+            if action == "back":
+                action = "page_off"
+            web_view = view.agent_view()
+            if web_view is not None:
+                from PyQt6.QtWebEngineCore import QWebEnginePage
+                web_view.page().triggerAction(QWebEnginePage.WebAction.ExitFullScreen)
+        new = browser.next_fullscreen(old, action, fullscreen_memory["before"])
+        if new == old:
+            return
+        shows = browser.chrome_view(True, new)
+        if old == 0:
+            fullscreen_memory["maximised"] = window.isMaximized()
+            fullscreen_memory["hidden"] = [part for part in (window.menuWidget(), *window.findChildren(QDockWidget))
+                                           if part is not None and not part.isHidden()]
+        window.iga_fs = new
+        for part in fullscreen_memory["hidden"]:
+            part.setVisible(shows["app_tabs"])
+        view.set_row_hidden(not shows["iga_row"])
+        view.refresh_bookmark_bar()
+        if shows["window_full"]:
+            window.showFullScreen()
+        elif fullscreen_memory["maximised"]:
+            window.showMaximized()
+        else:
+            window.showNormal()
+
+    window.iga_fullscreen = iga_fullscreen
+    fullscreen_key = QShortcut(QKeySequence(Qt.Key.Key_F11), window)
+    fullscreen_key.activated.connect(lambda: iga_fullscreen(browser.f11_action(window.iga_fs)))
+
     def set_tab_location(where):
         regular_preferences.setValue("tab_location", where)
         regular_preferences.sync()

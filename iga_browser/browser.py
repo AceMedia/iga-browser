@@ -2036,7 +2036,8 @@ def build(win, host, initial_url=None, restore_urls=()):
             return st["info"].setdefault(pages.current if pid is None else pid, {})
 
         def refresh_bookmark_bar():
-            enabled = getattr(win, "show_bookmark_bar", False) and not info().get("private")
+            enabled = (getattr(win, "show_bookmark_bar", False) and not info().get("private")
+                       and getattr(win, "iga_fs", 0) != 2)
             bookmark_bar.setVisible(enabled)
             if not enabled:
                 return
