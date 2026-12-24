@@ -102,7 +102,11 @@ def launch(stage, profile, report):
             Path(report).write_text(json.dumps(result), encoding="utf-8")
             window.close()
 
-        QTimer.singleShot(3500, finish)
+        def when_shown():
+            # Count from when the window is on screen: IGA times the tour from there too.
+            QTimer.singleShot(3500, finish) if window.isVisible() else QTimer.singleShot(50, when_shown)
+
+        QTimer.singleShot(0, when_shown)
         return real_menu(window, *args, **kwargs)
 
     onboarding.open_setup, updates.add_menu = setup, menu
