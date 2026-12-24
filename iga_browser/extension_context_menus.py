@@ -3,6 +3,23 @@
 from fnmatch import fnmatchcase
 
 
+def checked(options):
+    """An extension's menu item, refused unless every field IGA reads has the type it expects. The menu is built
+    from these later, on a right click, where a wrong type would be an error in the browser itself."""
+    if not isinstance(options, dict):
+        raise ValueError("Invalid extension menu item.")
+    for field, kind in (("title", str), ("type", str), ("enabled", bool), ("visible", bool)):
+        if field in options and not isinstance(options[field], kind):
+            raise ValueError("Invalid extension menu item.")
+    for field in ("contexts", "documentUrlPatterns"):
+        values = options.get(field, [])
+        if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
+            raise ValueError("Invalid extension menu item.")
+    if "parentId" in options and not isinstance(options["parentId"], (str, int)):
+        raise ValueError("Invalid extension menu item.")
+    return dict(options)
+
+
 class ExtensionContextMenus:
     def __init__(self, dispatch, enabled):
         self.dispatch = dispatch
@@ -15,17 +32,21 @@ class ExtensionContextMenus:
             entries.clear()
             return None
         if method == "contextMenus.create":
-            options, = args
+            if len(args) != 1:
+                raise ValueError("Invalid extension menu item.")
+            options = checked(args[0])
             key = options.get("id")
-            if not isinstance(key, (str, int)) or key in entries:
+            if isinstance(key, bool) or not isinstance(key, (str, int)) or key in entries:
                 raise ValueError("Each extension menu item needs a unique ID.")
-            entries[key] = (name, dict(options))
+            entries[key] = (name, options)
             return None
-        key = args[0]
-        if key not in entries:
+        key = args[0] if args else None
+        if isinstance(key, bool) or not isinstance(key, (str, int)) or key not in entries:
             raise ValueError("The extension menu item does not exist.")
         if method == "contextMenus.update":
-            entries[key][1].update(args[1])
+            if len(args) != 2 or not isinstance(args[1], dict) or "id" in args[1]:
+                raise ValueError("Invalid extension menu item.")
+            entries[key] = (entries[key][0], checked(dict(entries[key][1], **args[1])))
         elif method == "contextMenus.remove":
             del entries[key]
         else:
