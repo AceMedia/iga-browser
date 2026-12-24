@@ -63,14 +63,17 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server, \
             (view or page.agent_view()).page().runJavaScript(
                 "[window.asked || null, document.fullscreenElement ? document.fullscreenElement.id : null]", then)
 
-        def until(label, wanted, wanted_page, then, attempts=80, view=None):
-            """Wait until the window and the page both report the wanted state."""
+        def until(label, wanted, wanted_page, then, attempts=80, view=None, again=None):
+            """Wait until the window and the page both report the wanted state. `again` repeats a click that a
+            window still changing size can swallow."""
             def read(seen):
                 if state() == wanted and (wanted_page is None or seen == wanted_page):
                     steps.append(label)
                     QTimer.singleShot(0, then)
                 elif attempts:
-                    QTimer.singleShot(100, lambda: until(label, wanted, wanted_page, then, attempts - 1, view))
+                    if again is not None and attempts % 20 == 1:
+                        again()
+                    QTimer.singleShot(100, lambda: until(label, wanted, wanted_page, then, attempts - 1, view, again))
                 else:
                     fail(f"{label}: window {state()}, page {seen}")
             page_state(read, view)
@@ -89,15 +92,27 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server, \
         def ask():
             click_page()
             until("a page request makes the window full screen and hides every bar", page_full, ["entered", "box"],
-                  escape)
+                  escape, again=click_page)
 
         def escape():
-            page.escape_do(page.escape_plan())
+            # Escape first closes a panel, folds the address field or stops a load that is still going, as it does
+            # for a person, so it is pressed until it reaches full screen.
+            plans = []
+
+            def press_escape(left=5):
+                if window.iga_fs == 2 and left:
+                    plans.append(page.escape_plan())
+                    page.escape_do(plans[-1])
+                    QTimer.singleShot(400, lambda: press_escape(left - 1))
+                elif window.iga_fs == 2:
+                    fail(f"Escape never left full screen: {plans}")
+
+            press_escape()
             until("Escape restores the window and ends the page's full screen", normal, ["entered", None], page_ends)
 
         def page_ends():
             click_page()
-            until("the page can ask again", page_full, ["entered", "box"], lambda: (
+            until("the page can ask again", page_full, ["entered", "box"], again=click_page, then=lambda: (
                 page.agent_view().page().runJavaScript("document.exitFullscreen()"),
                 until("the page leaving full screen restores the window", normal, ["entered", None], press_f11)))
 
@@ -108,7 +123,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server, \
         def from_browser_full():
             click_page()
             until("a page request from browser full screen hides IGA's row too", page_full, ["entered", "box"],
-                  lambda: (page.agent_view().page().runJavaScript("document.exitFullscreen()"),
+                  again=click_page, then=lambda: (page.agent_view().page().runJavaScript("document.exitFullscreen()"),
                            until("the page leaving returns to browser full screen", browser_full, ["entered", None],
                                  system_leaves)))
 
