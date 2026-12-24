@@ -48,7 +48,7 @@ def checks(ublock, nordvpn):
         ("extension-controlled-proxy", [network, "proxy"], 180, None),
         ("ublock-origin-lite-blocking", [network, "dnr", ublock[0]], 180, ublock[1]),
         ("ublock-origin-lite-popup", [FIXTURES / "native_ublock_popup.py", ublock[0]], 90, ublock[1]),
-        ("nordvpn-sign-in-entry", [FIXTURES / "native_nordvpn_preflight.py", nordvpn[0]], 120, nordvpn[1]),
+        ("nordvpn-sign-in-entry", [FIXTURES / "native_nordvpn_preflight.py", nordvpn[0]], 120, nordvpn[1], True),
         ("private-tab-cookies", [FIXTURES / "private_cookies.py"], 90, None),
         ("private-tab-cookies-tracking-allowed", [FIXTURES / "private_cookies.py", "--allow"], 90, None),
         ("onion-handoff", [FIXTURES / "onion_safety.py"], 60, None),
@@ -63,6 +63,8 @@ def main():
     parser.add_argument("--results", type=Path, required=True, help="Directory for one log per check")
     parser.add_argument("--ublock", type=Path, help="Use this unpacked uBlock Origin Lite package")
     parser.add_argument("--nordvpn", type=Path, help="Use this unpacked NordVPN package")
+    parser.add_argument("--strict", action="store_true",
+                        help="Also fail when a check that needs a vendor's live service fails")
     parser.add_argument("--only", action="append", help="Run only the named check; repeat for several")
     args = parser.parse_args()
     args.results.mkdir(parents=True, exist_ok=True)
@@ -77,13 +79,14 @@ def main():
         environment["QTWEBENGINE_DISABLE_SANDBOX"] = "1"
 
     failed = []
+    warned = []
     with TemporaryDirectory(prefix="iga-regression-", ignore_cleanup_errors=True) as folder:
         folder = Path(folder)
         ublock = ((args.ublock.resolve(), None) if args.ublock
                   else store_package(extension_downloads.UBLOCK_LITE_ID, folder))
         nordvpn = ((args.nordvpn.resolve(), None) if args.nordvpn
                    else store_package(extension_downloads.NORDVPN_ID, folder))
-        for name, command, limit, unavailable in checks(ublock, nordvpn):
+        for name, command, limit, unavailable, *vendor_service in checks(ublock, nordvpn):
             if args.only and name not in args.only:
                 continue
             log = args.results / f"{name}.log"
@@ -102,16 +105,24 @@ def main():
                 if code != 0:
                     with log.open("a", encoding="utf-8") as output:
                         output.write(f"\nregression.py: exit status {code}\n")
-            print(f"{status} {name} ({monotonic() - started:.0f}s)", flush=True)
+            blocking = args.strict or not vendor_service
+            note = "" if status == "PASS" or blocking else ", needs the vendor's live service, not blocking"
+            print(f"{status} {name} ({monotonic() - started:.0f}s{note})", flush=True)
             if status == "FAIL":
-                failed.append(name)
+                (failed if blocking else warned).append(name)
+                if not blocking and os.environ.get("GITHUB_ACTIONS"):
+                    print(f"::warning title=IGA regression suite::{name} failed. See the regression logs.",
+                          flush=True)
                 lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
                 for line in [line for line in lines if "gpu_channel_manager" not in line][-12:]:
                     print("    " + line, flush=True)
     if failed:
         print(f"{len(failed)} regression checks failed: {', '.join(failed)}", flush=True)
         return 1
-    print("All regression checks passed.", flush=True)
+    if warned:
+        print(f"Blocking checks passed. Failed without blocking: {', '.join(warned)}", flush=True)
+    else:
+        print("All regression checks passed.", flush=True)
     return 0
 
 

@@ -346,7 +346,14 @@ def run(addon, profile, *, live_routing=False):
             else:
                 load_extension()
 
-        timeout.timeout.connect(lambda: finish("Timed out before NordVPN verification completed"))
+        def timed_out():
+            # Record what IGA opened, so a missing tab can be told apart from a page that did not load.
+            host = getattr(browser.chrome_extensions, "tab_host", None)
+            if host is not None:
+                result["tabs"] = [{"url": row.get("url"), "status": row.get("status")} for row in host.tabs()]
+            finish("Timed out before NordVPN verification completed")
+
+        timeout.timeout.connect(timed_out)
         timeout.start(45000)
         QTimer.singleShot(100, start)
 
