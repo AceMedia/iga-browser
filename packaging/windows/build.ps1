@@ -2,6 +2,10 @@ param(
     [string] $QtWebEngineBuild,
     [string] $QtVersion,
     [ValidateSet('Release', 'RelWithDebInfo')] [string] $QtConfiguration = 'RelWithDebInfo',
+    # Payload stops before Inno Setup so IGA.exe can be signed; Installer packs an existing payload.
+    [ValidateSet('All', 'Payload', 'Installer')] [string] $Stage = 'All',
+    # A pip requirements file with hashes. The runtime then contains exactly those wheels.
+    [string] $Lock,
     [string] $InnoCompiler = "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe"
 )
 
@@ -29,6 +33,11 @@ Assert-Command "IGA package version"
 $releaseVersion = python -c "from iga_browser.updates import CURRENT; print(CURRENT.removeprefix('v'))"
 Assert-Command "IGA release version"
 $minor = $version.Split('.')[0..1] -join ''
+if ($Lock -and $QtWebEngineBuild) { throw 'A dependency lock cannot be combined with a custom Qt WebEngine build.' }
+if ($Stage -eq 'Installer' -and !(Test-Path -LiteralPath (Join-Path $payload 'IGA.exe') -PathType Leaf)) {
+    throw 'Build the payload stage first.'
+}
+if ($Stage -ne 'Installer') {
 New-Item -ItemType Directory -Force $payload, $dist | Out-Null
 Invoke-WebRequest -Uri "https://www.python.org/ftp/python/$version/python-$version-embed-amd64.zip" -OutFile $archive
 Expand-Archive -Path $archive -DestinationPath $runtime -Force
@@ -38,7 +47,13 @@ $runtimeDependencies = @($wheel.FullName)
 if ($QtWebEngineBuild) {
     $runtimeDependencies += @("PyQt6-Qt6==$QtVersion", "PyQt6-WebEngine-Qt6==$QtVersion")
 }
-python -m pip install --only-binary=:all: --target "$runtime/packages" @runtimeDependencies
+if ($Lock) {
+    python -m pip install --only-binary=:all: --no-deps --require-hashes --target "$runtime/packages" -r $Lock
+    Assert-Command "Locked Python dependencies"
+    python -m pip install --no-deps --no-index --target "$runtime/packages" $wheel.FullName
+} else {
+    python -m pip install --only-binary=:all: --target "$runtime/packages" @runtimeDependencies
+}
 Assert-Command "Bundled Python dependencies"
 @("python$minor.zip", ".", "packages") | Set-Content -Encoding ascii "$runtime/python$minor._pth"
 if ($QtWebEngineBuild) {
@@ -57,16 +72,19 @@ Copy-Item "$root/THIRD_PARTY_NOTICES.md" "$payload/THIRD_PARTY_NOTICES.md"
 $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
 $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (!$installation) { throw "Visual C++ x64 compiler not found." }
+$versionNumbers = (@($appVersion.Split('.')) + 0, 0, 0, 0)[0..3] -join ','
 $cmd = Join-Path $root "build/iga-launcher-build.cmd"
 @(
     "@echo off",
     "call `"$installation\VC\Auxiliary\Build\vcvars64.bat`" || exit /b 1",
     "pushd `"$PSScriptRoot`" || exit /b 1",
-    "rc /nologo /fo `"$root\build\iga-icon.res`" launcher.rc || exit /b 1",
+    "rc /nologo /dIGA_VERSION_TEXT=\`"$releaseVersion\`" /dIGA_VERSION_NUMBERS=$versionNumbers /fo `"$root\build\iga-icon.res`" launcher.rc || exit /b 1",
     "cl /nologo /O2 /MT /W4 /Fo:`"$root\build\iga-launcher.obj`" /Fe:`"$payload\IGA.exe`" `"$PSScriptRoot\launcher.c`" `"$root\build\iga-icon.res`" user32.lib /link /SUBSYSTEM:WINDOWS"
 ) | Set-Content -Encoding ascii $cmd
 cmd.exe /d /c $cmd
 Assert-Command "Windows launcher build"
+}
+if ($Stage -eq 'Payload') { return }
 
 & $iscc "/DIGAversion=$releaseVersion" "/DIGANumericVersion=$appVersion" "/DPayload=$payload" "/O$dist" "$PSScriptRoot/IGA.iss"
 Assert-Command "Inno Setup"

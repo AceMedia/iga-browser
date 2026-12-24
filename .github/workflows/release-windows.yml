@@ -1,0 +1,147 @@
+name: Windows release build
+
+# Builds the Windows installer from a tagged commit with hash-pinned
+# dependencies. It publishes nothing: the installer, SHA256SUMS and a build
+# manifest are left as a workflow artifact for a maintainer to check and attach
+# to the release.
+#
+# SIGNING IS NOT CONFIGURED. Until one of the two marked blocks below is filled
+# in, this workflow produces an UNSIGNED installer and says so in its summary.
+# See docs/signing-readiness.md.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    name: Build the Windows installer
+    # Releases are built from version tags only, never from a branch or pull request.
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-2022
+    timeout-minutes: 45
+    # Add required reviewers to this environment so that every signing run
+    # waits for a maintainer. Signing secrets belong to it, not to the repository.
+    environment: windows-signing
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.13'
+      - name: Check the tag matches the release version in the source
+        shell: pwsh
+        run: |
+          $current = python -c "from iga_browser.updates import CURRENT; print(CURRENT)"
+          if ($LASTEXITCODE -or $current -ne $env:GITHUB_REF_NAME) {
+              throw "Tag $env:GITHUB_REF_NAME does not match the source version $current."
+          }
+      - name: Build the wheel
+        shell: pwsh
+        run: |
+          python -m pip install "build>=1.2,<2"
+          python -m build --wheel
+      - name: Build the launcher and runtime payload
+        shell: pwsh
+        run: ./packaging/windows/build.ps1 -Stage Payload -Lock packaging/windows/requirements-lock.txt
+
+      # ===================== SIGNING PLACEHOLDER 1 of 2 =====================
+      # Sign build/windows-payload/IGA.exe in place, before it is packed.
+      # It is the only program file in the payload built from this repository.
+      # The Python and Qt files come from their own projects and are not signed
+      # here (SignPath Foundation forbids signing upstream binaries).
+      #
+      # Option A, SignPath Foundation (one signing request, approved by hand in SignPath):
+      #   - id: unsigned-launcher
+      #     uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      #     with: { name: IGA-launcher-unsigned, path: build/windows-payload/IGA.exe }
+      #   - uses: signpath/github-action-submit-signing-request@v1   # pin to a commit before use
+      #     with:
+      #       api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+      #       organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+      #       project-slug: iga-browser
+      #       signing-policy-slug: release-signing
+      #       artifact-configuration-slug: launcher
+      #       github-artifact-id: ${{ steps.unsigned-launcher.outputs.artifact-id }}
+      #       wait-for-completion: true
+      #       output-artifact-directory: build/windows-payload
+      #
+      # Option B, Azure Artifact Signing (formerly Trusted Signing):
+      #   - uses: azure/trusted-signing-action@v0   # check the current action name and pin to a commit
+      #     with:
+      #       azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+      #       azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+      #       azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+      #       endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+      #       trusted-signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+      #       certificate-profile-name: ${{ vars.AZURE_SIGNING_PROFILE }}
+      #       files: ${{ github.workspace }}\build\windows-payload\IGA.exe
+      #       file-digest: SHA256
+      #       timestamp-rfc3161: http://timestamp.acs.microsoft.com
+      #       timestamp-digest: SHA256
+      # Neither block has been run. Check the input names against each action's
+      # current documentation when you enable one.
+      # =======================================================================
+
+      - name: Build the installer
+        shell: pwsh
+        run: ./packaging/windows/build.ps1 -Stage Installer
+
+      # ===================== SIGNING PLACEHOLDER 2 of 2 =====================
+      # Sign dist/IGA-Setup-windows-x64.exe in place, the same way as above
+      # (SignPath: artifact-configuration-slug "installer", output-artifact-directory dist).
+      # The uninstaller that Inno Setup embeds stays unsigned unless a SignTool
+      # command is added to IGA.iss, which only the Azure route can run in this job.
+      # =======================================================================
+
+      - name: Report the signature state
+        shell: pwsh
+        run: |
+          $files = 'build/windows-payload/IGA.exe', 'dist/IGA-Setup-windows-x64.exe'
+          $states = foreach ($file in $files) {
+              $signature = Get-AuthenticodeSignature -LiteralPath $file
+              [pscustomobject]@{ File = $file; Status = $signature.Status; Signer = $signature.SignerCertificate.Subject
+                                 Timestamped = [bool]$signature.TimeStamperCertificate }
+          }
+          $states | Format-List
+          $signed = @($states | Where-Object Status -eq 'Valid').Count
+          if ($signed -eq 0) {
+              "## UNSIGNED BUILD`nSigning is not configured. Windows will warn about this installer." >> $env:GITHUB_STEP_SUMMARY
+          } elseif ($signed -ne $files.Count -or ($states | Where-Object { -not $_.Timestamped })) {
+              throw 'Signing is partly applied or lacks a timestamp. Do not release this build.'
+          } else {
+              "## Signed build`n$($states[1].Signer)" >> $env:GITHUB_STEP_SUMMARY
+          }
+      - name: Test installation, real browsing and uninstall
+        shell: pwsh
+        run: ./packaging/windows/test-installer.ps1
+      - name: Write checksums and the build manifest
+        shell: pwsh
+        run: |
+          $setup = Get-Item dist/IGA-Setup-windows-x64.exe
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($setup.Name)" | Set-Content -Encoding ascii dist/SHA256SUMS
+          @(
+              "tag: $env:GITHUB_REF_NAME"
+              "commit: $env:GITHUB_SHA"
+              "workflow run: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+              "runner image: $env:ImageOS $env:ImageVersion"
+              "python: $(python -c 'import platform; print(platform.python_version())')"
+              "embedded python sha256: $((Get-FileHash build/python-embedded.zip -Algorithm SHA256).Hash.ToLower())"
+              "inno setup: $((Get-Item "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe").VersionInfo.ProductVersion)"
+              "dependency lock sha256: $((Get-FileHash packaging/windows/requirements-lock.txt -Algorithm SHA256).Hash.ToLower())"
+              "installer sha256: $hash"
+          ) | Set-Content -Encoding utf8 dist/BUILD-MANIFEST.txt
+          Get-Content dist/BUILD-MANIFEST.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: IGA-windows-x64-release
+          path: |
+            dist/IGA-Setup-windows-x64.exe
+            dist/SHA256SUMS
+            dist/BUILD-MANIFEST.txt
+          if-no-files-found: error
+          retention-days: 30

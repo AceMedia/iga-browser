@@ -201,6 +201,8 @@ Include your operating system and architecture, how you installed IGA, the relea
 
 IGA’s source keeps its original MIT licence and copyright notice. The bundled typefaces and browser dependencies retain their own terms. The Windows installer includes PyQt, Qt and Chromium components, so binary distribution has separate obligations. See the [MIT licence](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).
 
+Releases are not code-signed yet. The draft [code signing policy](docs/code-signing-policy.md) describes how they will be.
+
 ### Browser graphics
 
 Open **Developer → Browser graphics** to check WebGL 1, WebGL 2 and WebGPU locally.

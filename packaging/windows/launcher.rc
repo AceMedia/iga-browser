@@ -1,1 +1,35 @@
+#include <winver.h>
+
+#ifndef IGA_VERSION_TEXT
+#define IGA_VERSION_TEXT "0.0.0"
+#endif
+#ifndef IGA_VERSION_NUMBERS
+#define IGA_VERSION_NUMBERS 0,0,0,0
+#endif
+
 1 ICON "iga-app.ico"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION IGA_VERSION_NUMBERS
+PRODUCTVERSION IGA_VERSION_NUMBERS
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "AceMedia"
+            VALUE "FileDescription", "Ace IGA Browser"
+            VALUE "FileVersion", IGA_VERSION_TEXT
+            VALUE "InternalName", "IGA"
+            VALUE "OriginalFilename", "IGA.exe"
+            VALUE "ProductName", "Ace IGA Browser"
+            VALUE "ProductVersion", IGA_VERSION_TEXT
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 0x04B0
+    END
+END
