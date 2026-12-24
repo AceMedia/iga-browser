@@ -25,9 +25,13 @@ class FullScreenTests(unittest.TestCase):
         if sys.platform.startswith("linux"):
             env["QTWEBENGINE_DISABLE_SANDBOX"] = "1"
         fixture = Path(__file__).parent / "fixtures" / "page_fullscreen.py"
+        sys.path.insert(0, str(Path(__file__).parent))
+        from qt_install import webengine_framework
+        qt_before = webengine_framework()
         run = subprocess.run([sys.executable, str(fixture)], env=env, capture_output=True,
                              encoding="utf-8", errors="replace", timeout=150)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(webengine_framework(), qt_before, "the fixture changed the installed Qt")
         self.assertIn("PASS page full screen", run.stdout)
 
 

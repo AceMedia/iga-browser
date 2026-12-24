@@ -13,9 +13,13 @@ class PermissionTests(unittest.TestCase):
         if sys.platform.startswith("linux"):
             env["QTWEBENGINE_DISABLE_SANDBOX"] = "1"
         fixture = Path(__file__).parent / "fixtures" / "permission_denial.py"
+        sys.path.insert(0, str(Path(__file__).parent))
+        from qt_install import webengine_framework
+        qt_before = webengine_framework()
         run = subprocess.run([sys.executable, str(fixture)], env=env, capture_output=True,
                              encoding="utf-8", errors="replace", timeout=120)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(webengine_framework(), qt_before, "the fixture changed the installed Qt")
         self.assertIn("PASS notifications, location, camera and microphone were refused", run.stdout)
 
 
