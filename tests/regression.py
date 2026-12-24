@@ -73,6 +73,7 @@ def checks(source):
         ("extension-install-options-disable-remove", [fixtures / "native_extension_manage.py"], 150, None, False),
         ("download-save-and-cancel", [fixtures / "download_smoke.py"], 150, None, False),
         ("session-save-reopen-and-decline", [fixtures / "session_restore.py"], 360, None, False),
+        ("first-launch-setup-and-tour", [fixtures / "onboarding_and_tour.py"], 480, None, False),
     ]
 
 
