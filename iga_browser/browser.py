@@ -3901,7 +3901,10 @@ def build(win, host, initial_url=None, restore_urls=()):
                 pass  # The page was closed while it held full screen.
 
         def set_row_hidden(hidden):
+            entering = bool(hidden) and not st["row_hidden"]
             st["row_hidden"] = bool(hidden)
+            if entering and st["editing"]:
+                collapse(to_view=True)      # going to page full screen with the address open: fold it away
             if not st["editing"]:
                 row.setVisible(not hidden)
             if hidden:

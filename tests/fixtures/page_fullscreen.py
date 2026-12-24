@@ -176,6 +176,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server, \
                 if not ok or state() != normal:
                     fail(f"the test page did not load normally: {ok}, {state()}")
                     return
+                page.key_act("address")  # The address field is open when the page asks: it must fold away.
                 QTimer.singleShot(300, ask)
 
             first.loadFinished.connect(loaded)
