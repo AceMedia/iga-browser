@@ -99,22 +99,29 @@ with TemporaryDirectory(prefix="iga-extension-manage-", ignore_cleanup_errors=Tr
                 buttons["Install unpacked…"].click()
             elif listing.count() == 1 and not getattr(dialog, "enabled_it", False):
                 listing.setCurrentRow(0)
-                if listing.item(0).text() == f"{NAME} · Disabled":
-                    steps.append("an installed extension is listed, disabled")
-                    if buttons["Extension options"].isEnabled() or buttons["Open controls"].isEnabled():
-                        raise AssertionError("a disabled extension offers its options or controls")
-                    buttons["Enable"].click()
+                if listing.item(0).text() != f"{NAME} · Disabled":
+                    raise AssertionError(f"a newly installed extension is not listed as disabled: {state(dialog)}")
+                steps.append("an installed extension is listed, disabled")
+                if buttons["Extension options"].isEnabled() or buttons["Open controls"].isEnabled():
+                    raise AssertionError("a disabled extension offers its options or controls")
+                buttons["Enable"].click()
                 dialog.enabled_it = True
             elif getattr(dialog, "enabled_it", False) and listing.item(0).text() == f"{NAME} · Enabled" \
                     and buttons["Extension options"].isEnabled() and "Disable" in buttons:
                 steps.append("enabling it offers its options page")
                 buttons["Extension options"].click()  # Closes this window and opens the options page.
 
-        def options_open(attempts=120):
+        def remembered():
+            return [str(item) for item in QSettings(str(profile / "settings.ini"), QSettings.Format.IniFormat)
+                    .value(extensions.ENABLED_SETTING, [], type=list)]
+
+        def options_open(attempts=400):
             info = next(iter(controller.installed().values()), None)
             dialog = controller.control_dialogs.get((info.id(), "options")) if info is not None else None
-            view = dialog.findChild(QWebEngineView) if dialog is not None else None
-            if view is not None and view.title() == "Options page" \
+            view = dialog.findChild(QWebEngineView) if dialog is not None and dialog.isVisible() else None
+            if view is not None and remembered() != [info.id()]:
+                fail(f"enabling did not save the extension in the profile settings: {remembered()}")
+            elif view is not None and view.title() == "Options page" \
                     and view.url().toString() == f"chrome-extension://{info.id()}/options.html":
                 steps.append("the options page opens from the extension itself")
                 QTimer.singleShot(0, lambda: (manage(disable), after_disable(info.id())))
@@ -156,11 +163,8 @@ with TemporaryDirectory(prefix="iga-extension-manage-", ignore_cleanup_errors=Tr
         def after_remove(extension_id):
             if errors:
                 return
-            remembered = [str(item) for item in
-                          QSettings(str(profile / "settings.ini"), QSettings.Format.IniFormat)
-                          .value(extensions.ENABLED_SETTING, [], type=list)]
-            if controller.installed() or extension_id in remembered:
-                fail(f"after removal: installed {list(controller.installed())}, remembered {remembered}")
+            if controller.installed() or remembered():
+                fail(f"after removal: installed {list(controller.installed())}, remembered {remembered()}")
                 return
             steps.append("removing it takes it out of the profile")
             window.close()
