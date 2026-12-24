@@ -1129,7 +1129,8 @@ def main(argv=None, folder=None, on_ready=None, tor_worker_cancelled=None):
     window.show()
     if tor_worker_cancelled is None:
         QTimer.singleShot(0, lambda: chrome.apply_native_frame(window))
-    if first_launch and not setup_offered and on_ready is None and not private_mode and address is None:
+    # Setup, when it is offered, has already been answered by this point, so the tour follows it.
+    if first_launch and on_ready is None and not private_mode and address is None:
         QTimer.singleShot(1800, lambda: tour.open_tour(window) if QApplication.activeModalWidget() is None else None)
     if reopen_extensions and not private_mode:
         def open_restarted_manager(attempts=30):

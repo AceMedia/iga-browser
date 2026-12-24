@@ -271,6 +271,9 @@ def main():
            f"temporary site data {first.get('temporary_site_data')}", failures)
     expect(second.get("temporary_site_data") is True, "the second launch did not keep site data temporary", failures)
     expect(second["offered"] == 0, "the second launch offered setup again", failures)
+    expect(first.get("tour_opened") is True, "the tour did not open after setup on a first launch", failures)
+    expect(second.get("tour_opened") is False, "the tour opened again on the second launch", failures)
+    expect(existing.get("tour_opened") is False, "the tour opened on a profile that already existed", failures)
     expect(second_saved == first_saved, f"the second launch changed the saved setup: {second_saved}", failures)
 
     wizard = stage("wizard")
