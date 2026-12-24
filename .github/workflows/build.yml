@@ -114,17 +114,25 @@ jobs:
       - name: Check Debian 13 X11 rendering
         if: ${{ !cancelled() && matrix.target == 'linux-x64' && steps.bundle-smoke.outcome == 'success' }}
         run: bash packaging/linux-x11-ci.sh debian:13-slim
+      - name: Fetch the pinned Qt WebEngine with extension support
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $pin = Get-Content packaging/qtwebengine/engine.json -Raw | ConvertFrom-Json
+          $engine = ./packaging/qtwebengine/fetch-engine.ps1 -Destination (Join-Path $env:RUNNER_TEMP 'iga-engine')
+          @("IGA_ENGINE=$engine", "IGA_ENGINE_QT=$($pin.qt)", "IGA_ENGINE_BUILD=$($pin.configuration)",
+            "IGA_ENGINE_SHA256=$($pin.core_sha256.ToLower())") >> $env:GITHUB_ENV
       - name: Build the Windows installer
         if: runner.os == 'Windows'
         shell: pwsh
-        # The same two stages and dependency lock as release-windows.yml.
+        # The same two stages, dependency lock and engine as release-windows.yml.
         run: |
-          ./packaging/windows/build.ps1 -Stage Payload -Lock packaging/windows/requirements-lock.txt
+          ./packaging/windows/build.ps1 -Stage Payload -Lock packaging/windows/requirements-lock.txt -QtWebEngineBuild $env:IGA_ENGINE -QtVersion $env:IGA_ENGINE_QT -QtConfiguration $env:IGA_ENGINE_BUILD
           ./packaging/windows/build.ps1 -Stage Installer
-      - name: Test Windows installation, real browsing and uninstall
+      - name: Test Windows installation, real browsing, the pinned engine and uninstall
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./packaging/windows/test-installer.ps1
+        run: ./packaging/windows/test-installer.ps1 -ExpectedQtVersion $env:IGA_ENGINE_QT -ExpectedWebEngineSha256 $env:IGA_ENGINE_SHA256
       - uses: actions/upload-artifact@v4
         with:
           name: IGA-${{ matrix.target }}

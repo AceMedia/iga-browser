@@ -1,0 +1,11 @@
+{
+  "qt": "6.11.2",
+  "configuration": "Release",
+  "core_sha256": "6111540504548DEAD00AB4DC979CDFB22A033F045CB66A8349A4AAD110BF140F",
+  "archive": {
+    "name": "iga-qtwebengine-6.11.2-windows-x64-611154050454.zip",
+    "url": "https://github.com/AceMedia/iga-browser/releases/download/qtwebengine-6.11.2-611154050454/iga-qtwebengine-6.11.2-windows-x64-611154050454.zip",
+    "sha256": "FDBC41407ACCCB53C5B51B7D3825C0336D2A8BAD85B2A339B5D73C9463D66A24",
+    "size": 119811021
+  }
+}

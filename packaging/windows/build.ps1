@@ -35,7 +35,14 @@ Assert-Command "IGA package version"
 $releaseVersion = python -c "from iga_browser.updates import CURRENT; print(CURRENT.removeprefix('v'))"
 Assert-Command "IGA release version"
 $minor = $version.Split('.')[0..1] -join ''
-if ($Lock -and $QtWebEngineBuild) { throw 'A dependency lock cannot be combined with a custom Qt WebEngine build.' }
+if ($Lock -and $QtWebEngineBuild) {
+    # The engine replaces files from these two wheels, so the lock must pin the Qt it was built against.
+    foreach ($name in 'PyQt6-Qt6', 'PyQt6-WebEngine-Qt6') {
+        if (!(Select-String -LiteralPath $Lock -Pattern "^$name==$([regex]::Escape($QtVersion)) " -Quiet)) {
+            throw "The dependency lock does not pin $name $QtVersion, which the Qt WebEngine build needs."
+        }
+    }
+}
 if ($Stage -eq 'Installer' -and !(Test-Path -LiteralPath (Join-Path $payload 'IGA.exe') -PathType Leaf)) {
     throw 'Build the payload stage first.'
 }

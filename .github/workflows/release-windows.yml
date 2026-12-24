@@ -44,9 +44,18 @@ jobs:
         run: |
           python -m pip install "build>=1.2,<2"
           python -m build --wheel
+      # Releases always ship the patched engine that makes Chrome extensions work.
+      # The installer test below fails the build if any other engine is installed.
+      - name: Fetch the pinned Qt WebEngine with extension support
+        shell: pwsh
+        run: |
+          $pin = Get-Content packaging/qtwebengine/engine.json -Raw | ConvertFrom-Json
+          $engine = ./packaging/qtwebengine/fetch-engine.ps1 -Destination (Join-Path $env:RUNNER_TEMP 'iga-engine')
+          @("IGA_ENGINE=$engine", "IGA_ENGINE_QT=$($pin.qt)", "IGA_ENGINE_BUILD=$($pin.configuration)",
+            "IGA_ENGINE_SHA256=$($pin.core_sha256.ToLower())") >> $env:GITHUB_ENV
       - name: Build the launcher and runtime payload
         shell: pwsh
-        run: ./packaging/windows/build.ps1 -Stage Payload -Lock packaging/windows/requirements-lock.txt
+        run: ./packaging/windows/build.ps1 -Stage Payload -Lock packaging/windows/requirements-lock.txt -QtWebEngineBuild $env:IGA_ENGINE -QtVersion $env:IGA_ENGINE_QT -QtConfiguration $env:IGA_ENGINE_BUILD
 
       # ===================== SIGNING PLACEHOLDER 1 of 2 =====================
       # Sign build/windows-payload/IGA.exe in place, before it is packed.
@@ -115,9 +124,9 @@ jobs:
           } else {
               "## Signed build`n$($states[1].Signer)" >> $env:GITHUB_STEP_SUMMARY
           }
-      - name: Test installation, real browsing and uninstall
+      - name: Test installation, real browsing, the pinned engine and uninstall
         shell: pwsh
-        run: ./packaging/windows/test-installer.ps1
+        run: ./packaging/windows/test-installer.ps1 -ExpectedQtVersion $env:IGA_ENGINE_QT -ExpectedWebEngineSha256 $env:IGA_ENGINE_SHA256
       - name: Write checksums and the build manifest
         shell: pwsh
         run: |
@@ -132,6 +141,7 @@ jobs:
               "python: $(python -c 'import platform; print(platform.python_version())')"
               "embedded python sha256: $((Get-FileHash build/python-embedded.zip -Algorithm SHA256).Hash.ToLower())"
               "inno setup: $((Get-Item "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe").VersionInfo.ProductVersion)"
+              "qt webengine: patched Qt $env:IGA_ENGINE_QT $env:IGA_ENGINE_BUILD, core sha256 $env:IGA_ENGINE_SHA256"
               "dependency lock sha256: $((Get-FileHash packaging/windows/requirements-lock.txt -Algorithm SHA256).Hash.ToLower())"
               "installer sha256: $hash"
           ) | Set-Content -Encoding utf8 dist/BUILD-MANIFEST.txt

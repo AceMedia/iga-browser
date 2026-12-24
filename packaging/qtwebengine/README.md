@@ -99,3 +99,24 @@ manifest. For later app-only releases, use that directory as `-QtWebEngineBuild`
 The packager checks the manifest before copying any engine files. Keep the
 archive alongside the corresponding Qt and Chromium source revisions and patch
 files. Rebuild the engine when its sources or Qt runtime version change.
+
+## The engine that releases ship
+
+Windows releases always contain the patched engine. `engine.json` pins one
+verified export by the SHA-256 of its archive and of `Qt6WebEngineCore.dll`.
+The pull-request build and the release build both run `fetch-engine.ps1`, which
+downloads that archive from this repository's releases, checks it against the
+pin and against the manifest inside it, and hands it to `build.ps1`. The
+installer test then fails unless the installed browser loads exactly that
+engine, so a build with the stock engine cannot pass.
+
+To ship a new engine: build and validate it as described above, archive it with
+`export-windows-runtime.ps1`, zip the archive directory's contents, attach the
+zip to a new release tagged `qtwebengine-<Qt version>-<first 12 hex digits of
+the core DLL's SHA-256>`, and update `engine.json` and, if the Qt version
+changed, `packaging/windows/requirements-lock.txt` in one pull request. Keep old
+engine releases: earlier tags need them to rebuild.
+
+The engine is compiled outside GitHub Actions because a Chromium build does not
+fit a hosted runner. Its source is Qt WebEngine at the revisions named at the
+top of this file plus the two patches here.
