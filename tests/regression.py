@@ -70,6 +70,7 @@ def checks(source):
         ("local-agent-access", [fixtures / "agent_access.py"], 150, None, False),
         ("page-full-screen", [fixtures / "page_fullscreen.py"], 150, None, False),
         ("find-zoom-and-page-shortcuts", [fixtures / "find_and_zoom.py"], 150, None, False),
+        ("extension-install-options-disable-remove", [fixtures / "native_extension_manage.py"], 150, None, False),
         ("download-save-and-cancel", [fixtures / "download_smoke.py"], 150, None, False),
         ("session-save-reopen-and-decline", [fixtures / "session_restore.py"], 360, None, False),
     ]
